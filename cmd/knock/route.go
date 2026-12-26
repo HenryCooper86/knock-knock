@@ -83,8 +83,12 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 	if err != nil {
 		return err
 	}
-	if len(cs) > 0 {
-		fmt.Printf("Existing rules would give access to %s at once:\n", name)
+	rules := rulesNaming(s.log, name)
+	if len(rules) > 0 || len(cs) > 0 {
+		fmt.Printf("Existing rules would apply to %s at once:\n", name)
+		for _, r := range rules {
+			fmt.Println("  " + r)
+		}
 		printChanges(cs)
 		if !yes {
 			fmt.Print("\nAdd it? [y/N] ")
@@ -98,7 +102,7 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 		return err
 	}
 	fmt.Printf("%s now stands for %s, reached through %s.\nOn %s, start knock with: sudo knock up --router\n", name, formatPrefix(p), d.Name, d.Name)
-	if len(cs) == 0 {
+	if len(cs) == 0 && len(rules) == 0 {
 		fmt.Printf("Nothing may use it until a policy names it, for example: allow laptop -> %s: tcp/443\n", name)
 	}
 	return nil
@@ -114,6 +118,20 @@ func (s *session) routeGrants(r trust.Route) ([]policy.Change, error) {
 	after := before
 	after.Routes = append(slices.Clone(before.Routes), r)
 	return policy.Diff(before, after), nil
+}
+
+// rulesNaming lists rules for a route's name. They matter even if no current
+// device gains anything, because one could later.
+func rulesNaming(l *trust.Log, name string) []string {
+	out := []string{}
+	if p := l.Policy(); p != nil {
+		for _, r := range p.Rules {
+			if slices.ContainsFunc(r.To, func(s trust.Subject) bool { return s.Route == name }) {
+				out = append(out, policy.FormatRule(r, l.Devices()))
+			}
+		}
+	}
+	return out
 }
 
 // addRoute adds r only if the network is still as it was when shown.

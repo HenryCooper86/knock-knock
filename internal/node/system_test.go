@@ -27,12 +27,15 @@ type fakeSystem struct {
 	refuse  bool
 	foreign map[netip.Prefix]bool // routes that belong to something else
 	adds    int
+	blind   bool // looking up routes fails
 }
 
 func (f *fakeSystem) RouteOwner(p netip.Prefix) (netif.Owner, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
+	case f.blind:
+		return netif.Nobody, errors.New("interrupted")
 	case f.foreign[p]:
 		return netif.Other, nil
 	case f.routes[p]:
@@ -271,6 +274,17 @@ func TestRouteUpkeep(t *testing.T) {
 	if sys.count() != adds || len(a.announce) != 0 || !slices.Equal(a.routing.Load().tunnel, routing.tunnel) {
 		t.Error("an idle pass changed something")
 	}
+	// Failing to look is no reason to remove a working route.
+	sys.mu.Lock()
+	sys.blind = true
+	sys.mu.Unlock()
+	a.updateSystem(t.Context(), &st)
+	if sys.state() != "route "+office.String() || len(a.routing.Load().tunnel) != 1 {
+		t.Error("a failed lookup removed the route")
+	}
+	sys.mu.Lock()
+	sys.blind = false
+	sys.mu.Unlock()
 	// Something else removes our route: it comes back.
 	sys.RemoveRoute(office)
 	signal(a.system)
@@ -296,7 +310,7 @@ func TestNameOfTheServer(t *testing.T) {
 	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.Names = sys, true })
 	n.up(n.join("vault"))
 	eventually(t, "the name", func() bool { return sys.short("vault.home.internal") == "vault" })
-	for server, want := range map[string]string{"Vault:8443": "", "vault.home.internal:8443": "absent", "vault.example.com:8443": "vault"} {
+	for server, want := range map[string]string{"Vault:8443": "", "vault.:8443": "", "vault.home.internal:8443": "absent", "vault.example.com:8443": "vault"} {
 		a.stop()
 		a.id.Server = server
 		a.updateSystem(t.Context(), &systemState{})

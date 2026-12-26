@@ -41,7 +41,7 @@ up() { docker exec -d $id-$1 sh -c "exec knock up ${2:-} >>/tmp/up.log 2>&1"; wa
 stop() { in_ $1 pkill ${2:-} -x knock; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knock"; }
 apply() { printf "$1\n" | docker exec -i $id-a knock policy apply - --yes; }
 tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep -q hello; }
-clean() { ! in_ r iptables-save | grep KNOCK && [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; }
+clean() { ! in_ r iptables-save | grep KNOCK && in_ r iptables -S FORWARD | grep -qx -- "-P FORWARD ACCEPT" && [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; }
 lan_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$id-lan\").IPAddress}}" $id-$1; }
 subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' $id-lan)
 H=$(lan_ip h)
@@ -115,7 +115,7 @@ echo "== a crash and a firewall reload together still leave nothing open"
 stop r -9
 sh_ r 'iptables -F; iptables -X; iptables -t nat -D POSTROUTING -j KNOCK-POSTROUTING; iptables -t nat -F KNOCK-POSTROUTING; iptables -t nat -X KNOCK-POSTROUTING' # Docker's own NAT rules stay
 up r --router
-wait_for "the firewall" sh -c "docker exec $id-r iptables -S KNOCK-FORWARD | grep -qx -- '-A KNOCK-FORWARD -j DROP'"
+wait_for "the firewall" sh -c "docker exec $id-r iptables -S FORWARD | grep -qx -- '-P FORWARD DROP'"
 lan_out && fail "forwards for the LAN after a reload"
 
 echo "== a closed terminal and unrelated firewall rules do not prevent cleanup"
@@ -127,11 +127,15 @@ in_ r iptables -F FORWARD
 echo "== with a container engine present, only its traffic stays open"
 up r --router
 wait_for "forwarding" sh -c "docker exec $id-r grep -q 1 /proc/sys/net/ipv4/ip_forward"
-sh_ r 'iptables -N DOCKER-FORWARD; iptables -I FORWARD -j DOCKER-FORWARD'
+# Some engines put their rules last. That must work as well.
+sh_ r "iptables -N FLANNEL-FWD; iptables -A FORWARD -j FLANNEL-FWD; iptables -A FLANNEL-FWD -s $H -j ACCEPT; iptables -A FLANNEL-FWD -d $H -j ACCEPT"
+lan_out || fail "blocks the engine while running"
 stop r
 [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || fail "turned off forwarding under a container engine"
-lan_out && fail "forwards for the LAN after stopping"
-sh_ r 'iptables -D FORWARD -j DOCKER-FORWARD; iptables -X DOCKER-FORWARD'
+lan_out || fail "blocks the engine after stopping"
+in_ r iptables -F FLANNEL-FWD
+lan_out && fail "forwards for others after stopping"
+sh_ r 'iptables -D FORWARD -j FLANNEL-FWD; iptables -X FLANNEL-FWD'
 
 echo "== a failed firewall update is reported and repaired"
 up r --router

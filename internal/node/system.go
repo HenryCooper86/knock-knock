@@ -161,7 +161,7 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	domain := "." + a.log.Name() + ".internal"
 	var names []netif.Name
 	server, _, _ := net.SplitHostPort(a.id.Server)
-	server = strings.ToLower(server)
+	server = strings.TrimSuffix(strings.ToLower(server), ".")
 	add := func(ip netip.Addr, name string) {
 		n := netif.Name{IP: ip, Full: name + domain, Short: name}
 		// People choose their devices' names. One must not lead this device
@@ -198,16 +198,20 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	for _, x := range r.use {
 		if _, done := want[x.Prefix]; !done {
 			why := s.unusable(x.Prefix, local)
+			installed := slices.Contains(tunnel, x.Prefix)
 			var owner netif.Owner
 			if why == "" {
 				var err error
-				if owner, err = a.opt.System.RouteOwner(x.Prefix); err != nil {
+				owner, err = a.opt.System.RouteOwner(x.Prefix)
+				s.report("checking route "+x.Prefix.String(), err)
+				if err != nil && installed {
+					owner = netif.Ours // not knowing is no reason to remove it
+				} else if err != nil {
 					why = err.Error()
 				} else if owner == netif.Other {
 					why = "not used: this device already has another route to it"
 				}
 			}
-			installed := slices.Contains(tunnel, x.Prefix)
 			if why == "" && (!installed || owner != netif.Ours) {
 				if f, ok := s.failed[x.Prefix]; ok && time.Now().Before(f.next) {
 					why = f.why

@@ -15,8 +15,8 @@ const (
 	forwardFile  = "/proc/sys/net/ipv4/ip_forward"
 	forwardChain = "KNOCK-FORWARD"
 	natChain     = "KNOCK-POSTROUTING"
-	dropAll      = "-A " + forwardChain + " -j DROP"
-	// forwardMark exists while forwarding is on because of us. Unlike a
+	// forwardMark exists while forwarding is on because of us, and holds the
+	// firewall's default for forwarded packets from before. Unlike a
 	// firewall rule it survives a firewall reload, and like the setting itself
 	// it is gone after a restart of the machine.
 	forwardMark = "/run/knock-knock-forwarding"
@@ -60,8 +60,15 @@ func (s *System) Forward(to []netip.Prefix) error {
 	}
 	s.active, s.applied = true, nil
 	if !forwarding() {
-		if err := os.WriteFile(forwardMark, nil, 0o600); err != nil {
+		if err := markForwarding(); err != nil {
 			return fmt.Errorf("recording that forwarding was off: %w", err)
+		}
+	}
+	if turnedOn() {
+		// Do not become a router for anyone else. The default applies after
+		// every rule, so it cannot get ahead of a container engine's.
+		if _, err := iptables("-P", "FORWARD", "DROP"); err != nil {
+			return err
 		}
 	}
 	// iptables-restore replaces both chains in one step.
@@ -75,10 +82,6 @@ func (s *System) Forward(to []netip.Prefix) error {
 	rule(forwardChain, "-o %s -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", s.Interface)
 	rule(forwardChain, "-i %s -j DROP", s.Interface)
 	rule(forwardChain, "-o %s -j DROP", s.Interface)
-	if turnedOn() {
-		// Do not become a router for anyone else.
-		in += dropAll + "\n"
-	}
 	in += fmt.Sprintf("COMMIT\n*nat\n:%s - [0:0]\n", natChain)
 	for _, p := range to {
 		// Hosts there have no route back to the overlay, so they must see this
@@ -114,6 +117,31 @@ func restore(rules string) error {
 	return nil
 }
 
+// forwardDefault is what happens to forwarded packets that match no rule.
+func forwardDefault() (string, error) {
+	out, err := iptables("-S", "FORWARD")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(out) {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "-P FORWARD "); ok {
+			return p, nil
+		}
+	}
+	return "", errors.New("cannot read the firewall's default for forwarding")
+}
+
+func markForwarding() error {
+	if turnedOn() {
+		return nil // keep what was there before a crash
+	}
+	p, err := forwardDefault()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(forwardMark, []byte(p), 0o600)
+}
+
 func turnedOn() bool {
 	_, err := os.Stat(forwardMark)
 	return err == nil
@@ -130,6 +158,9 @@ func (h hook) with(verb string) []string {
 // hooked reports whether the rules are still in use. Reloading a firewall can
 // remove them.
 func hooked() bool {
+	if p, err := forwardDefault(); turnedOn() && (err != nil || p != "DROP") {
+		return false
+	}
 	for _, h := range hooks {
 		if _, err := iptables(h.with("-C")...); err != nil {
 			return false
@@ -163,24 +194,13 @@ func othersForward() bool {
 
 func (s *System) stopForwarding() error {
 	s.applied = nil
-	if turnedOn() && forwarding() && othersForward() {
-		// Engines put their own rules first, so blocking the rest is safe and
-		// keeps this device from forwarding for strangers.
+	mine := turnedOn()
+	if mine && forwarding() && othersForward() {
 		slog.Info("leaving forwarding on for the container or virtual machine engine here; everything else stays blocked")
-		if err := restore(fmt.Sprintf("*filter\n:%s - [0:0]\n%s\nCOMMIT\n", forwardChain, dropAll)); err != nil {
-			return err
-		}
-		if _, err := iptables(hooks[0].with("-C")...); err != nil {
-			if _, err := iptables(hooks[0].with("-A")...); err != nil {
-				return err
-			}
-		}
-		err := unhook(hooks[1])
-		s.active = err != nil
-		return err
+		mine = false
 	}
 	// Forwarding goes off before the rules that contain it.
-	if turnedOn() {
+	if mine {
 		if err := os.WriteFile(forwardFile, []byte("0"), 0); err != nil {
 			return fmt.Errorf("turning off forwarding: %w", err)
 		}
@@ -188,8 +208,15 @@ func (s *System) stopForwarding() error {
 	if err := errors.Join(unhook(hooks[0]), unhook(hooks[1])); err != nil {
 		return err
 	}
-	if err := os.Remove(forwardMark); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if mine {
+		if b, err := os.ReadFile(forwardMark); err == nil && string(b) == "ACCEPT" {
+			if _, err := iptables("-P", "FORWARD", "ACCEPT"); err != nil {
+				return err
+			}
+		}
+		if err := os.Remove(forwardMark); err != nil {
+			return err
+		}
 	}
 	s.active = false
 	return nil
