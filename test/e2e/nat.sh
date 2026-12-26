@@ -63,6 +63,7 @@ layout() (
   fi
   wait_for "server" ex srv grep -q knock:// /tmp/log
   ex srv grep -o 'knock://.*' /tmp/log | docker exec -i $id-a knock create - >/dev/null
+  echo 'allow * -> *: any' | docker exec -i $id-a knock policy apply - --yes >/dev/null
   for d in a b; do
     ex a knock invite 2>/dev/null | docker exec -i $id-$d knock join - --name $d >/dev/null
     docker exec -d $id-$d sh -c 'exec knock up >/tmp/up.log 2>&1'

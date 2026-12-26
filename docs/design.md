@@ -23,6 +23,8 @@ hash and an Ed25519 signature. Devices replay the log to derive the state.
 | `revoke_invite` | admin | Ends an invite. |
 | `device` | admin, or a live invite | Adds a device: identity key, WireGuard key, name, IP. Also contains the device's own signature. |
 | `revoke_device` | admin | Removes a device permanently. Its keys can never return. |
+| `set_groups` | admin | Replaces the groups a device is in. Invites can also carry groups. |
+| `policy` | admin | Replaces the access policy. |
 
 Verifiers fail closed: an unknown entry type or field stops the log advancing.
 Signed bytes are transmitted verbatim, so there is no canonicalization step, and
@@ -101,6 +103,35 @@ see who talks to whom, when and how much. It cannot read, alter or forge them. O
 devices can use it, and revoking a device disconnects it. Senders take turns, so one busy device
 cannot crowd out the others.
 
+## Access policy
+
+Nothing is allowed until a signed policy allows it. A policy is a short text file:
+
+    allow @admins -> @servers: tcp/22, icmp   # administration
+    allow * -> dns: udp/53, tcp/53
+
+- **Rules name keys, not names.** Device names become identity keys when the policy is signed,
+  so a new device that takes a removed one's name gets none of its access. Only admins assign
+  groups. An invite's groups are fixed when it is made, and its holder cannot change them.
+- **The receiver decides.** Every device filters what it receives, using the log it verified
+  itself. A modified client or a hostile server gains nothing. Devices also filter what they send.
+- **Unconnected devices stay strangers.** If no rule links two devices in either direction,
+  they are not configured as WireGuard peers and cannot complete a handshake.
+- **Changes apply to open connections.** Devices remember which side opened each connection and
+  check every packet against what that side may open now.
+- **Changes are shown first.** `knock policy check` and `apply` list what each device gains and
+  loses. `knock explain laptop nas tcp/22` names the rule that allows something.
+
+Rules are one-way. Replies are recognized as follows:
+
+| Protocol | A reply is |
+|---|---|
+| TCP | Any packet of a connection the other side was allowed to open. After a restart, connections already in progress are recognized again from the rules, but refused if they might be ones whose access was withdrawn in the last 7 days. A peer could send a stray packet this way but cannot open a connection. |
+| UDP, ping | A packet matching one the receiver sent in the last 3 minutes (UDP) or 30 seconds (ping) |
+| Others | Not recognized. They need `any` in both directions. |
+
+Every device receives the whole log, so it can see all device names, groups and rules.
+
 ## Local security
 
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
@@ -111,12 +142,10 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 
 1. Signed enrollment and direct connections (done)
 2. NAT traversal, encrypted relay (done)
-3. Signed policies, deny by default, reachability explanations
+3. Signed policies, deny by default, reachability explanations (done)
 4. Private DNS, subnet routing
 5. Dashboard, OIDC sign-in
 6. Three-node clustering with Raft
-
-Until step 3, **every enrolled device can reach every other enrolled device.**
 
 Also needed before production use: never signing two entries for one log position after a failed
 submission, passphrase or hardware protection for the admin key,

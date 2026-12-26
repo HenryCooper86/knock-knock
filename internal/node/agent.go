@@ -16,7 +16,9 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"knock-knock/internal/api"
+	"knock-knock/internal/filter"
 	"knock-knock/internal/path"
+	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
 )
 
@@ -28,6 +30,7 @@ const (
 	announceEvery   = time.Minute
 	defaultPort     = 41820
 	maxRetryBackoff = 30 * time.Second
+	rememberAccess  = 7 * 24 * time.Hour // how long withdrawn access affects unknown connections
 )
 
 // ErrRevoked means an admin removed this device.
@@ -45,8 +48,11 @@ type Options struct {
 	noUDP         bool // tests: start with UDP blocked
 }
 
+type access struct{ in, out policy.Set }
+
 type peer struct {
 	device    trust.Device
+	linked    bool // the policy connects us, so WireGuard knows it
 	announced trust.Announcement
 	signed    trust.Signed
 	kicked    time.Time     // last handshake attempt
@@ -61,6 +67,7 @@ type Agent struct {
 	client *api.Client
 	engine *engine
 	bind   *path.Bind
+	filter *filter.Filter
 	port   int
 	kick   chan struct{}
 
@@ -68,6 +75,7 @@ type Agent struct {
 	log       *trust.Log
 	dirty     bool // log changes not yet enforced and saved
 	peers     map[trust.Key]*peer
+	past      map[trust.Key]access // everything allowed recently, including now
 	connected bool
 	lastErr   string
 	announce  chan struct{}
@@ -91,7 +99,17 @@ func NewAgent(opt Options) (*Agent, error) {
 	if !ok {
 		return nil, ErrRevoked
 	}
-	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	since := time.Now().Add(-rememberAccess)
+	if err := trust.Walk(id.Network, l.Since(0), func(l *trust.Log, changed time.Time) {
+		if self, ok := l.Device(id.ID()); ok && changed.After(since) {
+			for _, d := range l.Devices() {
+				a.remember(l.Policy(), self, d)
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
 	if a.client, err = api.NewClient(id.Server, id.ServerKey, id.Key()); err != nil {
 		return nil, err
 	}
@@ -102,11 +120,13 @@ func NewAgent(opt Options) (*Agent, error) {
 		return nil, err
 	}
 	a.bind.DisableUDP(opt.noUDP)
+	// The filter refuses everything until reconcile gives it the rules.
+	a.filter = filter.New(opt.Tun, self.IP)
 	port := opt.Port
 	if port == 0 {
 		port = defaultPort
 	}
-	if a.engine, err = newEngine(opt.Tun, a.bind, id.WireGuard, port); err != nil {
+	if a.engine, err = newEngine(a.filter, a.bind, id.WireGuard, port); err != nil {
 		return nil, err
 	}
 	if a.port, _, err = a.engine.stats(); err == nil {
@@ -282,41 +302,104 @@ func (a *Agent) flush() error {
 	return err
 }
 
-// reconcile makes WireGuard's peers match the log.
+// reconcile makes the filter and WireGuard's peers match the log. Devices the
+// policy does not connect to this one are left out of WireGuard entirely, so
+// they cannot even complete a handshake.
 func (a *Agent) reconcile() error {
-	if _, ok := a.log.Device(a.id.ID()); !ok {
+	self, ok := a.log.Device(a.id.ID())
+	if !ok {
+		a.filter.Set(nil)
 		for _, p := range a.peers {
-			a.engine.remove(p.device.WireGuard)
-			a.bind.RemovePeer(p.device.Identity)
+			a.unlink(p)
 		}
 		clear(a.peers)
 		return ErrRevoked
 	}
 	var errs error
-	// Remove first, because a new device may take over an old address.
+	// Removed devices go first, before another device's rules can apply to
+	// their address.
+	stuck := map[netip.Addr]bool{}
 	for id, p := range a.peers {
-		if _, ok := a.log.Device(id); !ok {
-			if err := a.engine.remove(p.device.WireGuard); err != nil {
+		if _, exists := a.log.Device(id); exists {
+			continue
+		}
+		if err := a.unlink(p); err != nil {
+			errs = errors.Join(errs, err)
+			stuck[p.device.IP] = true
+			continue
+		}
+		slog.Info("peer removed", "name", p.device.Name)
+		delete(a.peers, id)
+	}
+	rules := map[netip.Addr]filter.Peer{}
+	current := a.log.Devices()
+	for _, d := range current {
+		if d.Identity != self.Identity && !stuck[d.IP] {
+			now := a.remember(a.log.Policy(), self, d)
+			was := a.past[d.Identity]
+			// Unconnected devices stay in the filter so refusals can name them.
+			rules[d.IP] = filter.Peer{ID: d.Identity, Name: d.Name, In: now.in, Out: now.out, WasIn: was.in, WasOut: was.out}
+		}
+	}
+	a.filter.Set(rules)
+
+	for id, p := range a.peers {
+		if _, exists := a.log.Device(id); !exists || !p.linked {
+			continue
+		}
+		if r := rules[p.device.IP]; r.In.Empty() && r.Out.Empty() {
+			if err := a.unlink(p); err != nil {
 				errs = errors.Join(errs, err)
 				continue
 			}
-			a.bind.RemovePeer(id)
-			delete(a.peers, id)
-			slog.Info("peer removed", "name", p.device.Name)
+			slog.Info("peer disconnected by policy", "name", p.device.Name)
 		}
 	}
-	for _, d := range a.log.Devices() {
-		if a.peers[d.Identity] != nil || d.Identity == a.self.Identity {
+	for _, d := range current {
+		if d.Identity == self.Identity {
+			continue
+		}
+		p := a.peers[d.Identity]
+		if p == nil {
+			p = &peer{device: d}
+			a.peers[d.Identity] = p
+		}
+		p.device = d // groups may have changed
+		if r := rules[d.IP]; p.linked || r.In.Empty() && r.Out.Empty() {
 			continue
 		}
 		if err := a.engine.add(d.WireGuard, d.IP, a.bind.AddPeer(d.Identity, d.IP)); err != nil {
 			errs = errors.Join(errs, err)
 			continue
 		}
-		a.peers[d.Identity] = &peer{device: d}
-		slog.Info("peer added", "name", d.Name, "ip", d.IP)
+		p.linked, p.wait = true, 0
+		if p.signed.Payload != nil {
+			a.bind.SetCandidates(d.Identity, p.announced.ProbeKey, p.announced.Endpoints)
+		}
+		slog.Info("peer connected by policy", "name", d.Name, "ip", d.IP)
 	}
 	return errs
+}
+
+// remember returns what a policy allows between this device and d, and adds it
+// to what was allowed recently.
+func (a *Agent) remember(p *trust.Policy, self, d trust.Device) access {
+	now := access{in: policy.Between(p, d, self), out: policy.Between(p, self, d)}
+	was := a.past[d.Identity]
+	a.past[d.Identity] = access{was.in.Union(now.in), was.out.Union(now.out)}
+	return now
+}
+
+func (a *Agent) unlink(p *peer) error {
+	if !p.linked {
+		return nil
+	}
+	if err := a.engine.remove(p.device.WireGuard); err != nil {
+		return err
+	}
+	a.bind.RemovePeer(p.device.Identity)
+	p.linked = false
+	return nil
 }
 
 // hear records a peer's announcement if it is genuine and newer.
@@ -446,6 +529,9 @@ func (a *Agent) kickLoop(ctx context.Context) error {
 		}
 		a.mu.Lock()
 		for id, p := range a.peers {
+			if !p.linked {
+				continue
+			}
 			st := a.bind.Status(id)
 			if time.Since(stats[p.device.WireGuard].Handshake) < sessionLife {
 				p.wait = 0

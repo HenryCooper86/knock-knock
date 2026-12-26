@@ -20,7 +20,9 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"knock-knock/internal/api"
+	"knock-knock/internal/filter"
 	"knock-knock/internal/link"
+	"knock-knock/internal/policy"
 	"knock-knock/internal/server"
 	"knock-knock/internal/transport"
 	"knock-knock/internal/trust"
@@ -73,6 +75,7 @@ func newNetwork(t *testing.T) *network {
 	n.ok(err)
 	code, _ := n.srv.ClaimCode()
 	n.ok(n.client.Claim(t.Context(), code, n.log.Since(0)[0]))
+	n.policy("allow * -> *: any")
 	return n
 }
 
@@ -86,6 +89,13 @@ func (n *network) ok(err error) {
 func (n *network) submit(sign func(*trust.Log) (trust.Signed, error)) {
 	n.Helper()
 	n.ok(Submit(n.Context(), n.client, n.log.ID(), n.log, sign))
+}
+
+func (n *network) policy(text string) {
+	n.Helper()
+	p, _, err := policy.Parse(text, n.log.Devices())
+	n.ok(err)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignPolicy(n.admin, p) })
 }
 
 func (n *network) link(kind string) link.Link {
@@ -275,8 +285,10 @@ func TestInterruptedInviteResumes(t *testing.T) {
 	dir, l := Dir(t.TempDir()), n.link(link.Invite)
 	// Crash after the server accepts the device but before the log is saved.
 	cut := func(path string, r *api.SyncResponse) {
-		if path == "/v1/log" && len(r.Entries) > 2 {
-			r.Entries = r.Entries[:2]
+		if path == "/v1/log" && len(r.Entries) > 3 {
+			r.Entries = r.Entries[:3]
+		} else if path == "/v1/log" && len(r.Entries) < 3 {
+			r.Entries = nil // the page with the rest
 		}
 	}
 	n.tamper.Store(&cut)
@@ -678,5 +690,114 @@ func TestPathThatTurnsBad(t *testing.T) {
 			t.Fatal("lost again after recovering")
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func linked(r *running) (n int) {
+	s, _ := r.Status()
+	for _, p := range s.Peers {
+		if p.Linked {
+			n++
+		}
+	}
+	return
+}
+
+func TestPolicyIsEnforced(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	n.policy("")
+	a, b, c := n.up(n.join("a")), n.up(n.join("b")), n.up(n.join("c"))
+	eventually(t, "devices to know each other", func() bool { s, _ := a.Status(); return s.Connected && len(s.Peers) == 2 })
+	if linked(a) != 0 || ping(a, b, 2*time.Second) {
+		t.Fatal("reachable without a rule")
+	}
+	n.refresh()
+	n.policy("allow a -> b: icmp")
+	if !ping(a, b, 15*time.Second) {
+		t.Fatal("rule does not open access")
+	}
+	if ping(b, a, 2*time.Second) {
+		t.Fatal("rule works backwards")
+	}
+	if linked(c) != 0 || linked(a) != 1 {
+		t.Fatal("unrelated device is connected")
+	}
+	s, _ := b.Status()
+	if len(s.Blocked) == 0 || s.Blocked[0].Peer != "a" || s.Blocked[0].Service != "icmp" || s.Blocked[0].Inbound {
+		t.Fatalf("blocked: %+v", s.Blocked)
+	}
+
+	// A device that ignores its own rules is stopped by the receiver.
+	b.filter.Set(map[netip.Addr]filter.Peer{a.self.IP: {ID: a.self.Identity, In: allow(t), Out: allow(t)}})
+	if ping(b, a, 2*time.Second) {
+		t.Fatal("receiver trusts the sender's filter")
+	}
+	s, _ = a.Status()
+	if len(s.Blocked) == 0 || !s.Blocked[0].Inbound {
+		t.Fatalf("blocked: %+v", s.Blocked)
+	}
+
+	n.policy("allow c -> b: icmp")
+	eventually(t, "a to be cut off", func() bool { return linked(a) == 0 })
+	if ping(a, b, 2*time.Second) {
+		t.Fatal("access survived its rule")
+	}
+	if !ping(c, b, 15*time.Second) {
+		t.Fatal("new rule has no effect")
+	}
+
+	// Groups change access without touching the policy.
+	n.policy("allow @ops -> b: icmp")
+	eventually(t, "c to be cut off", func() bool { return linked(c) == 0 })
+	n.submit(func(l *trust.Log) (trust.Signed, error) {
+		return l.SignSetGroups(n.admin, a.self.Identity, []string{"ops"})
+	})
+	if !ping(a, b, 15*time.Second) {
+		t.Fatal("joining the group gave no access")
+	}
+}
+
+func allow(t *testing.T) policy.Set {
+	p, _, err := policy.Parse("allow * -> *: any", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy.Between(&p, trust.Device{}, trust.Device{})
+}
+
+func TestRestartRemembersWithdrawnAccess(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	n.policy("")
+	dirA, dirB := n.join("a"), n.join("b")
+	n.refresh()
+	n.policy("allow a -> b: tcp/22\nallow b -> a: tcp/443")
+	n.policy("allow b -> a: tcp/443")
+	id, err := dirA.LoadIdentity()
+	n.ok(err)
+	n.ok(dirB.SaveLog(n.log))
+	b, err := NewAgent(Options{Dir: dirB, Tun: tuntest.NewChannelTUN().TUN()})
+	n.ok(err)
+	defer b.Close()
+	if was := b.past[id.ID()]; !was.in.TCP(22) || !was.out.TCP(443) || was.in.TCP(23) {
+		t.Fatalf("remembers in %v, out %v", was.in, was.out)
+	}
+}
+
+func TestHostileServerCannotFillMemory(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	l := n.link(link.Invite)
+	endless := func(path string, r *api.SyncResponse) {
+		if path == "/v1/log" && len(r.Entries) == 0 {
+			r.Entries = n.log.Since(0)
+		}
+	}
+	n.tamper.Store(&endless)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := Join(ctx, Dir(t.TempDir()), l, "a", -1, nil); err == nil || ctx.Err() != nil {
+		t.Fatalf("kept downloading: %v", err)
 	}
 }

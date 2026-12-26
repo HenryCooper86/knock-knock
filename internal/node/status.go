@@ -12,6 +12,9 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"knock-knock/internal/filter"
+	"knock-knock/internal/policy"
 )
 
 // Status is what `knock status` shows.
@@ -23,6 +26,9 @@ type Status struct {
 	ServerError string       `json:"server_error,omitempty"`
 	Entries     int          `json:"entries"`
 	Peers       []PeerStatus `json:"peers"`
+	// Policy is false until an admin has set one, when nothing is allowed.
+	Policy  bool           `json:"policy"`
+	Blocked []filter.Block `json:"blocked"`
 }
 
 // PeerStatus describes one peer.
@@ -30,6 +36,11 @@ type PeerStatus struct {
 	Name      string     `json:"name"`
 	IP        netip.Addr `json:"ip"`
 	Connected bool       `json:"connected"`
+	// In and Out are what the policy lets each side open on the other. If both
+	// are "nothing", the devices are not connected at all.
+	In     string `json:"in"`
+	Out    string `json:"out"`
+	Linked bool   `json:"linked"`
 	// Path is "direct", "relay" or empty when there is no way to reach the peer.
 	Path      string    `json:"path"`
 	Endpoint  string    `json:"endpoint,omitempty"`
@@ -53,11 +64,14 @@ func (a *Agent) Status() (Status, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}}
+	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{},
+		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
+	self, _ := a.log.Device(a.id.ID())
 	for id, p := range a.peers {
 		st := stats[p.device.WireGuard]
 		ps := PeerStatus{
-			Name: p.device.Name, IP: p.device.IP, Handshake: st.Handshake, Rx: st.Rx, Tx: st.Tx,
+			Name: p.device.Name, IP: p.device.IP, Handshake: st.Handshake, Linked: p.linked,
+			In: policy.Between(a.log.Policy(), p.device, self).String(), Out: policy.Between(a.log.Policy(), self, p.device).String(), Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),

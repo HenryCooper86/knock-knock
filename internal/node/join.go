@@ -100,13 +100,9 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 
 // finish downloads and verifies the log, and succeeds if this device is in it.
 func finish(ctx context.Context, dir Dir, id Identity, c *api.Client) (trust.Device, error) {
-	entries, err := c.Log(ctx, 0)
+	l, err := Update(ctx, c, id.Network, nil)
 	if err != nil {
 		return trust.Device{}, err
-	}
-	l, err := trust.Load(id.Network, entries)
-	if err != nil {
-		return trust.Device{}, fmt.Errorf("server sent a log that fails verification: %w", err)
 	}
 	d, ok := l.Device(id.ID())
 	if !ok {
@@ -156,17 +152,23 @@ func Update(ctx context.Context, c *api.Client, network trust.Hash, known *trust
 	if known != nil {
 		n = known.Len()
 	}
-	entries, err := c.Log(ctx, n)
-	if err != nil {
-		return known, err
-	}
-	if known == nil {
-		return trust.Load(network, entries)
-	}
-	for _, e := range entries {
-		if err := known.Append(e); err != nil {
-			return known, fmt.Errorf("server sent an invalid %w", err)
+	err := c.Log(ctx, n, func(page []trust.Signed) (err error) {
+		if known == nil {
+			known, err = trust.Load(network, page[:1])
+			page = page[1:]
 		}
+		for _, e := range page {
+			if err == nil {
+				err = known.Append(e)
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("server sent an invalid %w", err)
+		}
+		return nil
+	})
+	if err == nil && known == nil {
+		err = errors.New("server sent an empty log")
 	}
-	return known, nil
+	return known, err
 }

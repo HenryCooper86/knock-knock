@@ -18,14 +18,23 @@ const usage = `knock connects your devices in a private, encrypted network.
 Admin commands (run as yourself; the admin key stays on this computer):
   knock create - [--name home] [--range 100.80.0.0/16]
                                              create a network; asks for the claim link
-  knock invite [--uses 1] [--expires 24h]    make a secret link that enrolls a device
+  knock invite [--uses 1] [--expires 24h] [--groups servers,web]
+                                             make a secret link that enrolls a device
   knock link                                 show the public link for requesting approval
   knock pending                              list devices waiting for approval
-  knock approve <fingerprint>                approve the device showing this fingerprint
-  knock devices                              list devices
+  knock approve <fingerprint> [--groups servers]
+                                             approve the device showing this fingerprint
+  knock devices                              list devices and their groups
+  knock group <device> <groups>              set a device's groups: servers,web or none
   knock revoke <name>                        remove a device permanently
   knock invites                              list usable invites
   knock revoke-invite <id>                   cancel an invite
+
+Access commands (nothing is allowed until a policy allows it):
+  knock policy show                          print the current policy as a file
+  knock policy check <file>                  show what would change, without changing it
+  knock policy apply <file> [--yes]          show what would change, confirm, then apply
+  knock explain <from> <to> [service]        say what is allowed and which rule allows it
 
 Device commands:
   sudo knock join <link> [--name laptop]     enroll this device; use "-" to paste a secret link
@@ -34,7 +43,7 @@ Device commands:
 `
 
 type command struct {
-	args int // required positional arguments
+	args int // required positional arguments, or -1 if the command checks them
 	run  func(ctx context.Context, fs *flag.FlagSet) func(args []string) error
 }
 
@@ -42,6 +51,7 @@ var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain},
 	"join": {1, join}, "up": {0, up}, "status": {0, status},
 }
 
@@ -80,7 +90,7 @@ func dispatch(ctx context.Context, name string, argv []string) error {
 		}
 		args, argv = append(args, argv[0]), argv[1:]
 	}
-	if len(args) != c.args {
+	if c.args >= 0 && len(args) != c.args {
 		return fmt.Errorf("'knock %s' takes %d argument(s), got %d; run 'knock help'", name, c.args, len(args))
 	}
 	return run(args)

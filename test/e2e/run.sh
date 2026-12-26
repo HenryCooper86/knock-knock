@@ -31,6 +31,7 @@ up() { docker exec -d $id-$1 sh -c 'exec knock up >/tmp/up.log 2>&1'; }
 wait_for "claim link" sh -c "docker logs $id-srv 2>&1 | grep -q knock://"
 claim=$(docker logs $id-srv 2>&1 | grep -o 'knock://[^ ]*')
 echo "$claim" | docker exec -i $id-a knock create -
+echo 'allow * -> *: any' | docker exec -i $id-a knock policy apply - --yes
 
 echo "== invite: a and b"
 for c in a b; do

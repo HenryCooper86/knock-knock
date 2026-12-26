@@ -163,7 +163,7 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if err := s.save(); err != nil {
 			return err
 		}
-		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\nBack it up somewhere safe. Without it, nobody can add or remove devices.\n\nNext: run 'knock invite', then use the link on a device.\n",
+		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\nBack it up somewhere safe. Without it, nobody can add or remove devices.\n\nNext: run 'knock invite' and use the link on a device. Devices cannot reach\neach other until you apply a policy; see 'knock policy show'.\n",
 			log.Name(), log.Prefix(), filepath.Join(string(dir), adminFile))
 		return nil
 	}
@@ -172,7 +172,12 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	uses := fs.Int("uses", 1, "how many devices can use the link")
 	expires := fs.Duration("expires", 24*time.Hour, "how long the link works")
+	groupList := fs.String("groups", "none", "groups for devices that use the link")
 	return func([]string) error {
+		groups, err := parseGroups(*groupList)
+		if err != nil {
+			return err
+		}
 		s, err := open(ctx)
 		if err != nil {
 			return err
@@ -180,7 +185,7 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		key := trust.NewSigningKey()
 		until := time.Now().Add(*expires)
 		if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
-			return l.SignInvite(s.key, trust.Invite{Key: trust.PublicKey(key), Uses: *uses, Expires: until.Unix()})
+			return l.SignInvite(s.key, trust.Invite{Key: trust.PublicKey(key), Uses: *uses, Expires: until.Unix(), Groups: groups})
 		}); err != nil {
 			return err
 		}
@@ -231,8 +236,13 @@ func pending(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 	}
 }
 
-func approve(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+func approve(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	groupList := fs.String("groups", "none", "groups for the device")
 	return func(args []string) error {
+		groups, err := parseGroups(*groupList)
+		if err != nil {
+			return err
+		}
 		want := trust.NormalizeFingerprint(args[0])
 		if want == "" {
 			return errors.New("enter the full 16-character fingerprint shown on the device")
@@ -253,7 +263,7 @@ func approve(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			if err != nil {
 				return err
 			}
-			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(s.key, r) }); err != nil {
+			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(s.key, r, groups...) }); err != nil {
 				return err
 			}
 			d, _ := s.log.Device(j.Identity)
@@ -271,9 +281,9 @@ func devices(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			return err
 		}
 		w := table()
-		fmt.Fprintln(w, "NAME\tADDRESS\tADDED")
+		fmt.Fprintln(w, "NAME\tADDRESS\tGROUPS\tADDED")
 		for _, d := range s.log.Devices() {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.IP, d.Added.Format("2006-01-02 15:04"))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.IP, formatGroups(d.Groups), d.Added.Format("2006-01-02 15:04"))
 		}
 		return w.Flush()
 	}

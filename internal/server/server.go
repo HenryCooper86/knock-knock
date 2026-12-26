@@ -27,6 +27,8 @@ import (
 
 const (
 	maxBody    = 64 << 10
+	maxAdmin   = 512 << 10 // an admin may submit a large policy
+	maxPage    = 4 << 20   // log entries per response
 	maxPending = 100
 	pendingTTL = time.Hour
 )
@@ -197,7 +199,13 @@ func (s *Server) Handler() http.Handler {
 			if err != nil {
 				err = fail(http.StatusUnauthorized, "%v", err)
 			} else {
-				r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+				limit := int64(maxBody)
+				s.mu.Lock()
+				if s.log != nil && s.log.IsAdmin(who) {
+					limit = maxAdmin
+				}
+				s.mu.Unlock()
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 				out, err = h(who, w, r)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -321,7 +329,14 @@ func (s *Server) since(r *http.Request) ([]trust.Signed, error) {
 	if n > s.log.Len() {
 		return nil, fail(http.StatusConflict, "server has fewer log entries than you; was it restored from an old backup?")
 	}
-	return s.log.Since(n), nil
+	out := s.log.Since(n)
+	size := 0
+	for i, e := range out {
+		if size += len(e.Payload); size > maxPage && i > 0 {
+			return out[:i], nil
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) handleLog(who trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {

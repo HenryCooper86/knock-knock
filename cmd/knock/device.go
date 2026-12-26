@@ -143,9 +143,13 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			}
 		}
 		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
+		if !s.Policy {
+			fmt.Print("No policy has been applied, so nothing is allowed. An admin can run 'knock policy apply'.\n\n")
+		}
 		w := table()
 		fmt.Fprintln(w, "PEER\tADDRESS\tSTATE\tPATH\tLAST HANDSHAKE")
 		ahead, forked := false, ""
+		hidden := 0
 		for _, p := range s.Peers {
 			state, last := "unreachable", "never"
 			if p.Connected {
@@ -164,9 +168,28 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			if p.Forked {
 				forked = p.Name
 			}
+			if !p.Linked {
+				hidden++
+				continue
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, p.IP, state, route, last)
 		}
 		w.Flush()
+		if hidden > 0 && s.Policy {
+			fmt.Printf("\nDevices with no access to or from this one: %d\n", hidden)
+		}
+		if len(s.Blocked) > 0 {
+			fmt.Println("\nRecently blocked:")
+			b := table()
+			for _, x := range s.Blocked[:min(len(s.Blocked), 5)] {
+				from, to := s.Name, x.Peer
+				if x.Inbound {
+					from, to = to, from
+				}
+				fmt.Fprintf(b, "  %s -> %s\t%s\tpackets: %d\t%s ago\n", from, to, x.Service, x.Count, time.Since(x.Last).Round(time.Second))
+			}
+			b.Flush()
+		}
 		if forked != "" {
 			fmt.Printf("\nWARNING: %s has a different network history from this device. The server may be hiding a change, such as a removed device. Compare 'knock devices' with the peers above before trusting this network.\n", forked)
 		}

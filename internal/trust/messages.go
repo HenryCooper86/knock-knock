@@ -37,6 +37,8 @@ func OpenJoin(s Signed, network Hash) (r JoinRequest, err error) {
 		return r, fmt.Errorf("join request: %w", err)
 	}
 	switch {
+	case len(s.Payload) > maxSmall:
+		err = errors.New("join request is too large")
 	case r.Network != network:
 		err = errors.New("join request is for a different network")
 	case !ValidName(r.Name):
@@ -49,6 +51,9 @@ func OpenJoin(s Signed, network Hash) (r JoinRequest, err error) {
 
 // JoinFingerprint is the code an admin compares before approving a device.
 func JoinFingerprint(s Signed) string { return fingerprint(s.Payload) }
+
+// maxSmall bounds every signed message except policies.
+const maxSmall = 8 << 10
 
 // MaxEndpoints bounds how many addresses a device may announce.
 const MaxEndpoints = 16
@@ -82,6 +87,8 @@ func OpenAnnouncement(s Signed, network Hash) (a Announcement, err error) {
 		return a, fmt.Errorf("announcement: %w", err)
 	}
 	switch {
+	case len(s.Payload) > maxSmall:
+		err = errors.New("announcement is too large")
 	case a.Network != network:
 		err = errors.New("announcement is for a different network")
 	case len(a.Endpoints) > MaxEndpoints:

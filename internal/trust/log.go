@@ -23,12 +23,23 @@ type Invite struct {
 	Key     Key   `json:"key"`
 	Expires int64 `json:"expires"` // Unix seconds
 	Uses    int   `json:"uses"`
+	// Groups are given to every device that uses the invite.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // AddDevice admits a device at a fixed overlay address.
 type AddDevice struct {
 	Request Signed     `json:"request"`
 	IP      netip.Addr `json:"ip"`
+	// Groups may be set only by an admin. An invite's groups come from the
+	// invite itself, so its holder cannot choose them.
+	Groups []string `json:"groups,omitempty"`
+}
+
+// SetGroups replaces the groups a device is in.
+type SetGroups struct {
+	Device Key      `json:"device"`
+	Groups []string `json:"groups"`
 }
 
 // payload is the signed content of an entry. Exactly one body must be set.
@@ -43,10 +54,12 @@ type payload struct {
 	RevokeInvite *Key       `json:"revoke_invite,omitempty"`
 	Device       *AddDevice `json:"device,omitempty"`
 	RevokeDevice *Key       `json:"revoke_device,omitempty"`
+	SetGroups    *SetGroups `json:"set_groups,omitempty"`
+	Policy       *Policy    `json:"policy,omitempty"`
 }
 
 func (p *payload) bodies() (n int) {
-	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil} {
+	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil} {
 		if set {
 			n++
 		}
@@ -61,6 +74,7 @@ type Device struct {
 	Name      string
 	IP        netip.Addr
 	Added     time.Time
+	Groups    []string
 }
 
 // InviteState is an invite plus how much of it has been used.
@@ -91,6 +105,7 @@ type Log struct {
 	devices map[Key]Device
 	seen    map[Key]bool // every key ever enrolled, so none can return
 	lastIP  netip.Addr
+	policy  *Policy // nil until the first one, which means deny everything
 }
 
 // Load replays entries and checks that they belong to the network id.
@@ -105,6 +120,31 @@ func Load(id Hash, entries []Signed) (*Log, error) {
 		}
 	}
 	return l, nil
+}
+
+// Walk replays entries, calling before with the state in force just before each
+// change to who may access what.
+func Walk(id Hash, entries []Signed, before func(l *Log, changed time.Time)) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	l, err := Load(id, entries[:1])
+	if err != nil {
+		return err
+	}
+	for _, e := range entries[1:] {
+		var p payload
+		if err := decodeStrict(e.Payload, &p); err != nil {
+			return err
+		}
+		if p.Policy != nil || p.SetGroups != nil {
+			before(l, time.Unix(p.Time, 0))
+		}
+		if err := l.Append(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Create starts a new network with admin as its only admin.
@@ -141,6 +181,11 @@ func (l *Log) append(e Signed) error {
 	if err := decodeStrict(e.Payload, &p); err != nil {
 		return err
 	}
+	// Devices sign their own entries with an invite, so they must not be able
+	// to bloat a log that everyone keeps forever.
+	if p.Policy == nil && len(e.Payload) > maxSmall {
+		return errors.New("is too large")
+	}
 	if p.Seq != uint64(len(l.entries)) || p.Prev != l.head {
 		return ErrConflict
 	}
@@ -175,6 +220,9 @@ func (l *Log) append(e Signed) error {
 		if i.Uses < 1 || i.Uses > 1000 || i.Expires <= p.Time {
 			return errors.New("invite limits are invalid")
 		}
+		if err := checkGroups(i.Groups); err != nil {
+			return err
+		}
 		l.invites[i.Key] = &InviteState{Invite: i}
 	case p.RevokeInvite != nil:
 		i := l.invites[*p.RevokeInvite]
@@ -191,6 +239,21 @@ func (l *Log) append(e Signed) error {
 			return errors.New("no such device")
 		}
 		delete(l.devices, *p.RevokeDevice)
+	case p.SetGroups != nil:
+		d, ok := l.devices[p.SetGroups.Device]
+		if !ok {
+			return errors.New("no such device")
+		}
+		if err := checkGroups(p.SetGroups.Groups); err != nil {
+			return err
+		}
+		d.Groups = p.SetGroups.Groups
+		l.devices[d.Identity] = d
+	case p.Policy != nil:
+		if err := p.Policy.Check(); err != nil {
+			return err
+		}
+		l.policy = p.Policy
 	}
 	l.entries = append(l.entries, e)
 	l.head = EntryHash(e)
@@ -245,12 +308,20 @@ func (l *Log) addDevice(p payload) error {
 			return fmt.Errorf("name %q is taken", r.Name)
 		}
 	}
+	groups := p.Device.Groups
+	if err := checkGroups(groups); err != nil {
+		return err
+	}
 	if invite != nil {
+		if len(groups) > 0 {
+			return errors.New("an invite cannot choose groups")
+		}
+		groups = invite.Groups
 		invite.Used++
 	}
 	l.seen[r.Identity], l.seen[r.WireGuard] = true, true
 	l.lastIP = ip
-	l.devices[r.Identity] = Device{Identity: r.Identity, WireGuard: r.WireGuard, Name: r.Name, IP: ip, Added: time.Unix(p.Time, 0)}
+	l.devices[r.Identity] = Device{Identity: r.Identity, WireGuard: r.WireGuard, Name: r.Name, IP: ip, Added: time.Unix(p.Time, 0), Groups: groups}
 	return nil
 }
 
@@ -300,13 +371,22 @@ func (l *Log) SignRevokeDevice(admin ed25519.PrivateKey, k Key) (Signed, error) 
 	return l.signNext(admin, payload{RevokeDevice: &k})
 }
 
-// SignDevice admits the device in req using an admin or invite key.
-func (l *Log) SignDevice(by ed25519.PrivateKey, req Signed) (Signed, error) {
+func (l *Log) SignSetGroups(admin ed25519.PrivateKey, k Key, groups []string) (Signed, error) {
+	return l.signNext(admin, payload{SetGroups: &SetGroups{Device: k, Groups: groups}})
+}
+
+func (l *Log) SignPolicy(admin ed25519.PrivateKey, p Policy) (Signed, error) {
+	return l.signNext(admin, payload{Policy: &p})
+}
+
+// SignDevice admits the device in req using an admin or invite key. Only an
+// admin can pass groups.
+func (l *Log) SignDevice(by ed25519.PrivateKey, req Signed, groups ...string) (Signed, error) {
 	ip, err := l.freeIP()
 	if err != nil {
 		return Signed{}, err
 	}
-	return l.signNext(by, payload{Device: &AddDevice{Request: req, IP: ip}})
+	return l.signNext(by, payload{Device: &AddDevice{Request: req, IP: ip, Groups: groups}})
 }
 
 // EntrySigner returns who claims to have signed e and when. It does not verify.
@@ -328,6 +408,9 @@ func (l *Log) Since(n int) []Signed { return slices.Clone(l.entries[n:]) }
 func (l *Log) Conflicts(n uint64, head Hash) bool {
 	return n == 0 || (n <= uint64(len(l.hashes)) && l.hashes[n-1] != head)
 }
+
+// Policy returns the current policy. Nil means nothing is allowed.
+func (l *Log) Policy() *Policy { return l.policy }
 
 // Head is the hash of the newest entry.
 func (l *Log) Head() Hash { return l.head }

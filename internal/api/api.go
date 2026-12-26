@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"knock-knock/internal/transport"
 	"knock-knock/internal/trust"
@@ -103,12 +104,19 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		return fmt.Errorf("contacting server: %w", err)
 	}
 	defer resp.Body.Close()
-	r := io.LimitReader(resp.Body, 64<<20)
+	r := io.LimitReader(resp.Body, 16<<20)
 	if resp.StatusCode != http.StatusOK {
 		e := &Error{Status: resp.StatusCode}
 		if json.NewDecoder(io.LimitReader(r, 4096)).Decode(e) != nil || e.Message == "" {
 			e.Message = "server replied " + strings.ToLower(http.StatusText(resp.StatusCode))
 		}
+		// The server is not trusted, and this is shown on a terminal.
+		e.Message = strings.Map(func(r rune) rune {
+			if unicode.IsPrint(r) {
+				return r
+			}
+			return -1
+		}, e.Message)
 		return e
 	}
 	if out == nil {
@@ -122,11 +130,22 @@ func (c *Client) Claim(ctx context.Context, code trust.Key, genesis trust.Signed
 	return c.do(ctx, "POST", "/v1/claim", nil, ClaimRequest{code, genesis}, nil)
 }
 
-// Log fetches entries after the first n.
-func (c *Client) Log(ctx context.Context, n int) ([]trust.Signed, error) {
-	var r LogResponse
-	err := c.do(ctx, "GET", "/v1/log", url.Values{"from": {strconv.Itoa(n)}}, nil, &r)
-	return r.Entries, err
+// Log fetches entries after the first n. Each page is passed to verify, which
+// must reject bad entries, or a hostile server could send them forever.
+func (c *Client) Log(ctx context.Context, n int, verify func([]trust.Signed) error) error {
+	for { // the server sends long logs in pages
+		var r LogResponse
+		if err := c.do(ctx, "GET", "/v1/log", url.Values{"from": {strconv.Itoa(n)}}, nil, &r); err != nil {
+			return err
+		}
+		if len(r.Entries) == 0 {
+			return nil
+		}
+		if err := verify(r.Entries); err != nil {
+			return err
+		}
+		n += len(r.Entries)
+	}
 }
 
 // Submit appends an entry. Status 409 means the caller's log is out of date.

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,12 @@ func (f *fixture) as(k ed25519.PrivateKey) *api.Client {
 	}
 	f.Cleanup(c.Close)
 	return c
+}
+
+// fetch downloads the whole log without verifying it.
+func (f *fixture) fetch(k ed25519.PrivateKey, n int) (all []trust.Signed, err error) {
+	err = f.as(k).Log(f.Context(), n, func(p []trust.Signed) error { all = append(all, p...); return nil })
+	return
 }
 
 func (f *fixture) claim() {
@@ -111,12 +118,12 @@ func TestClaim(t *testing.T) {
 
 func TestAccess(t *testing.T) {
 	f := start(t)
-	_, err := f.as(f.admin).Log(t.Context(), 0)
+	_, err := f.fetch(f.admin, 0)
 	f.status(err, 404)
 	f.claim()
 	dev, stranger := f.device("a", 1), trust.NewSigningKey()
 
-	_, err = f.as(stranger).Log(t.Context(), 0)
+	_, err = f.fetch(stranger, 0)
 	f.status(err, 403)
 	_, err = f.as(stranger).Sync(t.Context(), 0, "", 0)
 	f.status(err, 403)
@@ -131,7 +138,7 @@ func TestAccess(t *testing.T) {
 	e, err := f.log.SignRevokeDevice(f.admin, trust.PublicKey(dev))
 	f.ok(err)
 	f.status(f.as(dev).Submit(t.Context(), e), 400)
-	_, err = f.as(dev).Log(t.Context(), 99)
+	_, err = f.fetch(dev, 99)
 	f.status(err, 409)
 }
 
@@ -139,7 +146,7 @@ func TestWrongServerKey(t *testing.T) {
 	f := start(t)
 	c, err := api.NewClient(f.addr, trust.PublicKey(trust.NewSigningKey()), f.admin)
 	f.ok(err)
-	if _, err := c.Log(t.Context(), 0); err == nil || api.IsStatus(err, 404) {
+	if err := c.Log(t.Context(), 0, nil); err == nil || api.IsStatus(err, 404) {
 		t.Fatalf("talked to a server with the wrong key: %v", err)
 	}
 }
@@ -149,10 +156,10 @@ func TestExpiredInviteIsRefused(t *testing.T) {
 	f.claim()
 	k := trust.NewSigningKey()
 	f.submit(f.log.SignInvite(f.admin, trust.Invite{Key: trust.PublicKey(k), Uses: 1, Expires: time.Now().Unix() + 2}))
-	_, err := f.as(k).Log(t.Context(), 0)
+	_, err := f.fetch(k, 0)
 	f.ok(err)
 	time.Sleep(2100 * time.Millisecond)
-	_, err = f.as(k).Log(t.Context(), 0)
+	_, err = f.fetch(k, 0)
 	f.status(err, 403)
 }
 
@@ -206,7 +213,7 @@ func TestRestart(t *testing.T) {
 	if _, unclaimed := f.srv.ClaimCode(); unclaimed {
 		t.Fatal("server can be claimed again after a restart")
 	}
-	e, err := f.as(dev).Log(t.Context(), 0)
+	e, err := f.fetch(dev, 0)
 	f.ok(err)
 	if len(e) != f.log.Len() {
 		t.Fatalf("got %d entries, want %d", len(e), f.log.Len())
@@ -239,9 +246,75 @@ func TestClientIgnoresRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, gerr := c.Log(t.Context(), 0)
+	gerr := c.Log(t.Context(), 0, nil)
 	perr := c.Submit(t.Context(), trust.Signed{})
 	if !api.IsStatus(gerr, 307) || !api.IsStatus(perr, 307) || len(hit) != 0 {
 		t.Fatalf("%v, %v, %d requests forwarded", gerr, perr, len(hit))
+	}
+}
+
+func TestDevicesCannotBloatTheNetwork(t *testing.T) {
+	f := start(t)
+	f.claim()
+	dev := f.device("a", 1)
+	c := f.as(dev)
+	pad := func(s trust.Signed, n int) trust.Signed {
+		s.Payload = append(s.Payload, make([]byte, n)...)
+		for i := len(s.Payload) - n; i < len(s.Payload); i++ {
+			s.Payload[i] = ' '
+		}
+		s.Sig = ed25519.Sign(dev, append([]byte("knock-knock/announce/v1\x00"), s.Payload...))
+		return s
+	}
+	s, err := trust.SignAnnouncement(dev, trust.Announcement{Network: f.log.ID(), Time: time.Now().UnixMilli()})
+	f.ok(err)
+	f.status(c.Announce(t.Context(), pad(s, 10<<10)), 400)
+	f.status(c.Announce(t.Context(), pad(s, 380<<10)), 400)
+	f.ok(c.Announce(t.Context(), pad(s, 10)))
+}
+
+func TestLongLogArrivesInPages(t *testing.T) {
+	f := start(t)
+	f.claim()
+	dev := f.device("a", 1)
+	p := trust.Policy{}
+	for range 1000 {
+		p.Rules = append(p.Rules, trust.Rule{From: []trust.Subject{trust.Everyone}, To: []trust.Subject{trust.Everyone},
+			Allow: []trust.Access{{Proto: trust.Any}}, Note: strings.Repeat("n", 190)})
+	}
+	for range 20 { // about 5 MB
+		f.submit(f.log.SignPolicy(f.admin, p))
+	}
+	got, err := f.fetch(dev, 0)
+	f.ok(err)
+	if len(got) != f.log.Len() {
+		t.Fatalf("got %d of %d entries", len(got), f.log.Len())
+	}
+	r, err := f.as(dev).Sync(t.Context(), 0, "", 0)
+	f.ok(err)
+	if len(r.Entries) == 0 || len(r.Entries) == f.log.Len() {
+		t.Fatalf("one response has %d entries", len(r.Entries))
+	}
+}
+
+func TestServerMessagesAreMadeSafe(t *testing.T) {
+	key := trust.NewSigningKey()
+	cfg, err := transport.ServerConfig(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":"hi\u001b[2J\u009b\r\n there"}`))
+	}))
+	evil.TLS = cfg
+	evil.StartTLS()
+	defer evil.Close()
+	c, err := api.NewClient(evil.Listener.Addr().String(), trust.PublicKey(key), trust.NewSigningKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Log(t.Context(), 0, nil); err == nil || err.Error() != "hi[2J there" {
+		t.Fatalf("%q", err)
 	}
 }

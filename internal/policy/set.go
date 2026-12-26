@@ -1,0 +1,268 @@
+// Package policy reads, evaluates and explains access rules.
+package policy
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"knock-knock/internal/trust"
+)
+
+type ports struct{ lo, hi uint16 }
+
+// Set is the services one device may reach on another. Ranges are sorted and
+// never touch, so equal sets have equal contents.
+type Set struct {
+	any      bool // every protocol, including ones that cannot be named
+	icmp     bool
+	tcp, udp []ports
+}
+
+// Empty reports whether nothing is allowed.
+func (s Set) Empty() bool { return !s.any && !s.icmp && len(s.tcp) == 0 && len(s.udp) == 0 }
+
+func merge(rs []ports, r ports) []ports {
+	var out []ports
+	for _, x := range rs {
+		// Compare as ints: ports 65535 and 0 are not neighbours.
+		if int(x.hi)+1 < int(r.lo) || int(r.hi)+1 < int(x.lo) {
+			out = append(out, x)
+		} else {
+			r = ports{min(r.lo, x.lo), max(r.hi, x.hi)}
+		}
+	}
+	out = append(out, r)
+	slices.SortFunc(out, func(a, b ports) int { return int(a.lo) - int(b.lo) })
+	return out
+}
+
+func (s *Set) add(a trust.Access) {
+	switch a.Proto {
+	case trust.Any:
+		s.any = true
+	case trust.ICMP:
+		s.icmp = true
+	case trust.TCP:
+		s.tcp = merge(s.tcp, ports{a.From, a.To})
+	case trust.UDP:
+		s.udp = merge(s.udp, ports{a.From, a.To})
+	}
+}
+
+// Union returns everything allowed by s or o.
+func (s Set) Union(o Set) Set {
+	u := Set{any: s.any || o.any, icmp: s.icmp || o.icmp, tcp: s.tcp, udp: s.udp}
+	for _, r := range o.tcp {
+		u.tcp = merge(u.tcp, r)
+	}
+	for _, r := range o.udp {
+		u.udp = merge(u.udp, r)
+	}
+	return u
+}
+
+func in(rs []ports, p uint16) bool {
+	for _, r := range rs {
+		if p >= r.lo && p <= r.hi {
+			return true
+		}
+	}
+	return false
+}
+
+// Any reports whether every protocol is allowed.
+func (s Set) Any() bool { return s.any }
+
+// TCP reports whether a TCP destination port is allowed.
+func (s Set) TCP(port uint16) bool { return s.any || in(s.tcp, port) }
+
+// UDP reports whether a UDP destination port is allowed.
+func (s Set) UDP(port uint16) bool { return s.any || in(s.udp, port) }
+
+// ICMP reports whether ping is allowed.
+func (s Set) ICMP() bool { return s.any || s.icmp }
+
+// covers reports whether all of a is allowed.
+func (s Set) covers(a trust.Access) bool {
+	whole := func(rs []ports) bool {
+		return slices.ContainsFunc(rs, func(r ports) bool { return a.From >= r.lo && a.To <= r.hi })
+	}
+	switch a.Proto {
+	case trust.TCP:
+		return s.any || whole(s.tcp)
+	case trust.UDP:
+		return s.any || whole(s.udp)
+	case trust.ICMP:
+		return s.ICMP()
+	}
+	return s.any
+}
+
+// overlaps reports whether some of a is allowed.
+func (s Set) overlaps(a trust.Access) bool {
+	if a.Proto == trust.Any {
+		return !s.Empty()
+	}
+	var asked Set
+	asked.add(a)
+	return s.any || asked.minus(s).String() != asked.String()
+}
+
+func subtract(rs, cut []ports) (out []ports) {
+	for _, r := range rs {
+		lo := int(r.lo)
+		for _, c := range cut {
+			if int(c.hi) < lo || c.lo > r.hi {
+				continue
+			}
+			if int(c.lo) > lo {
+				out = append(out, ports{uint16(lo), c.lo - 1})
+			}
+			lo = int(c.hi) + 1
+		}
+		if lo <= int(r.hi) {
+			out = append(out, ports{uint16(lo), r.hi})
+		}
+	}
+	return
+}
+
+// minus returns what s allows and o does not.
+func (s Set) minus(o Set) Set {
+	if o.any {
+		return Set{}
+	}
+	if s.any {
+		return Set{any: true}
+	}
+	return Set{icmp: s.icmp && !o.icmp, tcp: subtract(s.tcp, o.tcp), udp: subtract(s.udp, o.udp)}
+}
+
+func (s Set) String() string {
+	if s.any {
+		return trust.Any
+	}
+	var out []string
+	for _, p := range []struct {
+		name string
+		rs   []ports
+	}{{trust.TCP, s.tcp}, {trust.UDP, s.udp}} {
+		for _, r := range p.rs {
+			out = append(out, trust.Access{Proto: p.name, From: r.lo, To: r.hi}.String())
+		}
+	}
+	if s.icmp {
+		out = append(out, trust.ICMP)
+	}
+	if len(out) == 0 {
+		return "nothing"
+	}
+	return strings.Join(out, ", ")
+}
+
+func matches(ss []trust.Subject, d trust.Device) bool {
+	return slices.ContainsFunc(ss, func(s trust.Subject) bool { return s.Matches(d) })
+}
+
+// Between returns what from may open on to.
+func Between(p *trust.Policy, from, to trust.Device) (s Set) {
+	for _, r := range rules(p) {
+		if matches(r.From, from) && matches(r.To, to) {
+			for _, a := range r.Allow {
+				s.add(a)
+			}
+		}
+	}
+	return
+}
+
+func rules(p *trust.Policy) []trust.Rule {
+	if p == nil {
+		return nil
+	}
+	return p.Rules
+}
+
+// Reason is one rule that contributes to an answer.
+type Reason struct {
+	Number int // from 1
+	Rule   trust.Rule
+}
+
+// Explain returns the rules that let from open some or all of a on to. With a nil access it
+// returns every rule connecting them in that direction.
+func Explain(p *trust.Policy, from, to trust.Device, a *trust.Access) (allowed bool, why []Reason) {
+	for i, r := range rules(p) {
+		if !matches(r.From, from) || !matches(r.To, to) {
+			continue
+		}
+		var s Set
+		for _, x := range r.Allow {
+			s.add(x)
+		}
+		if a == nil || s.overlaps(*a) {
+			why = append(why, Reason{i + 1, r})
+		}
+	}
+	all := Between(p, from, to)
+	if a == nil {
+		return !all.Empty(), why
+	}
+	// Several rules can cover a port range together.
+	return all.covers(*a), why
+}
+
+// Change is a difference in what one device may reach on another.
+type Change struct {
+	From, To     trust.Device
+	Gained, Lost Set
+	Now          Set
+}
+
+// Diff compares two policies for every pair of devices.
+func Diff(before, after *trust.Policy, devices []trust.Device) []Change {
+	return diff(before, after, devices, devices)
+}
+
+// DiffDevices compares the same devices before and after a change to them, such
+// as new groups.
+func DiffDevices(p *trust.Policy, before, after []trust.Device) []Change {
+	return diff(p, p, before, after)
+}
+
+func diff(p, q *trust.Policy, before, after []trust.Device) (out []Change) {
+	old := map[trust.Key]trust.Device{}
+	for _, d := range before {
+		old[d.Identity] = d
+	}
+	for _, from := range after {
+		for _, to := range after {
+			if from.Identity == to.Identity {
+				continue
+			}
+			var x Set
+			f, ok1 := old[from.Identity]
+			t, ok2 := old[to.Identity]
+			if ok1 && ok2 {
+				x = Between(p, f, t)
+			}
+			y := Between(q, from, to)
+			if c := (Change{from, to, y.minus(x), x.minus(y), y}); !c.Gained.Empty() || !c.Lost.Empty() {
+				out = append(out, c)
+			}
+		}
+	}
+	return
+}
+
+func (c Change) String() string {
+	s := c.From.Name + " -> " + c.To.Name + ":"
+	if !c.Gained.Empty() {
+		s += fmt.Sprintf(" +[%s]", c.Gained)
+	}
+	if !c.Lost.Empty() {
+		s += fmt.Sprintf(" -[%s]", c.Lost)
+	}
+	return s
+}
