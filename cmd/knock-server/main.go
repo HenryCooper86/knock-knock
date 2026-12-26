@@ -50,8 +50,14 @@ func run() error {
 		fmt.Printf("This server has no network yet. On your own computer, run 'knock create -' and paste this link:\n\n  %s\n\nKeep it private: whoever uses it first owns the server.\n\n",
 			link.Link{Kind: link.Claim, Addr: *advertise, Server: s.Key(), Secret: code})
 	}
+	// STUN uses the UDP port with the same number, so there is one port to open.
+	pc, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(ln.Addr().(*net.TCPAddr).AddrPort()))
+	if err != nil {
+		return err
+	}
 	slog.Info("listening", "addr", ln.Addr(), "advertise", *advertise)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go server.ServeSTUN(ctx, pc)
 	return s.Serve(ctx, ln)
 }

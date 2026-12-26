@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"knock-knock/internal/api"
@@ -50,7 +51,7 @@ func newNetwork(t *testing.T) *network {
 	cfg, err := transport.ServerConfig(n.key)
 	n.ok(err)
 	real := n.srv.Handler()
-	n.front = &http.Server{TLSConfig: cfg, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	n.front = &http.Server{TLSConfig: cfg, TLSNextProto: n.srv.NextProtos(), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		real.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()
@@ -116,7 +117,12 @@ type running struct {
 	stop func()
 }
 
-func (n *network) up(dir Dir) *running {
+func (n *network) up(dir Dir) *running { n.Helper(); return n.start(dir, false) }
+
+func (n *network) start(dir Dir, noUDP bool) *running { n.Helper(); return n.via(dir, noUDP, nil) }
+
+// via announces only the address returned by front, given the real one.
+func (n *network) via(dir Dir, noUDP bool, front func(netip.AddrPort) netip.AddrPort) *running {
 	n.Helper()
 	// Reserve a free port so the announced endpoint is known in advance.
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -140,9 +146,14 @@ func (n *network) up(dir Dir) *running {
 			}
 		}
 	}()
+	ep := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))
+	if front != nil {
+		ep = front(ep)
+	}
 	r.Agent, err = NewAgent(Options{
-		Dir: dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true,
-		Endpoints: []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))},
+		onlyEndpoints: front != nil,
+		Dir:           dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true, noUDP: noUDP,
+		Endpoints: []netip.AddrPort{ep},
 	})
 	n.ok(err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -385,20 +396,15 @@ func TestEndpointFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &Agent{log: l}
+	ok := (&Agent{}).dialable(l.Prefix())
 	for s, want := range map[string]bool{
 		"192.168.1.5:41820": true, "[2001:db8::1]:41820": true,
 		"127.0.0.1:1": false, "0.0.0.0:1": false, "224.0.0.1:1": false, "10.0.0.1:0": false,
 		"100.80.0.9:41820": false, "[::ffff:127.0.0.1]:1": false,
 	} {
-		if got := a.dialable(netip.MustParseAddrPort(s)); got != want {
+		if got := ok(netip.MustParseAddrPort(s)); got != want {
 			t.Errorf("%s: %v", s, got)
 		}
-	}
-	eps := []netip.AddrPort{netip.MustParseAddrPort("8.8.8.8:1"), netip.MustParseAddrPort("192.168.1.5:1")}
-	preferLocal(eps, []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")})
-	if eps[0].Addr().String() != "192.168.1.5" {
-		t.Error("local endpoint is not first")
 	}
 }
 
@@ -501,7 +507,7 @@ func TestBusyPortFallsBack(t *testing.T) {
 	defer pc.Close()
 	busy := pc.LocalAddr().(*net.UDPAddr).Port
 	for range 20 { // the order of the interface event varies
-		e, err := newEngine(tuntest.NewChannelTUN().TUN(), NewIdentity().WireGuard, busy)
+		e, err := newEngine(tuntest.NewChannelTUN().TUN(), conn.NewDefaultBind(), NewIdentity().WireGuard, busy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -525,5 +531,152 @@ func TestDirLock(t *testing.T) {
 	unlock()
 	if _, err := d.Lock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func (r *running) pathTo(name string) string {
+	s, _ := r.Status()
+	for _, p := range s.Peers {
+		if p.Name == name {
+			return p.Path
+		}
+	}
+	return "unknown"
+}
+
+func TestRelayThenDirectThenRelay(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	a, b := n.start(n.join("a"), true), n.start(n.join("b"), true)
+	if !ping(a, b, 15*time.Second) || !ping(b, a, 5*time.Second) {
+		t.Fatal("no connection through the relay")
+	}
+	if p := a.pathTo("b"); p != "relay" {
+		t.Fatalf("path is %q", p)
+	}
+	started, _ := a.Status()
+
+	a.bind.DisableUDP(false)
+	b.bind.DisableUDP(false)
+	a.bind.Reprobe()
+	eventually(t, "a direct path", func() bool { return a.pathTo("b") == "direct" && b.pathTo("a") == "direct" })
+	if !ping(a, b, 2*time.Second) {
+		t.Fatal("direct path does not carry traffic")
+	}
+
+	// Losing UDP in the middle of traffic falls back without a new handshake.
+	b.bind.DisableUDP(true)
+	if !ping(a, b, 8*time.Second) {
+		t.Fatal("did not fall back to the relay")
+	}
+	eventually(t, "the dead path to be dropped", func() bool { ping(a, b, time.Second); return a.pathTo("b") == "relay" })
+	ended, _ := a.Status()
+	if !started.Peers[0].Handshake.Equal(ended.Peers[0].Handshake) {
+		t.Fatal("changing path restarted the session")
+	}
+}
+
+func TestRevocationClosesRelay(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	dirB := n.join("b")
+	a, b := n.start(n.join("a"), true), n.start(dirB, true)
+	if !ping(b, a, 15*time.Second) {
+		t.Fatal("no connection through the relay")
+	}
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, b.id.ID()) })
+	eventually(t, "the relay to drop b", func() bool { return !b.bind.RelayConnected() })
+	time.Sleep(3 * time.Second) // long enough for b to have retried
+	if b.bind.RelayConnected() {
+		t.Fatal("the relay let a revoked device back in")
+	}
+}
+
+// middlebox forwards UDP to target and back. While drop is set, it passes
+// probes but discards everything else, like a hostile hop or a strict firewall.
+func middlebox(t *testing.T, drop *atomic.Bool) func(netip.AddrPort) netip.AddrPort {
+	return func(target netip.AddrPort) netip.AddrPort {
+		front, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { front.Close() })
+		pass := func(b []byte) bool { return !drop.Load() || strings.HasPrefix(string(b), "KNK1") }
+		go func() {
+			back := map[netip.AddrPort]*net.UDPConn{}
+			buf := make([]byte, 2048)
+			for {
+				k, from, err := front.ReadFromUDPAddrPort(buf)
+				if err != nil {
+					return
+				}
+				c := back[from]
+				if c == nil {
+					if c, err = net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(target)); err != nil {
+						return
+					}
+					t.Cleanup(func() { c.Close() })
+					back[from] = c
+					go func() {
+						buf := make([]byte, 2048)
+						for {
+							k, err := c.Read(buf)
+							if errors.Is(err, net.ErrClosed) {
+								return
+							}
+							if err == nil && pass(buf[:k]) {
+								front.WriteToUDPAddrPort(buf[:k], from)
+							}
+						}
+					}()
+				}
+				if pass(buf[:k]) {
+					c.Write(buf[:k])
+				}
+			}
+		}()
+		return front.LocalAddr().(*net.UDPAddr).AddrPort()
+	}
+}
+
+func TestPathThatDropsTraffic(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	var drop atomic.Bool
+	drop.Store(true)
+	a, b := n.via(n.join("a"), false, middlebox(t, &drop)), n.via(n.join("b"), false, middlebox(t, &drop))
+	// From the start: the path answers probes, but nothing may be lost to it.
+	for i := range 6 {
+		if !ping(a, b, 10*time.Second) || !ping(b, a, 2*time.Second) {
+			t.Fatalf("round %d: traffic is lost", i)
+		}
+		if a.pathTo("b") == "direct" {
+			t.Fatal("trusts a path that carries nothing")
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	eventually(t, "a to give up on the path", func() bool { ping(a, b, time.Second); return !a.bind.Status(b.id.ID()).Testing })
+}
+
+func TestPathThatTurnsBad(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	var drop atomic.Bool
+	a, b := n.via(n.join("a"), false, middlebox(t, &drop)), n.via(n.join("b"), false, middlebox(t, &drop))
+	eventually(t, "a direct path", func() bool {
+		ping(a, b, time.Second)
+		return a.pathTo("b") == "direct" && b.pathTo("a") == "direct"
+	})
+	drop.Store(true)
+	start := time.Now()
+	if !ping(a, b, 8*time.Second) {
+		t.Fatal("no recovery")
+	}
+	t.Logf("recovered in %v", time.Since(start).Round(100*time.Millisecond))
+	for range 10 {
+		if !ping(a, b, 4*time.Second) {
+			t.Fatal("lost again after recovering")
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }

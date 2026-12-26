@@ -55,6 +55,8 @@ type Server struct {
 	priv  ed25519.PrivateKey
 	claim trust.Key
 	epoch string
+	ctx   context.Context // ends when the server closes
+	stop  context.CancelFunc
 
 	mu      sync.Mutex
 	log     *trust.Log // nil until claimed
@@ -62,6 +64,9 @@ type Server struct {
 	ann     map[trust.Key]announcement
 	version uint64
 	changed chan struct{} // closed and replaced on every change
+
+	relayMu sync.RWMutex // taken after mu when both are needed
+	relays  map[trust.Key]*relayConn
 }
 
 // Open loads or initializes the database at path.
@@ -73,7 +78,9 @@ func Open(path string) (*Server, error) {
 	s := &Server{
 		db: db, epoch: rand.Text(),
 		pending: map[trust.Key]pending{}, ann: map[trust.Key]announcement{}, changed: make(chan struct{}),
+		relays: map[trust.Key]*relayConn{},
 	}
+	s.ctx, s.stop = context.WithCancel(context.Background())
 	var entries []trust.Signed
 	err = db.Update(func(tx *bolt.Tx) error {
 		meta, err := tx.CreateBucketIfNotExists(bucketMeta)
@@ -113,8 +120,8 @@ func Open(path string) (*Server, error) {
 	return s, nil
 }
 
-// Close closes the database.
-func (s *Server) Close() error { return s.db.Close() }
+// Close disconnects relayed devices and closes the database.
+func (s *Server) Close() error { s.stop(); return s.db.Close() }
 
 // Key is the server's public key, which links pin.
 func (s *Server) Key() trust.Key { return trust.PublicKey(s.priv) }
@@ -137,6 +144,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	h := &http.Server{
 		Handler:           s.Handler(),
 		TLSConfig:         cfg,
+		TLSNextProto:      s.NextProtos(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       api.PollTime + 30*time.Second,
 		WriteTimeout:      api.PollTime + 30*time.Second,
@@ -145,8 +153,11 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		BaseContext:       func(net.Listener) context.Context { return base },
 		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),
 	}
+	finished := make(chan struct{})
 	unhook := context.AfterFunc(ctx, func() {
+		defer close(finished)
 		stop() // releases long polls
+		s.stop()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if h.Shutdown(c) != nil {
@@ -156,6 +167,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	defer unhook()
 	err = h.ServeTLS(ln, "", "")
 	if errors.Is(err, http.ErrServerClosed) {
+		<-finished // let requests in progress complete
 		return nil
 	}
 	return err
@@ -364,6 +376,7 @@ func (s *Server) handleSubmit(who trust.Key, _ http.ResponseWriter, r *http.Requ
 			delete(s.pending, id)
 		}
 	}
+	s.dropRelays()
 	s.notify()
 	return struct{}{}, nil
 }

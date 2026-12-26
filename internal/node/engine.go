@@ -23,17 +23,18 @@ const keepalive = 25
 type engine struct{ dev *device.Device }
 
 type peerStats struct {
-	Endpoint  string
 	Handshake time.Time
 	Rx, Tx    int64
 }
 
-func newEngine(t tun.Device, private []byte, port int) (*engine, error) {
+func newEngine(t tun.Device, bind conn.Bind, private []byte, port int) (*engine, error) {
 	lg := &device.Logger{
 		Verbosef: func(f string, a ...any) { slog.Debug(fmt.Sprintf("wireguard: "+f, a...)) },
 		Errorf:   func(f string, a ...any) { slog.Warn(fmt.Sprintf("wireguard: "+f, a...)) },
 	}
-	e := &engine{device.NewDevice(t, conn.NewDefaultBind(), lg)}
+	e := &engine{device.NewDevice(t, bind, lg)}
+	// The bind chooses paths itself, so WireGuard must not move a peer's endpoint.
+	e.dev.DisableSomeRoamingForBrokenMobileSemantics()
 	if err := e.dev.IpcSet("private_key=" + hex.EncodeToString(private) + "\n"); err != nil {
 		e.dev.Close()
 		return nil, err
@@ -63,17 +64,17 @@ func (e *engine) close() { e.dev.Close() }
 func peerLine(k trust.Key) string { return "public_key=" + hex.EncodeToString(k[:]) + "\n" }
 
 // add allows a peer to use exactly one overlay address.
-func (e *engine) add(k trust.Key, ip netip.Addr) error {
-	return e.dev.IpcSet(peerLine(k) + "replace_allowed_ips=true\nallowed_ip=" + ip.String() + "/32\n")
+func (e *engine) add(k trust.Key, ip netip.Addr, endpoint string) error {
+	return e.dev.IpcSet(peerLine(k) + "endpoint=" + endpoint + "\nreplace_allowed_ips=true\nallowed_ip=" + ip.String() + "/32\n")
 }
 
 func (e *engine) remove(k trust.Key) error { return e.dev.IpcSet(peerLine(k) + "remove=true\n") }
 
-// try points the peer at an endpoint and starts a handshake. Turning keepalive
-// off and on again makes WireGuard send immediately.
-func (e *engine) try(k trust.Key, ep netip.AddrPort) error {
+// kick starts a handshake. Turning keepalive off and on again makes WireGuard
+// send immediately.
+func (e *engine) kick(k trust.Key) error {
 	return e.dev.IpcSet(peerLine(k) + "update_only=true\npersistent_keepalive_interval=0\n" +
-		peerLine(k) + "update_only=true\nendpoint=" + ep.String() + "\npersistent_keepalive_interval=" + strconv.Itoa(keepalive) + "\n")
+		peerLine(k) + "update_only=true\npersistent_keepalive_interval=" + strconv.Itoa(keepalive) + "\n")
 }
 
 func (e *engine) stats() (port int, peers map[trust.Key]peerStats, err error) {
@@ -96,8 +97,6 @@ func (e *engine) stats() (port int, peers map[trust.Key]peerStats, err error) {
 				return 0, nil, fmt.Errorf("unexpected WireGuard state")
 			}
 			cur, p = trust.Key(b), peerStats{}
-		case "endpoint":
-			p.Endpoint = v
 		case "last_handshake_time_sec":
 			sec, _ = strconv.ParseInt(v, 10, 64)
 			if sec > 0 {

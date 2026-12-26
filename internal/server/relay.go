@@ -1,0 +1,120 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"knock-knock/internal/relay"
+	"knock-knock/internal/stun"
+	"knock-knock/internal/transport"
+)
+
+type relayConn struct {
+	queue *relay.Queue
+	stop  context.CancelFunc
+}
+
+// NextProtos adds the relay to an HTTP server on the same port.
+func (s *Server) NextProtos() map[string]func(*http.Server, *tls.Conn, http.Handler) {
+	return map[string]func(*http.Server, *tls.Conn, http.Handler){
+		transport.RelayProtocol: func(_ *http.Server, c *tls.Conn, _ http.Handler) { s.serveRelay(c) },
+	}
+}
+
+func (s *Server) serveRelay(c *tls.Conn) {
+	defer c.Close()
+	c.SetDeadline(time.Time{})
+	cs := c.ConnectionState()
+	who, err := transport.PeerKey(&cs)
+	if err != nil {
+		return
+	}
+	ctx, stop := context.WithCancel(s.ctx)
+	defer stop()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
+	me := &relayConn{queue: relay.NewQueue(), stop: stop}
+
+	// s.mu makes the check and registration atomic with revocation.
+	s.mu.Lock()
+	if err := s.require(who, device); err != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.relayMu.Lock()
+	if old := s.relays[who]; old != nil {
+		old.stop()
+	}
+	s.relays[who] = me
+	s.relayMu.Unlock()
+	s.mu.Unlock()
+	defer func() {
+		s.relayMu.Lock()
+		if s.relays[who] == me {
+			delete(s.relays, who)
+		}
+		s.relayMu.Unlock()
+	}()
+
+	go func() {
+		defer stop()
+		relay.WriteLoop(ctx, c, me.queue)
+	}()
+	r := bufio.NewReaderSize(c, 64<<10)
+	for {
+		c.SetReadDeadline(time.Now().Add(relay.ReadTimeout))
+		f, err := relay.Read(r)
+		if err != nil {
+			return
+		}
+		to := me
+		if !f.Key.IsZero() {
+			s.relayMu.RLock()
+			to = s.relays[f.Key]
+			s.relayMu.RUnlock()
+			f.Key = who // receivers see the authenticated sender
+		} else {
+			f.Packet = nil
+		}
+		if to != nil {
+			to.queue.Push(f.Key, f)
+		}
+	}
+}
+
+// dropRelays disconnects devices that are no longer enrolled. Callers hold s.mu.
+func (s *Server) dropRelays() {
+	s.relayMu.RLock()
+	defer s.relayMu.RUnlock()
+	for id, c := range s.relays {
+		if _, ok := s.log.Device(id); !ok {
+			c.stop()
+		}
+	}
+}
+
+// ServeSTUN tells devices their public address. Replies are never more than
+// about twice the size of a request, so it is a poor traffic amplifier.
+func ServeSTUN(ctx context.Context, pc *net.UDPConn) {
+	defer context.AfterFunc(ctx, func() { pc.Close() })()
+	buf := make([]byte, 1500)
+	for {
+		n, from, err := pc.ReadFromUDPAddrPort(buf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Debug("stun", "err", err)
+			time.Sleep(10 * time.Millisecond) // never spin on a persistent error
+			continue
+		}
+		if r := stun.Respond(buf[:n], netip.AddrPortFrom(from.Addr().Unmap(), from.Port())); r != nil {
+			pc.WriteToUDPAddrPort(r, from)
+		}
+	}
+}

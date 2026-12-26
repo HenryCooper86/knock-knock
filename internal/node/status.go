@@ -30,10 +30,13 @@ type PeerStatus struct {
 	Name      string     `json:"name"`
 	IP        netip.Addr `json:"ip"`
 	Connected bool       `json:"connected"`
-	Endpoint  string     `json:"endpoint,omitempty"`
-	Handshake time.Time  `json:"handshake,omitzero"`
-	Rx        int64      `json:"rx"`
-	Tx        int64      `json:"tx"`
+	// Path is "direct", "relay" or empty when there is no way to reach the peer.
+	Path      string    `json:"path"`
+	Endpoint  string    `json:"endpoint,omitempty"`
+	RTTMillis float64   `json:"rtt_ms,omitempty"`
+	Handshake time.Time `json:"handshake,omitzero"`
+	Rx        int64     `json:"rx"`
+	Tx        int64     `json:"tx"`
 	// Ahead means the peer has log entries this device has not been given. If
 	// it persists, the server may be hiding something, such as a revocation.
 	Ahead bool `json:"ahead"`
@@ -51,14 +54,20 @@ func (a *Agent) Status() (Status, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}}
-	for _, p := range a.peers {
+	for id, p := range a.peers {
 		st := stats[p.device.WireGuard]
-		s.Peers = append(s.Peers, PeerStatus{
-			Name: p.device.Name, IP: p.device.IP, Endpoint: st.Endpoint, Handshake: st.Handshake, Rx: st.Rx, Tx: st.Tx,
+		ps := PeerStatus{
+			Name: p.device.Name, IP: p.device.IP, Handshake: st.Handshake, Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),
-		})
+		}
+		if r := a.bind.Status(id); r.Direct.IsValid() {
+			ps.Path, ps.Endpoint, ps.RTTMillis = "direct", r.Direct.String(), float64(r.RTT.Microseconds())/1000
+		} else if r.Relay {
+			ps.Path = "relay"
+		}
+		s.Peers = append(s.Peers, ps)
 	}
 	slices.SortFunc(s.Peers, func(x, y PeerStatus) int { return x.IP.Compare(y.IP) })
 	return s, nil

@@ -1,0 +1,145 @@
+package relay
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"knock-knock/internal/transport"
+	"knock-knock/internal/trust"
+)
+
+func TestQueueIsFair(t *testing.T) {
+	q := NewQueue()
+	flood, quiet := trust.Key{1}, trust.Key{2}
+	for range 10000 {
+		q.Push(flood, Frame{Key: flood})
+	}
+	for range 5 {
+		q.Push(quiet, Frame{Key: quiet})
+	}
+	seen := 0
+	for range 10 {
+		if f, _ := q.pop(); f.Key == quiet {
+			seen++
+		}
+	}
+	if seen != 5 {
+		t.Fatalf("the quiet sender got %d of 10 turns", seen)
+	}
+	n := 0
+	for _, ok := q.pop(); ok; _, ok = q.pop() {
+		n++
+	}
+	if n > perKey {
+		t.Fatalf("kept %d frames from one sender", n)
+	}
+}
+
+// deadlines records whether each write got a fresh time limit.
+type deadlines struct {
+	net.Conn
+	fresh  bool
+	stale  int
+	writes int
+	stop   func()
+}
+
+func (d *deadlines) SetWriteDeadline(time.Time) error { d.fresh = true; return nil }
+func (d *deadlines) Write(b []byte) (int, error) {
+	if !d.fresh {
+		d.stale++
+	}
+	d.fresh = false
+	if d.writes++; d.writes == 5 {
+		d.stop()
+		return 0, errors.New("done")
+	}
+	return len(b), nil
+}
+
+func TestBusyConnectionIsNotCut(t *testing.T) {
+	q := NewQueue()
+	for k := range byte(4) {
+		for range perKey {
+			q.Push(trust.Key{k + 1}, Frame{Key: trust.Key{9}, Packet: make([]byte, MaxPacket)})
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &deadlines{stop: cancel}
+	WriteLoop(ctx, d, q)
+	if d.writes < 5 || d.stale > 0 {
+		t.Fatalf("%d of %d writes reused an old deadline", d.stale, d.writes)
+	}
+}
+
+// A relay whose first connection goes silent, as after a network change.
+func TestSilentRelayIsReplaced(t *testing.T) {
+	t.Parallel()
+	key := trust.NewSigningKey()
+	cfg, err := transport.ServerConfig(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var conns atomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n := conns.Add(1)
+			go func() {
+				defer c.Close()
+				for r := bufio.NewReader(c); ; {
+					if _, err := Read(r); err != nil {
+						return
+					}
+					if n > 1 {
+						c.Write(make([]byte, 34)) // keepalive reply
+					}
+				}
+			}()
+			c.(*tls.Conn).Handshake()
+		}
+	}()
+	up := make(chan time.Time, 9)
+	c, err := NewClient(ln.Addr().String(), trust.PublicKey(key), trust.NewSigningKey(), func(Frame) {}, func() { up <- time.Now() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.checkAfter, c.checkTimeout = 200*time.Millisecond, 500*time.Millisecond
+	go c.Run(t.Context())
+	start := <-up
+	for time.Since(start) < 12*time.Second && conns.Load() < 2 {
+		c.Check()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if conns.Load() < 2 {
+		t.Fatal("kept a dead relay connection")
+	}
+	<-up
+	for range 100 { // several check cycles: a healthy relay must stay connected
+		c.Check()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := conns.Load(); n != 2 || !c.Connected() {
+		t.Fatalf("%d connections", n)
+	}
+	c.Reconnect()
+	select {
+	case <-up:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Reconnect is slow")
+	}
+}

@@ -1,0 +1,104 @@
+package path
+
+import (
+	"encoding/binary"
+	"testing"
+	"time"
+)
+
+func data(counter uint64) []byte {
+	b := make([]byte, 100)
+	b[0], b[4] = 4, 77 // session 77
+	binary.LittleEndian.PutUint64(b[8:], counter)
+	binary.LittleEndian.PutUint64(b[40:], counter*7+1)
+	return b
+}
+
+// Simulates traffic at a given rate with a ping every second over a path that
+// takes rtt to answer, and reports the time spent unproven after the start.
+func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, pkt []byte) []byte) (unproven time.Duration, failed bool) {
+	start := time.Unix(1e9, 0)
+	var s sent
+	var r received
+	type reply struct {
+		at time.Duration
+		r  receipt
+	}
+	var replies []reply
+	ping, last := time.Duration(0), time.Duration(0)
+	for i := uint64(0); time.Duration(i)*gap < 20*time.Second && i < 600_000; i++ {
+		t := time.Duration(i) * gap
+		now := start.Add(t)
+		for ping+time.Second <= t {
+			// Someone faking the sender's address, with perfect timing.
+			for j := range uint64(junk) {
+				p := data(8 << j)
+				p[4], p[60] = 78, 1
+				r.note(p, now)
+			}
+			ping += time.Second
+			replies = append(replies, reply{ping + rtt, r.ping(s.current(), start.Add(ping))})
+		}
+		for len(replies) > 0 && replies[0].at <= t {
+			s.confirm(replies[0].r)
+			replies = replies[1:]
+		}
+		pkt := data(i)
+		s.note(pkt, now)
+		if got := deliver(t, pkt); got != nil {
+			r.note(got, now)
+		}
+		ok, _, f := s.state(now)
+		failed = failed || f
+		if !ok && t > 3*time.Second {
+			unproven += t - last
+		}
+		last = t
+	}
+	return
+}
+
+func TestReceipts(t *testing.T) {
+	all := func(_ time.Duration, p []byte) []byte { return p }
+	for _, gap := range []time.Duration{10 * time.Microsecond, time.Millisecond, 250 * time.Millisecond, 900 * time.Millisecond} {
+		for _, rtt := range []time.Duration{time.Millisecond, 600 * time.Millisecond} {
+			if bad, failed := simulate(gap, rtt, 0, all); bad > 0 || failed {
+				t.Errorf("gap %v rtt %v: a good path was unproven for %v, failed=%v", gap, rtt, bad, failed)
+			}
+		}
+	}
+	if bad, failed := simulate(time.Millisecond, 20*time.Millisecond, 20, all); bad > 0 || failed {
+		t.Errorf("spoofed junk made a good path look bad for %v, failed=%v", bad, failed)
+	}
+	n := 0
+	lossy := func(_ time.Duration, p []byte) []byte {
+		if n++; n%3 == 0 {
+			return nil
+		}
+		return p
+	}
+	if _, failed := simulate(time.Millisecond, 50*time.Millisecond, 0, lossy); failed {
+		t.Error("a lossy but usable path was dropped")
+	}
+	for name, f := range map[string]func(time.Duration, []byte) []byte{
+		"drops everything": func(time.Duration, []byte) []byte { return nil },
+		"turns bad later": func(at time.Duration, p []byte) []byte {
+			if at > 5*time.Second {
+				return nil
+			}
+			return p
+		},
+		// The right header and tag are not enough: the packet must be intact.
+		"sends altered packets": func(_ time.Duration, p []byte) []byte {
+			q := append([]byte(nil), p...)
+			q[50] ^= 1
+			return q
+		},
+	} {
+		for _, gap := range []time.Duration{100 * time.Microsecond, 250 * time.Millisecond} {
+			if bad, failed := simulate(gap, time.Millisecond, 0, f); bad < 10*time.Second || !failed {
+				t.Errorf("%s, gap %v: unproven only %v, failed=%v", name, gap, bad, failed)
+			}
+		}
+	}
+}

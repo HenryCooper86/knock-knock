@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.zx2c4.com/wireguard/tun/tuntest"
 )
 
 // Exercises the kernel's peer credentials on this platform.
@@ -13,7 +15,7 @@ func TestStatusSocketChecksCaller(t *testing.T) {
 		t.Skip("root is always allowed")
 	}
 	n := newNetwork(t)
-	a := n.up(n.join("a"))
+	saved := n.join("a")
 	// Unix socket paths are limited to about 100 bytes, so avoid t.TempDir.
 	dir, err := os.MkdirTemp("/tmp", "knock")
 	n.ok(err)
@@ -28,6 +30,8 @@ func TestStatusSocketChecksCaller(t *testing.T) {
 		operator int
 		allowed  bool
 	}{{uid, true}, {uid + 1, false}} {
+		a, err := NewAgent(Options{Dir: saved, Tun: tuntest.NewChannelTUN().TUN()})
+		n.ok(err)
 		a.id.Operator = c.operator
 		if ln == nil {
 			ln, err = ListenStatus(path)
@@ -39,5 +43,6 @@ func TestStatusSocketChecksCaller(t *testing.T) {
 		}
 		ln.Close()
 		ln = nil
+		a.Close()
 	}
 }

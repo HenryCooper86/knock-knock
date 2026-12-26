@@ -16,13 +16,15 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"knock-knock/internal/api"
+	"knock-knock/internal/path"
 	"knock-knock/internal/trust"
 )
 
 const (
 	// WireGuard sessions expire after 180 seconds without a new handshake.
 	sessionLife     = 185 * time.Second
-	tryInterval     = 6 * time.Second // just over WireGuard's handshake rate limit
+	kickInterval    = 6 * time.Second // just over WireGuard's handshake rate limit
+	maxKickInterval = 90 * time.Second
 	announceEvery   = time.Minute
 	defaultPort     = 41820
 	maxRetryBackoff = 30 * time.Second
@@ -39,15 +41,16 @@ type Options struct {
 	Endpoints []netip.AddrPort // extra addresses to announce, such as a port forward
 	// allowLoopback lets tests run both ends on one machine.
 	allowLoopback bool
+	onlyEndpoints bool // tests: announce nothing else
+	noUDP         bool // tests: start with UDP blocked
 }
 
 type peer struct {
-	device     trust.Device
-	announced  trust.Announcement
-	signed     trust.Signed
-	next       int // index of the next endpoint to try
-	tried      time.Time
-	candidates []netip.AddrPort
+	device    trust.Device
+	announced trust.Announcement
+	signed    trust.Signed
+	kicked    time.Time     // last handshake attempt
+	wait      time.Duration // before the next one
 }
 
 // Agent runs an enrolled device.
@@ -57,7 +60,9 @@ type Agent struct {
 	self   trust.Device
 	client *api.Client
 	engine *engine
+	bind   *path.Bind
 	port   int
+	kick   chan struct{}
 
 	mu        sync.Mutex
 	log       *trust.Log
@@ -86,15 +91,22 @@ func NewAgent(opt Options) (*Agent, error) {
 	if !ok {
 		return nil, ErrRevoked
 	}
-	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, announce: make(chan struct{}, 1)}
+	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
 	if a.client, err = api.NewClient(id.Server, id.ServerKey, id.Key()); err != nil {
 		return nil, err
 	}
+	if a.bind, err = path.New(path.Config{
+		Identity: id.Key(), Server: id.Server, Key: id.ServerKey, Allowed: a.dialable(l.Prefix()),
+		OnChange: a.announceSoon, OnPath: func() { signal(a.kick) },
+	}); err != nil {
+		return nil, err
+	}
+	a.bind.DisableUDP(opt.noUDP)
 	port := opt.Port
 	if port == 0 {
 		port = defaultPort
 	}
-	if a.engine, err = newEngine(opt.Tun, id.WireGuard, port); err != nil {
+	if a.engine, err = newEngine(opt.Tun, a.bind, id.WireGuard, port); err != nil {
 		return nil, err
 	}
 	if a.port, _, err = a.engine.stats(); err == nil {
@@ -132,7 +144,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.connectLoop} {
+	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop,
+		func(ctx context.Context) error { a.bind.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
 				cancel(err)
@@ -274,6 +287,7 @@ func (a *Agent) reconcile() error {
 	if _, ok := a.log.Device(a.id.ID()); !ok {
 		for _, p := range a.peers {
 			a.engine.remove(p.device.WireGuard)
+			a.bind.RemovePeer(p.device.Identity)
 		}
 		clear(a.peers)
 		return ErrRevoked
@@ -286,6 +300,7 @@ func (a *Agent) reconcile() error {
 				errs = errors.Join(errs, err)
 				continue
 			}
+			a.bind.RemovePeer(id)
 			delete(a.peers, id)
 			slog.Info("peer removed", "name", p.device.Name)
 		}
@@ -294,7 +309,7 @@ func (a *Agent) reconcile() error {
 		if a.peers[d.Identity] != nil || d.Identity == a.self.Identity {
 			continue
 		}
-		if err := a.engine.add(d.WireGuard, d.IP); err != nil {
+		if err := a.engine.add(d.WireGuard, d.IP, a.bind.AddPeer(d.Identity, d.IP)); err != nil {
 			errs = errors.Join(errs, err)
 			continue
 		}
@@ -316,30 +331,19 @@ func (a *Agent) hear(s trust.Signed) bool {
 		return false
 	}
 	p.announced, p.signed = ann, s
-	c := slices.DeleteFunc(slices.Clone(ann.Endpoints), func(ep netip.AddrPort) bool { return !a.dialable(ep) })
-	preferLocal(c, localPrefixes())
-	if !slices.Equal(c, p.candidates) {
-		p.candidates, p.next, p.tried = c, 0, time.Time{}
-	}
+	p.wait = 0 // it is online, so try soon
+	a.bind.SetCandidates(ann.Identity, ann.ProbeKey, ann.Endpoints)
 	return true
 }
 
-func (a *Agent) dialable(ep netip.AddrPort) bool {
-	ip := ep.Addr().Unmap()
-	return ep.IsValid() && ep.Port() != 0 && !ip.IsUnspecified() && !ip.IsMulticast() && ip.Zone() == "" &&
-		(!ip.IsLoopback() || a.opt.allowLoopback) &&
-		!a.log.Prefix().Contains(ip) // would route the tunnel through itself
-}
-
-// preferLocal moves addresses on a directly attached network to the front.
-func preferLocal(eps []netip.AddrPort, local []netip.Prefix) {
-	rank := func(ep netip.AddrPort) int {
-		if slices.ContainsFunc(local, func(p netip.Prefix) bool { return p.Contains(ep.Addr().Unmap()) }) {
-			return 0
-		}
-		return 1
+// dialable returns a filter for addresses that are safe and useful to send to.
+func (a *Agent) dialable(overlay netip.Prefix) func(netip.AddrPort) bool {
+	return func(ep netip.AddrPort) bool {
+		ip := ep.Addr().Unmap()
+		return ep.IsValid() && ep.Port() != 0 && !ip.IsUnspecified() && !ip.IsMulticast() && ip.Zone() == "" &&
+			(!ip.IsLoopback() || a.opt.allowLoopback) &&
+			!overlay.Contains(ip) // would route the tunnel through itself
 	}
-	slices.SortStableFunc(eps, func(x, y netip.AddrPort) int { return rank(x) - rank(y) })
 }
 
 func localPrefixes() (out []netip.Prefix) {
@@ -355,25 +359,39 @@ func localPrefixes() (out []netip.Prefix) {
 }
 
 func (a *Agent) endpoints() []netip.AddrPort {
-	out := slices.Clone(a.opt.Endpoints)
-	for _, p := range localPrefixes() {
-		if ep := netip.AddrPortFrom(p.Addr(), uint16(a.port)); a.dialable(ep) && !slices.Contains(out, ep) {
+	ok := a.dialable(a.log.Prefix())
+	var out []netip.AddrPort
+	add := func(ep netip.AddrPort) {
+		if ok(ep) && !slices.Contains(out, ep) {
 			out = append(out, ep)
 		}
+	}
+	for _, ep := range slices.Concat(a.opt.Endpoints, a.bind.Public()) {
+		add(ep)
+	}
+	for _, p := range localPrefixes() {
+		if a.opt.onlyEndpoints {
+			break
+		}
+		add(netip.AddrPortFrom(p.Addr(), uint16(a.port)))
 	}
 	return out[:min(len(out), trust.MaxEndpoints)]
 }
 
-func (a *Agent) announceSoon() {
+func signal(c chan struct{}) {
 	select {
-	case a.announce <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
 
+func (a *Agent) announceSoon() { signal(a.announce) }
+
 func (a *Agent) announceLoop(ctx context.Context) error {
 	var last trust.Announcement
 	var sent time.Time
+	probeKey := path.PublicProbeKey(path.ProbeKey(a.id.Key()))
+	local := localPrefixes()
 	for {
 		// Checking often notices network changes; unchanged state is sent rarely.
 		force := false
@@ -382,10 +400,15 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 			return nil
 		case <-a.announce:
 			force = true
-		case <-time.After(5 * time.Second):
+		case <-time.After(2 * time.Second):
+		}
+		if l := localPrefixes(); !slices.Equal(l, local) {
+			slog.Info("network changed")
+			local = l
+			a.bind.NetworkChanged()
 		}
 		a.mu.Lock()
-		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head()}
+		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head()}
 		a.mu.Unlock()
 		if !force && time.Since(sent) < announceEvery && slices.Equal(n.Endpoints, last.Endpoints) && n.Head == last.Head {
 			continue
@@ -402,26 +425,46 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 	}
 }
 
-// connectLoop works through each unreachable peer's endpoints.
-func (a *Agent) connectLoop(ctx context.Context) error {
-	for sleep(ctx, 500*time.Millisecond) {
+// kickLoop starts handshakes with peers that have no session, less and less
+// often while they stay silent.
+func (a *Agent) kickLoop(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-a.kick: // a path appeared
+			a.mu.Lock()
+			for _, p := range a.peers {
+				p.wait = 0
+			}
+			a.mu.Unlock()
+		case <-time.After(time.Second):
+		}
 		_, stats, err := a.engine.stats()
 		if err != nil {
 			return err
 		}
 		a.mu.Lock()
-		for _, p := range a.peers {
-			if len(p.candidates) == 0 || time.Since(p.tried) < tryInterval || time.Since(stats[p.device.WireGuard].Handshake) < sessionLife {
+		for id, p := range a.peers {
+			st := a.bind.Status(id)
+			if time.Since(stats[p.device.WireGuard].Handshake) < sessionLife {
+				p.wait = 0
+				// A new path is proven by traffic, so provide some.
+				if st.Testing && time.Since(p.kicked) > time.Second {
+					p.kicked = time.Now()
+					a.engine.kick(p.device.WireGuard)
+				}
 				continue
 			}
-			ep := p.candidates[p.next%len(p.candidates)]
-			p.next++
-			p.tried = time.Now()
-			if err := a.engine.try(p.device.WireGuard, ep); err != nil {
-				slog.Warn("trying endpoint", "peer", p.device.Name, "err", err)
+			if time.Since(p.kicked) < max(p.wait, kickInterval) || !st.Relay && !st.Testing && !st.Direct.IsValid() {
+				continue
+			}
+			p.kicked, p.wait = time.Now(), min(max(p.wait, kickInterval/2)*2, maxKickInterval)
+			a.bind.Doubt(id)
+			if err := a.engine.kick(p.device.WireGuard); err != nil {
+				slog.Warn("starting handshake", "peer", p.device.Name, "err", err)
 			}
 		}
 		a.mu.Unlock()
 	}
-	return nil
 }

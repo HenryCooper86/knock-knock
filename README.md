@@ -5,15 +5,15 @@ Admins sign every membership change and each device checks the signatures, so a 
 server cannot add a device or redirect an address. See [docs/design.md](docs/design.md) for
 the design, its limits and the roadmap.
 
-**Status: step 1 of 6. Not ready for production.** Devices connect directly, so they must be
-able to reach each other (same LAN, or one with a public or forwarded UDP port). NAT traversal
-is step 2. Until access policies arrive in step 3, every enrolled device can reach every other.
+**Status: step 2 of 6. Not ready for production.** Devices connect directly through most NATs and
+use an encrypted relay when they cannot. Until access policies arrive in step 3, every enrolled
+device can reach every other.
 
 ## Try it
 
     go build -o bin/ ./cmd/...
 
-1. **Server** (Linux; TCP 8443 must be reachable):
+1. **Server** (Linux; open TCP and UDP 8443):
 
        sudo ./bin/knock-server --advertise vpn.example.com:8443
 
@@ -31,7 +31,7 @@ is step 2. Until access policies arrive in step 3, every enrolled device can rea
        sudo ./bin/knock join -     # paste the invite link
        sudo ./bin/knock up
 
-   For a device behind a port forward, add `--endpoint PUBLIC_IP:PORT --port PORT`.
+   No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
 `knock status` shows connections. `knock revoke <name>` removes a device permanently.
 To enroll by approval instead of a secret link, use `knock link`, then `knock approve`.
@@ -40,3 +40,4 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
 
     go test -race ./...
     test/e2e/run.sh        # real programs in Linux containers; needs Docker
+    test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker

@@ -9,7 +9,7 @@ because every device independently verifies admin signatures.
 - One organization per install, up to about 500 devices.
 - Linux and macOS clients, Linux server. Go throughout.
 - No code from NetBird or any other mesh product. Libraries are used for WireGuard,
-  cryptographic primitives, storage and (later) ICE and Raft.
+  cryptographic primitives, storage and (later) Raft.
 
 ## Trust log
 
@@ -62,11 +62,44 @@ This means a TLS-terminating proxy cannot sit in front of the control port.
 
 ## Data plane
 
-`wireguard-go` in userspace on both platforms for now. NAT traversal (step 2) needs to share
-the UDP socket, which is simpler in userspace. Linux kernel WireGuard is a later optimization.
+`wireguard-go` in userspace on both platforms. Linux kernel WireGuard is a later optimization.
 
-Endpoint candidates are tried in turn, those on a shared subnet first, until a handshake
-succeeds.
+### Paths
+
+WireGuard sees one fixed endpoint per peer. Below it, `internal/path` chooses how packets
+travel, so changing path never interrupts a session:
+
+1. **Relay first.** Packets start through the relay at once, so there is no wait for NAT
+   traversal. The relay shares the server's TLS port and works where UDP is blocked.
+2. **Direct when possible.** Both devices probe each other's addresses at the same moment, which
+   opens most NATs. Addresses come from local interfaces, `--endpoint`, STUN (UDP, same port
+   number as the server) and probes that arrive from unexpected addresses.
+3. **Trust a path only with proof.** Answering probes is not enough, because a firewall or an
+   attacker can pass probes and drop WireGuard. Each device returns receipts, hashes of the
+   encrypted packets that arrived intact on that path. Until receipts match what was sent,
+   packets also go through the relay. A path that drops traffic for 6 seconds is not used for
+   a minute, then longer each time.
+4. **Fall back when a path fails.** Active direct paths are tested every second. After 2.5
+   seconds without an answer packets also go through the relay; after 6 the path is dropped.
+   A network change or waking from sleep triggers all of this immediately.
+
+If both devices are behind NATs that pick a random port per destination, they stay on the relay.
+
+Probes are encrypted with XChaCha20-Poly1305, using keys derived from an X25519 exchange. Each
+device's probe key is in its signed announcement and is separate from its WireGuard key. Each
+direction has its own key, so probes cannot be reflected. A path is used only after a peer
+answers a fresh random challenge from that exact address. Probes to an IP that has never answered
+are rate limited, so false addresses cannot turn devices into a flood against someone else.
+
+We wrote this rather than use an ICE library so that it can share WireGuard's socket and switch
+paths mid-session, and to avoid a large dependency tree.
+
+### What the relay can do
+
+It forwards packets that are already encrypted between devices. It can drop or delay them and
+see who talks to whom, when and how much. It cannot read, alter or forge them. Only enrolled
+devices can use it, and revoking a device disconnects it. Senders take turns, so one busy device
+cannot crowd out the others.
 
 ## Local security
 
@@ -76,8 +109,8 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 
 ## Roadmap
 
-1. **Signed enrollment and direct connections**
-2. NAT traversal, encrypted relay
+1. Signed enrollment and direct connections (done)
+2. NAT traversal, encrypted relay (done)
 3. Signed policies, deny by default, reachability explanations
 4. Private DNS, subnet routing
 5. Dashboard, OIDC sign-in
@@ -87,4 +120,5 @@ Until step 3, **every enrolled device can reach every other enrolled device.**
 
 Also needed before production use: never signing two entries for one log position after a failed
 submission, passphrase or hardware protection for the admin key,
-adding and removing admin keys, WireGuard key rotation, and an independent security review.
+adding and removing admin keys, WireGuard key rotation,
+relay bandwidth limits per device, and an independent security review.

@@ -14,6 +14,9 @@ import (
 	"knock-knock/internal/trust"
 )
 
+// RelayProtocol is the TLS application protocol that selects the relay.
+const RelayProtocol = "knock-relay/1"
+
 func certificate(priv ed25519.PrivateKey) (tls.Certificate, error) {
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: big.NewInt(1),
@@ -44,6 +47,7 @@ func ServerConfig(priv ed25519.PrivateKey) (*tls.Config, error) {
 		Certificates: []tls.Certificate{cert},
 		// Proves the client holds the key. Handlers decide what it may do.
 		ClientAuth: tls.RequireAnyClientCert,
+		NextProtos: []string{"http/1.1", RelayProtocol},
 	}, err
 }
 

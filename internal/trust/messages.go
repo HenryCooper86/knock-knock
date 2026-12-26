@@ -60,6 +60,7 @@ type Announcement struct {
 	Network   Hash             `json:"network"`
 	Identity  Key              `json:"identity"`
 	Time      int64            `json:"time"` // Unix milliseconds
+	ProbeKey  Key              `json:"probe_key"`
 	Endpoints []netip.AddrPort `json:"endpoints"`
 	Entries   uint64           `json:"entries"`
 	Head      Hash             `json:"head"` // hash of the last of those entries

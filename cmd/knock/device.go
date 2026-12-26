@@ -144,12 +144,18 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		}
 		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
 		w := table()
-		fmt.Fprintln(w, "PEER\tADDRESS\tSTATE\tENDPOINT\tLAST HANDSHAKE")
+		fmt.Fprintln(w, "PEER\tADDRESS\tSTATE\tPATH\tLAST HANDSHAKE")
 		ahead, forked := false, ""
 		for _, p := range s.Peers {
 			state, last := "unreachable", "never"
 			if p.Connected {
 				state = "connected"
+			}
+			route := p.Path
+			if p.Path == "direct" {
+				route = fmt.Sprintf("direct %s (%.1f ms)", p.Endpoint, p.RTTMillis)
+			} else if !p.Connected {
+				route = "-"
 			}
 			if !p.Handshake.IsZero() {
 				last = time.Since(p.Handshake).Round(time.Second).String() + " ago"
@@ -158,7 +164,7 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			if p.Forked {
 				forked = p.Name
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, p.IP, state, p.Endpoint, last)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, p.IP, state, route, last)
 		}
 		w.Flush()
 		if forked != "" {
