@@ -1,0 +1,90 @@
+# knock-knock design
+
+A self-hosted, WireGuard-based mesh where **the control server is not trusted**.
+It stores and forwards; it cannot add a device, change an address or alter a rule,
+because every device independently verifies admin signatures.
+
+## Scope
+
+- One organization per install, up to about 500 devices.
+- Linux and macOS clients, Linux server. Go throughout.
+- No code from NetBird or any other mesh product. Libraries are used for WireGuard,
+  cryptographic primitives, storage and (later) ICE and Raft.
+
+## Trust log
+
+The network is an append-only, hash-chained log. Each entry holds the previous entry's
+hash and an Ed25519 signature. Devices replay the log to derive the state.
+
+| Entry | Signed by | Effect |
+|---|---|---|
+| `genesis` | first admin key | Names the network, address range and admin keys. Its hash is the **network ID**. |
+| `invite` | admin | Authorizes an invite *public* key, with an expiry and a use limit. |
+| `revoke_invite` | admin | Ends an invite. |
+| `device` | admin, or a live invite | Adds a device: identity key, WireGuard key, name, IP. Also contains the device's own signature. |
+| `revoke_device` | admin | Removes a device permanently. Its keys can never return. |
+
+Verifiers fail closed: an unknown entry type or field stops the log advancing.
+Signed bytes are transmitted verbatim, so there is no canonicalization step, and
+every signature has its own domain-separation prefix.
+
+### Joining
+
+- **Invite link** contains the invite private key. The device signs its own `device`
+  entry with it. The link is a secret; the default is one use within 24 hours.
+- **Join link** is not secret. The device shows an 80-bit fingerprint, and the admin runs
+  `knock approve <fingerprint>`. The fingerprint covers the device's keys and name, so a
+  server that swaps the request cannot get it approved.
+
+### What a compromised server can do
+
+| Attack | Result |
+|---|---|
+| Add a device, change a key or IP | Rejected: no valid signature |
+| Rewrite or roll back history | Rejected: devices store the log and only extend it |
+| Send a device to a false endpoint | Announcements are signed; WireGuard authenticates the peer anyway |
+| **Withhold new entries** (hide a revocation) | **Not prevented.** Detected when a peer's signed announcement shows a newer log than the server supplied. A server that also withholds announcements avoids detection. |
+| **Show devices different histories** | Possible only with two valid entries for the same position: an admin entry the server reported as failed, or an invite key it holds. Announcements carry the log's hash, so devices warn when histories differ, with the same withholding limit. |
+| **Read metadata** | **Not prevented.** It sees names, overlay IPs, endpoints and timing, never traffic or private keys |
+| **Refuse service** | **Not prevented.** Devices keep working from saved state |
+
+One narrow case: someone who holds an *expired, unused* invite **and** controls the server
+can backdate its use, if no later entry is in the log. Revoking the invite closes this for
+every device that receives the revocation.
+
+## Transport
+
+HTTPS with TLS 1.3, both sides using self-signed Ed25519 certificates. The client pins the
+server key from the link; the server reads the caller's identity from the handshake. There
+are no bearer tokens to steal or replay, and no CA or domain name is needed.
+
+This means a TLS-terminating proxy cannot sit in front of the control port.
+
+## Data plane
+
+`wireguard-go` in userspace on both platforms for now. NAT traversal (step 2) needs to share
+the UDP socket, which is simpler in userspace. Linux kernel WireGuard is a later optimization.
+
+Endpoint candidates are tried in turn, those on a shared subnet first, until a handshake
+succeeds.
+
+## Local security
+
+`knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
+credentials, accepts only root and the user who enrolled the device, and only returns status.
+It reads no input, so local users cannot re-enroll or reconfigure the device through it.
+
+## Roadmap
+
+1. **Signed enrollment and direct connections**
+2. NAT traversal, encrypted relay
+3. Signed policies, deny by default, reachability explanations
+4. Private DNS, subnet routing
+5. Dashboard, OIDC sign-in
+6. Three-node clustering with Raft
+
+Until step 3, **every enrolled device can reach every other enrolled device.**
+
+Also needed before production use: never signing two entries for one log position after a failed
+submission, passphrase or hardware protection for the admin key,
+adding and removing admin keys, WireGuard key rotation, and an independent security review.

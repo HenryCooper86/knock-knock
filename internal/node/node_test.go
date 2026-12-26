@@ -1,0 +1,529 @@
+package node
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun/tuntest"
+
+	"knock-knock/internal/api"
+	"knock-knock/internal/link"
+	"knock-knock/internal/server"
+	"knock-knock/internal/transport"
+	"knock-knock/internal/trust"
+)
+
+// network is a real server behind a front end that tests can make hostile.
+type network struct {
+	*testing.T
+	srv    *server.Server
+	front  *http.Server
+	key    ed25519.PrivateKey
+	addr   string
+	admin  ed25519.PrivateKey
+	client *api.Client
+	log    *trust.Log
+	// tamper may rewrite any successful sync or log response.
+	tamper atomic.Pointer[func(path string, r *api.SyncResponse)]
+}
+
+func newNetwork(t *testing.T) *network {
+	n := &network{T: t, key: trust.NewSigningKey(), admin: trust.NewSigningKey()}
+	var err error
+	n.srv, err = server.Open(filepath.Join(t.TempDir(), "s.db"))
+	n.ok(err)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	n.ok(err)
+	n.addr = ln.Addr().String()
+	cfg, err := transport.ServerConfig(n.key)
+	n.ok(err)
+	real := n.srv.Handler()
+	n.front = &http.Server{TLSConfig: cfg, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		real.ServeHTTP(rec, r)
+		body := rec.Body.Bytes()
+		if f := n.tamper.Load(); f != nil && rec.Code == 200 && r.Method == "GET" {
+			var s api.SyncResponse
+			json.Unmarshal(body, &s)
+			(*f)(r.URL.Path, &s)
+			body, _ = json.Marshal(s)
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(body)
+	})}
+	go n.front.ServeTLS(ln, "", "")
+	t.Cleanup(func() { n.front.Close(); n.srv.Close() })
+
+	n.log, err = trust.Create(n.admin, "home", netip.MustParsePrefix("100.80.0.0/16"))
+	n.ok(err)
+	n.client, err = api.NewClient(n.addr, trust.PublicKey(n.key), n.admin)
+	n.ok(err)
+	code, _ := n.srv.ClaimCode()
+	n.ok(n.client.Claim(t.Context(), code, n.log.Since(0)[0]))
+	return n
+}
+
+func (n *network) ok(err error) {
+	n.Helper()
+	if err != nil {
+		n.Fatal(err)
+	}
+}
+
+func (n *network) submit(sign func(*trust.Log) (trust.Signed, error)) {
+	n.Helper()
+	n.ok(Submit(n.Context(), n.client, n.log.ID(), n.log, sign))
+}
+
+func (n *network) link(kind string) link.Link {
+	n.Helper()
+	l := link.Link{Kind: kind, Addr: n.addr, Server: trust.PublicKey(n.key), Network: n.log.ID()}
+	if kind == link.Invite {
+		k := trust.NewSigningKey()
+		l.Secret = trust.Key(k.Seed())
+		n.submit(func(g *trust.Log) (trust.Signed, error) {
+			return g.SignInvite(n.admin, trust.Invite{Key: trust.PublicKey(k), Uses: 1, Expires: time.Now().Unix() + 3600})
+		})
+	}
+	return l
+}
+
+func (n *network) join(name string) Dir {
+	n.Helper()
+	dir := Dir(n.TempDir())
+	_, err := Join(n.Context(), dir, n.link(link.Invite), name, -1, nil)
+	n.ok(err)
+	return dir
+}
+
+type running struct {
+	*Agent
+	tun  *tuntest.ChannelTUN
+	got  chan []byte
+	done chan error
+	stop func()
+}
+
+func (n *network) up(dir Dir) *running {
+	n.Helper()
+	// Reserve a free port so the announced endpoint is known in advance.
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	n.ok(err)
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	pc.Close()
+	r := &running{tun: tuntest.NewChannelTUN(), got: make(chan []byte, 64), done: make(chan error, 1)}
+	// Unlike a real interface, the fake one blocks WireGuard until packets are read.
+	drain, stopDrain := context.WithCancel(context.Background())
+	n.Cleanup(stopDrain)
+	go func() {
+		for {
+			select {
+			case p := <-r.tun.Inbound:
+				select {
+				case r.got <- p:
+				default:
+				}
+			case <-drain.Done():
+				return
+			}
+		}
+	}()
+	r.Agent, err = NewAgent(Options{
+		Dir: dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true,
+		Endpoints: []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))},
+	})
+	n.ok(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { r.done <- r.Run(ctx); close(finished) }()
+	var stopped atomic.Bool
+	r.stop = func() {
+		if stopped.CompareAndSwap(false, true) {
+			cancel()
+			<-finished
+			r.Close()
+		}
+	}
+	n.Cleanup(r.stop)
+	return r
+}
+
+// ping sends packets from a to b and reports whether one arrives in time.
+func ping(a, b *running, within time.Duration) bool {
+	msg := tuntest.Ping(b.self.IP, a.self.IP)
+	for len(b.got) > 0 {
+		<-b.got // left over from an earlier ping
+	}
+	deadline := time.After(within)
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case a.tun.Outbound <- msg:
+		case <-deadline:
+			return false
+		}
+		select {
+		case got := <-b.got:
+			if string(got) == string(msg) {
+				return true
+			}
+		case <-tick.C:
+		case <-deadline:
+			return false
+		}
+	}
+}
+
+func eventually(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if f() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting: %s", what)
+}
+
+func TestTunnelLifecycle(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	dirA, dirB := n.join("a"), n.join("b")
+	a, b := n.up(dirA), n.up(dirB)
+	if !ping(a, b, 20*time.Second) || !ping(b, a, 5*time.Second) {
+		t.Fatal("no tunnel")
+	}
+	// A device added while others are running is picked up live.
+	c := n.up(n.join("c"))
+	if !ping(c, a, 20*time.Second) {
+		t.Fatal("no tunnel to the new device")
+	}
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, c.id.ID()) })
+	eventually(t, "a to drop c", func() bool { s, _ := a.Status(); return len(s.Peers) == 1 })
+	if ping(c, a, 2*time.Second) {
+		t.Fatal("revoked device still gets through")
+	}
+
+	// With the server gone, traffic continues and a restarted device reconnects.
+	n.front.Close()
+	if !ping(a, b, 5*time.Second) {
+		t.Fatal("tunnel depends on the server")
+	}
+	b.stop()
+	// b returns on a new port and dials a using a's saved endpoint.
+	b = n.up(dirB)
+	if !ping(b, a, 20*time.Second) {
+		t.Fatal("could not reconnect without the server")
+	}
+}
+
+func TestApproval(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	shown := make(chan string, 1)
+	dir := Dir(t.TempDir())
+	type result struct {
+		d   trust.Device
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		d, err := Join(context.Background(), dir, n.link(link.Join), "laptop", -1, func(f string) { shown <- f })
+		done <- result{d, err}
+	}()
+	fp := <-shown
+	reqs, err := n.client.Pending(t.Context())
+	n.ok(err)
+	if len(reqs) != 1 || trust.JoinFingerprint(reqs[0]) != fp {
+		t.Fatal("the admin sees a different fingerprint")
+	}
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(n.admin, reqs[0]) })
+	if r := <-done; r.err != nil || r.d.Name != "laptop" {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := Join(t.Context(), dir, n.link(link.Join), "laptop", -1, nil); err == nil {
+		t.Fatal("enrolled twice")
+	}
+}
+
+func TestInterruptedInviteResumes(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	dir, l := Dir(t.TempDir()), n.link(link.Invite)
+	// Crash after the server accepts the device but before the log is saved.
+	cut := func(path string, r *api.SyncResponse) {
+		if path == "/v1/log" && len(r.Entries) > 2 {
+			r.Entries = r.Entries[:2]
+		}
+	}
+	n.tamper.Store(&cut)
+	if _, err := Join(t.Context(), dir, l, "a", -1, nil); err == nil {
+		t.Fatal("expected the first attempt to fail")
+	}
+	n.tamper.Store(nil)
+	if _, err := Join(t.Context(), dir, l, "a", -1, nil); err != nil {
+		t.Fatalf("used invite could not be resumed: %v", err)
+	}
+}
+
+func TestHostileServerCannotAddDevice(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	a := n.up(n.join("a"))
+	eventually(t, "a to connect", func() bool { s, _ := a.Status(); return s.Connected })
+
+	// The server signs in its own device using a key it made up.
+	evil := trust.NewSigningKey()
+	req, err := trust.SignJoin(evil, trust.JoinRequest{Network: n.log.ID(), Name: "evil", WireGuard: trust.Key{66}})
+	n.ok(err)
+	n.refresh()
+	real, err := n.log.SignInvite(n.admin, trust.Invite{Key: trust.Key{7}, Uses: 1, Expires: time.Now().Unix() + 60})
+	n.ok(err)
+	n.ok(n.log.Append(real))
+	// Correct position and previous hash, so only the signature gives it away.
+	forged, err := n.log.SignDevice(n.key, req)
+	n.ok(err)
+	inject := func(_ string, r *api.SyncResponse) {
+		if len(r.Entries) > 0 {
+			r.Entries = append(r.Entries, forged)
+		}
+	}
+	n.tamper.Store(&inject)
+	n.ok(n.client.Submit(t.Context(), real))
+	eventually(t, "a to notice", func() bool {
+		s, _ := a.Status()
+		return strings.Contains(s.ServerError, "neither an admin nor an invite")
+	})
+	if s, _ := a.Status(); len(s.Peers) != 0 {
+		t.Fatalf("accepted a forged device: %+v", s.Peers)
+	}
+	// A new device refuses the forged log too.
+	n.tamper.Store(nil)
+	l := n.link(link.Invite)
+	n.tamper.Store(&inject)
+	if _, err := Join(t.Context(), Dir(t.TempDir()), l, "b", -1, nil); err == nil {
+		t.Fatal("enrolled using a forged log")
+	}
+}
+
+func (n *network) refresh() {
+	n.Helper()
+	_, err := Update(n.Context(), n.client, n.log.ID(), n.log)
+	n.ok(err)
+}
+
+func TestWithheldRevocationIsNoticed(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	a, b := n.up(n.join("a")), n.up(n.join("b"))
+	c := n.join("c")
+	id, err := c.LoadIdentity()
+	n.ok(err)
+	eventually(t, "all devices known", func() bool {
+		s, _ := a.Status()
+		u, _ := b.Status()
+		return len(s.Peers) == 2 && len(u.Peers) == 2
+	})
+	n.refresh()
+	hide := func(path string, r *api.SyncResponse) {
+		if path == "/v1/sync" {
+			r.Entries = nil
+		}
+	}
+	b.stop()
+	n.tamper.Store(&hide)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, id.ID()) })
+	// b has the full log and says so in its signed announcement.
+	s, err := trust.SignAnnouncement(b.id.Key(), trust.Announcement{Network: n.log.ID(), Time: time.Now().UnixMilli() + 1000, Entries: uint64(n.log.Len()), Head: n.log.Head()})
+	n.ok(err)
+	bc, err := api.NewClient(n.addr, trust.PublicKey(n.key), b.id.Key())
+	n.ok(err)
+	n.ok(bc.Announce(t.Context(), s))
+	eventually(t, "a to see that b is ahead", func() bool {
+		st, _ := a.Status()
+		for _, p := range st.Peers {
+			if p.Name == "b" && p.Ahead {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestRevokedDeviceStops(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	dir := n.join("a")
+	id, err := dir.LoadIdentity()
+	n.ok(err)
+	a := n.up(dir)
+	eventually(t, "connected", func() bool { s, _ := a.Status(); return s.Connected })
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, id.ID()) })
+	eventually(t, "a to be told", func() bool { s, _ := a.Status(); return strings.Contains(s.ServerError, "not authorized") })
+	// If the revocation itself arrives, the device shuts down.
+	a.stop()
+	n.ok(dir.SaveLog(n.log))
+	if _, err := NewAgent(Options{Dir: dir, Tun: tuntest.NewChannelTUN().TUN()}); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestEndpointFiltering(t *testing.T) {
+	l, err := trust.Create(trust.NewSigningKey(), "x", netip.MustParsePrefix("100.80.0.0/16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{log: l}
+	for s, want := range map[string]bool{
+		"192.168.1.5:41820": true, "[2001:db8::1]:41820": true,
+		"127.0.0.1:1": false, "0.0.0.0:1": false, "224.0.0.1:1": false, "10.0.0.1:0": false,
+		"100.80.0.9:41820": false, "[::ffff:127.0.0.1]:1": false,
+	} {
+		if got := a.dialable(netip.MustParseAddrPort(s)); got != want {
+			t.Errorf("%s: %v", s, got)
+		}
+	}
+	eps := []netip.AddrPort{netip.MustParseAddrPort("8.8.8.8:1"), netip.MustParseAddrPort("192.168.1.5:1")}
+	preferLocal(eps, []netip.Prefix{netip.MustParsePrefix("192.168.1.20/24")})
+	if eps[0].Addr().String() != "192.168.1.5" {
+		t.Error("local endpoint is not first")
+	}
+}
+
+func TestStatusAccess(t *testing.T) {
+	for _, c := range []struct {
+		uid, operator int
+		want          bool
+	}{{0, -1, true}, {501, 501, true}, {502, 501, false}, {-1, -1, false}, {501, 0, false}} {
+		if mayRead(c.uid, c.operator) != c.want {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
+func TestForkIsNoticed(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	a, b := n.up(n.join("a")), n.up(n.join("b"))
+	id, err := n.join("c").LoadIdentity()
+	n.ok(err)
+	eventually(t, "all devices known", func() bool {
+		s, _ := a.Status()
+		return len(s.Peers) == 2 && s.Peers[0].Connected && !s.Peers[0].Forked
+	})
+	b.stop()
+	n.refresh()
+	// The server kept an entry it told the admin had failed, and gives it to a
+	// in place of the revocation. Both histories are the same length.
+	kept, err := n.log.SignInvite(n.admin, trust.Invite{Key: trust.Key{7}, Uses: 1, Expires: time.Now().Unix() + 60})
+	n.ok(err)
+	swap := func(path string, r *api.SyncResponse) {
+		if path == "/v1/sync" && len(r.Entries) > 0 {
+			r.Entries = []trust.Signed{kept}
+		}
+	}
+	n.tamper.Store(&swap)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, id.ID()) })
+	s, err := trust.SignAnnouncement(b.id.Key(), trust.Announcement{Network: n.log.ID(), Time: time.Now().UnixMilli() + 1000, Entries: uint64(n.log.Len()), Head: n.log.Head()})
+	n.ok(err)
+	bc, err := api.NewClient(n.addr, trust.PublicKey(n.key), b.id.Key())
+	n.ok(err)
+	n.ok(bc.Announce(t.Context(), s))
+	eventually(t, "a to notice the fork", func() bool {
+		st, _ := a.Status()
+		for _, p := range st.Peers {
+			if p.Name == "b" && p.Forked && !p.Ahead {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestFailedSaveIsRetried(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	n := newNetwork(t)
+	dir := n.join("a")
+	id, err := n.join("b").LoadIdentity()
+	n.ok(err)
+	a := n.up(dir)
+	eventually(t, "a to know b", func() bool { s, _ := a.Status(); return s.Connected && len(s.Peers) == 1 })
+	n.ok(os.Chmod(string(dir), 0o500))
+	t.Cleanup(func() { os.Chmod(string(dir), 0o700) })
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, id.ID()) })
+	eventually(t, "the save to fail", func() bool { s, _ := a.Status(); return strings.Contains(s.ServerError, "cannot save") })
+	if s, _ := a.Status(); len(s.Peers) != 0 {
+		t.Fatal("revocation waited for the disk")
+	}
+	n.ok(os.Chmod(string(dir), 0o700))
+	n.front.Close() // the retry must not need the server
+	eventually(t, "the revocation to be saved", func() bool {
+		l, err := dir.LoadLog(n.log.ID())
+		return err == nil && l.Len() == n.log.Len()
+	})
+}
+
+func TestRunEndsWhenInterfaceDies(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	a := n.up(n.join("a"))
+	a.engine.dev.Close() // what WireGuard does when reading the interface fails
+	select {
+	case err := <-a.done:
+		if err == nil || !strings.Contains(err.Error(), "interface") {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still running without an interface")
+	}
+}
+
+func TestBusyPortFallsBack(t *testing.T) {
+	pc, err := net.ListenPacket("udp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	busy := pc.LocalAddr().(*net.UDPAddr).Port
+	for range 20 { // the order of the interface event varies
+		e, err := newEngine(tuntest.NewChannelTUN().TUN(), NewIdentity().WireGuard, busy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port, _, err := e.stats()
+		e.close()
+		if err != nil || port == 0 || port == busy {
+			t.Fatalf("port %d, %v", port, err)
+		}
+	}
+}
+
+func TestDirLock(t *testing.T) {
+	d := Dir(t.TempDir())
+	unlock, err := d.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Lock(); err == nil {
+		t.Fatal("locked twice")
+	}
+	unlock()
+	if _, err := d.Lock(); err != nil {
+		t.Fatal(err)
+	}
+}
