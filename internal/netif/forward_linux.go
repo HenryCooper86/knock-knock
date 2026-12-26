@@ -16,12 +16,16 @@ const (
 	forwardChain = "KNOCK-FORWARD"
 	natChain     = "KNOCK-POSTROUTING"
 	dropAll      = "-A " + forwardChain + " -j DROP"
+	// forwardMark exists while forwarding is on because of us. Unlike a
+	// firewall rule it survives a firewall reload, and like the setting itself
+	// it is gone after a restart of the machine.
+	forwardMark = "/run/knock-knock-forwarding"
 )
 
 type forwarder struct {
-	to        []netip.Prefix // what the firewall currently lets through
-	turnedOn  bool           // forwarding was off before we started
-	recovered bool           // rules left by a crash have been looked for
+	applied []netip.Prefix // what the firewall lets through; nil if unsure
+	active  bool           // there is something to undo
+	started bool           // leftovers of a crash have been looked for
 }
 
 func iptables(args ...string) (string, error) {
@@ -41,27 +45,24 @@ func (s *System) Forward(to []netip.Prefix) error {
 		}
 		return errors.New("forwarding needs the iptables command; install it")
 	}
-	if !s.recovered {
-		// If a crash left forwarding on, the rule saying so is still here.
-		old, err := iptables("-S", forwardChain)
-		s.turnedOn = err == nil && slices.Contains(strings.Split(old, "\n"), dropAll)
-		s.recovered = true
-		if err == nil && len(to) == 0 {
-			return s.stopForwarding()
-		}
+	if !s.started {
+		_, err := iptables("-S", forwardChain)
+		s.active, s.started = err == nil || turnedOn(), true
 	}
 	if len(to) == 0 {
-		if s.to == nil {
+		if !s.active {
 			return nil
 		}
 		return s.stopForwarding()
 	}
-	if slices.Equal(to, s.to) && hooked() && forwarding() {
+	if s.applied != nil && slices.Equal(to, s.applied) && hooked() && forwarding() {
 		return nil
 	}
-	s.to = to // even if this fails halfway, there is something to undo
+	s.active, s.applied = true, nil
 	if !forwarding() {
-		s.turnedOn = true
+		if err := os.WriteFile(forwardMark, nil, 0o600); err != nil {
+			return fmt.Errorf("recording that forwarding was off: %w", err)
+		}
 	}
 	// iptables-restore replaces both chains in one step.
 	in := fmt.Sprintf("*filter\n:%s - [0:0]\n", forwardChain)
@@ -74,7 +75,7 @@ func (s *System) Forward(to []netip.Prefix) error {
 	rule(forwardChain, "-o %s -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", s.Interface)
 	rule(forwardChain, "-i %s -j DROP", s.Interface)
 	rule(forwardChain, "-o %s -j DROP", s.Interface)
-	if s.turnedOn {
+	if turnedOn() {
 		// Do not become a router for anyone else.
 		in += dropAll + "\n"
 	}
@@ -85,10 +86,8 @@ func (s *System) Forward(to []netip.Prefix) error {
 		rule(natChain, "-s %s -d %s ! -o %s -j MASQUERADE", s.Overlay, p, s.Interface)
 	}
 	in += "COMMIT\n"
-	cmd := exec.Command("iptables-restore", "-w", "5", "--noflush")
-	cmd.Stdin = strings.NewReader(in)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("setting firewall rules: %w: %s", err, strings.TrimSpace(string(out)))
+	if err := restore(in); err != nil {
+		return err
 	}
 	for _, h := range hooks {
 		if _, err := iptables(h.with("-C")...); err != nil {
@@ -102,7 +101,22 @@ func (s *System) Forward(to []netip.Prefix) error {
 			return fmt.Errorf("turning on forwarding: %w", err)
 		}
 	}
+	s.applied = slices.Clone(to)
 	return nil
+}
+
+func restore(rules string) error {
+	cmd := exec.Command("iptables-restore", "-w", "5", "--noflush")
+	cmd.Stdin = strings.NewReader(rules)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("setting firewall rules: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func turnedOn() bool {
+	_, err := os.Stat(forwardMark)
+	return err == nil
 }
 
 type hook struct{ table, chain, target string }
@@ -129,15 +143,18 @@ func forwarding() bool {
 	return err == nil && strings.TrimSpace(string(b)) == "1"
 }
 
-// othersForward reports whether something else, such as a container engine,
-// has its own forwarding rules and so may depend on forwarding by now.
+// engines are chain names of programs that need forwarding themselves.
+var engines = []string{"DOCKER", "KUBE-", "LIBVIRT_", "CNI-", "NETAVARK", "FLANNEL", "cali-"}
+
+// othersForward reports whether a container or virtual machine engine has
+// started and may depend on forwarding by now.
 func othersForward() bool {
 	out, err := iptables("-S", "FORWARD")
 	if err != nil {
 		return false
 	}
 	for line := range strings.Lines(out) {
-		if line = strings.TrimSpace(line); line != "" && line != "-P FORWARD ACCEPT" && line != "-A FORWARD -j "+forwardChain {
+		if _, target, ok := strings.Cut(line, " -j "); ok && slices.ContainsFunc(engines, func(e string) bool { return strings.HasPrefix(target, e) }) {
 			return true
 		}
 	}
@@ -145,32 +162,52 @@ func othersForward() bool {
 }
 
 func (s *System) stopForwarding() error {
+	s.applied = nil
+	if turnedOn() && forwarding() && othersForward() {
+		// Engines put their own rules first, so blocking the rest is safe and
+		// keeps this device from forwarding for strangers.
+		slog.Info("leaving forwarding on for the container or virtual machine engine here; everything else stays blocked")
+		if err := restore(fmt.Sprintf("*filter\n:%s - [0:0]\n%s\nCOMMIT\n", forwardChain, dropAll)); err != nil {
+			return err
+		}
+		if _, err := iptables(hooks[0].with("-C")...); err != nil {
+			if _, err := iptables(hooks[0].with("-A")...); err != nil {
+				return err
+			}
+		}
+		err := unhook(hooks[1])
+		s.active = err != nil
+		return err
+	}
 	// Forwarding goes off before the rules that contain it.
-	if s.turnedOn && forwarding() && othersForward() {
-		slog.Info("leaving forwarding on, because another program has rules for it")
-	} else if s.turnedOn && forwarding() {
+	if turnedOn() {
 		if err := os.WriteFile(forwardFile, []byte("0"), 0); err != nil {
 			return fmt.Errorf("turning off forwarding: %w", err)
 		}
 	}
-	var errs error
-	for _, h := range hooks {
-		if _, err := iptables("-t", h.table, "-S", h.target); err != nil {
-			continue // no such chain
-		}
-		for {
-			if _, err := iptables(h.with("-D")...); err != nil {
-				break
-			}
-		}
-		_, err := iptables("-t", h.table, "-F", h.target)
-		if err == nil {
-			_, err = iptables("-t", h.table, "-X", h.target)
-		}
-		errs = errors.Join(errs, err)
+	if err := errors.Join(unhook(hooks[0]), unhook(hooks[1])); err != nil {
+		return err
 	}
-	if errs == nil {
-		s.to, s.turnedOn = nil, false
+	if err := os.Remove(forwardMark); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return errs
+	s.active = false
+	return nil
+}
+
+// unhook removes a chain and every use of it.
+func unhook(h hook) error {
+	if _, err := iptables("-t", h.table, "-S", h.target); err != nil {
+		return nil // no such chain
+	}
+	for {
+		if _, err := iptables(h.with("-D")...); err != nil {
+			break
+		}
+	}
+	if _, err := iptables("-t", h.table, "-F", h.target); err != nil {
+		return err
+	}
+	_, err := iptables("-t", h.table, "-X", h.target)
+	return err
 }

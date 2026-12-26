@@ -84,7 +84,7 @@ func editHosts(old []byte, names []Name, hostname string) ([]byte, error) {
 			continue
 		}
 		fmt.Fprintf(&add, "%s\t%s", n.IP, n.Full)
-		if !taken[n.Short] && !reserved[n.Short] && !strings.HasPrefix(n.Short, "ip6-") {
+		if n.Short != "" && !taken[n.Short] && !reserved[n.Short] && !strings.HasPrefix(n.Short, "ip6-") {
 			add.WriteString(" " + n.Short)
 		}
 		add.WriteByte('\n')

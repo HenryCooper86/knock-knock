@@ -136,28 +136,35 @@ func FormatRule(r trust.Rule, devices []trust.Device) string {
 	return s
 }
 
-// Format writes a policy as a file that Parse accepts. Rules or subjects that
-// refer only to removed devices or routes no longer do anything and are left out.
+// Format writes a policy as a file that Parse accepts. Removed devices can never
+// return, so what refers only to them is left out. A removed route's name can be
+// used again, which would bring its rules back, so those become comments.
 func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) string {
-	current := func(ss []trust.Subject) (out []trust.Subject) {
+	split := func(ss []trust.Subject) (now, later []trust.Subject) {
 		for _, s := range ss {
-			gone := !s.Device.IsZero()
-			for _, d := range devices {
-				gone = gone && d.Identity != s.Device
-			}
-			if s.Route != "" {
-				gone = !slices.ContainsFunc(routes, func(r trust.Route) bool { return r.Name == s.Route })
-			}
-			if !gone {
-				out = append(out, s)
+			switch {
+			case s.Route != "" && !slices.ContainsFunc(routes, func(r trust.Route) bool { return r.Name == s.Route }):
+				later = append(later, s)
+			case s.Device.IsZero() || slices.ContainsFunc(devices, func(d trust.Device) bool { return d.Identity == s.Device }):
+				now = append(now, s)
 			}
 		}
 		return
 	}
 	var b strings.Builder
 	for _, r := range rules(p) {
-		if r.From, r.To = current(r.From), current(r.To); len(r.From) > 0 && len(r.To) > 0 {
+		from, _ := split(r.From)
+		to, later := split(r.To)
+		if len(from) == 0 {
+			continue
+		}
+		if len(to) > 0 {
+			r.From, r.To = from, to
 			b.WriteString(FormatRule(r, devices) + "\n")
+		}
+		if len(later) > 0 {
+			r.From, r.To = from, later
+			b.WriteString("# applies again if a route gets this name: " + FormatRule(r, devices) + "\n")
 		}
 	}
 	return b.String()

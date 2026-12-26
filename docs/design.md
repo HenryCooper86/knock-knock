@@ -148,6 +148,8 @@ cannot redirect them.
 - Only lines between knock-knock's markers are changed, and the file is swapped in one step.
 - A short name is left out if the file already defines it, if it is this device's own name, or if
   it is special (`localhost`, `wpad` and similar). The full name always works.
+- A device that has the control server's name does not get it here, or it could cut others off from
+  the server and so from the news of its own removal.
 - A short name does take priority over one that DNS would find through a search domain. Anyone
   holding an invite chooses their device's name, so use full names or `--no-names` where that matters.
 - Tools that ask a DNS server directly, such as `dig`, do not see these names. There are no
@@ -165,12 +167,17 @@ like a device's: `allow laptop -> printer: tcp/631`.
 - **The router decides.** It checks every packet against the policy like any receiver. Access is one
   way: hosts behind it cannot open connections to devices.
 - **The router forwards nothing else.** If it had to turn on forwarding, its firewall blocks all other
-  forwarding, and this holds even after a crash. Stopping restores the previous state.
+  forwarding, and this holds even after a crash. Stopping restores the previous state. The one
+  exception is a container or virtual machine engine started in the meantime: forwarding then stays
+  on for it, and everything else stays blocked.
+- **Old rules do not return unseen.** Rules that name a removed route stay in the policy. `knock
+  policy show` lists them as comments, and `knock route add` shows what they would allow and asks.
 - **Hosts see the router's address,** not the device's, so they need no setup. Their own logs cannot
   tell devices apart.
 
 A device leaves a route unused, and `knock status` says why, if it is on that network itself, if
-another route to the same network exists, or if the route contains the control server. It also never
+another route to the same network exists, or if the route contains the control server or the DNS
+server needed to find it. It checks again every 30 seconds and when the network changes. It also never
 sends the tunnel to a peer address that a route leads into the tunnel.
 
 Limits: IPv4 only. Two networks that use the same addresses cannot both be routed. A device whose

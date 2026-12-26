@@ -187,7 +187,7 @@ func TestRouteTargets(t *testing.T) {
 	if got := Format(p, devs, routes); got != text {
 		t.Errorf("got %q", got)
 	}
-	if got := Format(p, devs, nil); got != "allow * -> *: any\nallow phone -> nas: tcp/631\n" {
+	if got := Format(p, devs, nil); got != "allow * -> *: any\nallow phone -> nas: tcp/631\n# applies again if a route gets this name: allow phone -> printer: tcp/631\n" {
 		t.Errorf("without the route: %q", got)
 	}
 	// Rules for a network also cover the addresses inside it, never the reverse.

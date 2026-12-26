@@ -16,6 +16,7 @@ import (
 	"knock-knock/internal/api"
 	"knock-knock/internal/link"
 	"knock-knock/internal/node"
+	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
 )
 
@@ -299,10 +300,17 @@ func revoke(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			if d.Name != args[0] {
 				continue
 			}
+			before := policy.ViewOf(s.log)
 			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(s.key, d.Identity) }); err != nil {
 				return err
 			}
 			fmt.Printf("Removed %s. Other devices drop it as soon as they receive this change.\n", d.Name)
+			for _, r := range before.Routes {
+				if r.Via == d.Identity {
+					fmt.Printf("%s was reached through it and is removed too.\n", r.Name)
+				}
+			}
+			printLosses(before, s.log)
 			return nil
 		}
 		return fmt.Errorf("no device is named %q", args[0])

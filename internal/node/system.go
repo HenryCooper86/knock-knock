@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +23,8 @@ const systemEvery = 30 * time.Second
 
 // System changes the operating system. netif.System is the real one.
 type System interface {
-	AddRoute(netip.Prefix) error // must not replace an existing route
+	RouteOwner(netip.Prefix) (netif.Owner, error)
+	AddRoute(netip.Prefix) error
 	RemoveRoute(netip.Prefix) error
 	Forward([]netip.Prefix) error // none turns it off
 	SetNames([]netif.Name) error  // none removes them all
@@ -113,14 +115,25 @@ func (a *Agent) systemLoop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-a.system:
+			clear(s.failed) // something changed, so try again now
 		case <-time.After(systemEvery):
 		}
 	}
 }
 
 type systemState struct {
-	server []netip.Addr      // last known addresses
+	server []netip.Addr // last known addresses
+	dns    []netip.Addr // needed to find the server, if it has a name
+	failed map[netip.Prefix]failure
 	said   map[string]string // problems already logged
+}
+
+// failure is a route the system refused. Each attempt interrupts direct paths
+// to addresses inside it, so attempts get rarer.
+type failure struct {
+	why  string
+	wait time.Duration
+	next time.Time
 }
 
 func (s *systemState) report(what string, err error) {
@@ -147,15 +160,29 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	r := a.routeAccess(self, nil)
 	domain := "." + a.log.Name() + ".internal"
 	var names []netif.Name
+	server, _, _ := net.SplitHostPort(a.id.Server)
+	server = strings.ToLower(server)
+	add := func(ip netip.Addr, name string) {
+		n := netif.Name{IP: ip, Full: name + domain, Short: name}
+		// People choose their devices' names. One must not lead this device
+		// away from the control server.
+		if n.Full == server {
+			return
+		}
+		if n.Short == server {
+			n.Short = ""
+		}
+		names = append(names, n)
+	}
 	for _, p := range a.peers {
 		if p.linked {
-			names = append(names, netif.Name{IP: p.device.IP, Full: p.device.Name + domain, Short: p.device.Name})
+			add(p.device.IP, p.device.Name)
 		}
 	}
 	a.mu.Unlock()
 	for _, x := range r.use {
 		if x.Prefix.IsSingleIP() {
-			names = append(names, netif.Name{IP: x.Prefix.Addr(), Full: x.Name + domain, Short: x.Name})
+			add(x.Prefix.Addr(), x.Name)
 		}
 	}
 	slices.SortFunc(names, func(x, y netif.Name) int { return strings.Compare(x.Full, y.Full) })
@@ -165,18 +192,34 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	}
 	local := slices.DeleteFunc(localPrefixes(), a.log.Prefix().Overlaps)
 	states := map[string]string{}
-	var want []netip.Prefix
+	tunnel := slices.Clone(a.routing.Load().tunnel)
+	var missing []netip.Prefix
+	want := map[netip.Prefix]string{} // and why it cannot be used, if so
 	for _, x := range r.use {
-		if why := unusable(x.Prefix, local, s.server); why != "" {
-			states[x.Name] = why
-		} else if !slices.Contains(want, x.Prefix) {
-			want = append(want, x.Prefix)
+		if _, done := want[x.Prefix]; !done {
+			why := s.unusable(x.Prefix, local)
+			var owner netif.Owner
+			if why == "" {
+				var err error
+				if owner, err = a.opt.System.RouteOwner(x.Prefix); err != nil {
+					why = err.Error()
+				} else if owner == netif.Other {
+					why = "not used: this device already has another route to it"
+				}
+			}
+			installed := slices.Contains(tunnel, x.Prefix)
+			if why == "" && (!installed || owner != netif.Ours) {
+				if f, ok := s.failed[x.Prefix]; ok && time.Now().Before(f.next) {
+					why = f.why
+				} else {
+					missing = append(missing, x.Prefix)
+				}
+			}
+			want[x.Prefix] = why
 		}
 	}
-	tunnel := slices.Clone(a.routing.Load().tunnel)
-	failed := map[netip.Prefix]string{}
 	for _, p := range slices.Clone(tunnel) {
-		if !slices.Contains(want, p) {
+		if why, ok := want[p]; !ok || why != "" {
 			err := a.opt.System.RemoveRoute(p)
 			s.report("removing route "+p.String(), err)
 			if err == nil {
@@ -186,22 +229,34 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	}
 	// Peers' own addresses inside a new route must be out of use before it
 	// exists, or packets for the tunnel would be sent into the tunnel.
-	a.setRouting(routing{append(slices.Clone(tunnel), want...), local})
-	for _, p := range want {
-		if slices.Contains(tunnel, p) {
-			continue
+	before := slices.Clone(tunnel)
+	for _, p := range missing {
+		if !slices.Contains(before, p) {
+			before = append(before, p)
 		}
+	}
+	a.setRouting(routing{before, local})
+	for _, p := range missing {
 		err := a.opt.System.AddRoute(p)
 		s.report("adding route "+p.String(), err)
 		if err != nil {
-			failed[p] = err.Error()
+			want[p] = err.Error()
+			if s.failed == nil {
+				s.failed = map[netip.Prefix]failure{}
+			}
+			wait := min(max(2*s.failed[p].wait, 2*systemEvery), 20*systemEvery)
+			s.failed[p] = failure{err.Error(), wait, time.Now().Add(wait)}
+			tunnel = slices.DeleteFunc(tunnel, func(x netip.Prefix) bool { return x == p })
 			continue
 		}
-		tunnel = append(tunnel, p)
+		delete(s.failed, p)
+		if !slices.Contains(tunnel, p) {
+			tunnel = append(tunnel, p)
+		}
 	}
 	a.setRouting(routing{tunnel, local})
 	for _, x := range r.use {
-		if why := failed[x.Prefix]; why != "" {
+		if why := want[x.Prefix]; why != "" {
 			states[x.Name] = why
 		}
 	}
@@ -231,15 +286,24 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 }
 
 // unusable explains why a route must not be added here, if so.
-func unusable(p netip.Prefix, local []netip.Prefix, server []netip.Addr) string {
+func (s *systemState) unusable(p netip.Prefix, local []netip.Prefix) string {
 	for _, l := range local {
 		if l.Bits() <= p.Bits() && l.Contains(p.Addr()) {
 			return fmt.Sprintf("not needed or not usable: this device's own network is %s", l.Masked())
 		}
 	}
-	for _, ip := range server {
-		if (&routing{[]netip.Prefix{p}, local}).tunneled(ip) {
+	if len(s.server) == 0 {
+		return "waiting to find the control server's address, which must not be inside it"
+	}
+	r := &routing{[]netip.Prefix{p}, local}
+	for _, ip := range s.server {
+		if r.tunneled(ip) {
 			return fmt.Sprintf("not usable: it contains the control server, %s", ip)
+		}
+	}
+	for _, ip := range s.dns {
+		if r.tunneled(ip) {
+			return fmt.Sprintf("not usable: it contains this device's DNS server, %s, which is needed to find the control server", ip)
 		}
 	}
 	return ""
@@ -251,16 +315,31 @@ func (s *systemState) lookUp(ctx context.Context, server string) {
 	if err != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
-	if err != nil {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		s.server, s.dns = []netip.Addr{ip.Unmap()}, nil
 		return
 	}
-	s.server = s.server[:0]
-	for _, ip := range ips {
-		s.server = append(s.server, ip.Unmap())
+	b, _ := os.ReadFile("/etc/resolv.conf")
+	s.dns = nameservers(string(b))
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host); err == nil && len(ips) > 0 {
+		s.server = s.server[:0]
+		for _, ip := range ips {
+			s.server = append(s.server, ip.Unmap())
+		}
 	}
+}
+
+func nameservers(conf string) (out []netip.Addr) {
+	for line := range strings.Lines(conf) {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "nameserver" {
+			if ip, err := netip.ParseAddr(f[1]); err == nil {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return
 }
 
 // setRouting records where addresses lead and applies it to peers' paths.

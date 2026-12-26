@@ -37,7 +37,7 @@ Access commands (nothing is allowed until a policy allows it):
   knock explain <from> <to> [service]        say what is allowed and which rule allows it
 
 Networks behind a device, such as an office or a printer:
-  knock route add <name> <address or network> <device>
+  knock route add <name> <address or network> <device> [--yes]
                                              name it, so that policies can allow it
   knock route remove <name>
   knock route list
@@ -68,7 +68,11 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ends := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // as it is under nohup
+		ends = append(ends, syscall.SIGHUP) // the terminal was closed
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := dispatch(ctx, os.Args[1], os.Args[2:])
 	if errors.Is(err, flag.ErrHelp) {

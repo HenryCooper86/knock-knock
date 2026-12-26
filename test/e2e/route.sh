@@ -111,6 +111,46 @@ wait_for "the leftovers to be removed" clean
 stop r; up r --router
 wait_for "a to reach web again" tcp a web 8080
 
+echo "== a crash and a firewall reload together still leave nothing open"
+stop r -9
+sh_ r 'iptables -F; iptables -X; iptables -t nat -D POSTROUTING -j KNOCK-POSTROUTING; iptables -t nat -F KNOCK-POSTROUTING; iptables -t nat -X KNOCK-POSTROUTING' # Docker's own NAT rules stay
+up r --router
+wait_for "the firewall" sh -c "docker exec $id-r iptables -S KNOCK-FORWARD | grep -qx -- '-A KNOCK-FORWARD -j DROP'"
+lan_out && fail "forwards for the LAN after a reload"
+
+echo "== a closed terminal and unrelated firewall rules do not prevent cleanup"
+in_ r iptables -A FORWARD -s 203.0.113.9 -j DROP
+stop r -HUP
+clean || fail "not cleaned up after the terminal closed"
+in_ r iptables -F FORWARD
+
+echo "== with a container engine present, only its traffic stays open"
+up r --router
+wait_for "forwarding" sh -c "docker exec $id-r grep -q 1 /proc/sys/net/ipv4/ip_forward"
+sh_ r 'iptables -N DOCKER-FORWARD; iptables -I FORWARD -j DOCKER-FORWARD'
+stop r
+[ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 1 ] || fail "turned off forwarding under a container engine"
+lan_out && fail "forwards for the LAN after stopping"
+sh_ r 'iptables -D FORWARD -j DOCKER-FORWARD; iptables -X DOCKER-FORWARD'
+
+echo "== a failed firewall update is reported and repaired"
+up r --router
+wait_for "a to reach web again" tcp a web 8080
+sh_ r 'mv $(command -v iptables-restore) /tmp/restore-moved'
+in_ a knock route add lab 198.51.100.0/24 r >/dev/null
+wait_for "the problem to show" sh -c "docker exec $id-r knock status | grep 'lab.*iptables-restore'"
+sh_ r 'mv /tmp/restore-moved /usr/sbin/iptables-restore'
+in_ a knock group a ops >/dev/null # any change makes the router try again
+wait_for "the repair" sh -c "docker exec $id-r iptables -S KNOCK-FORWARD | grep -q 198.51.100.0/24"
+
+echo "== a route that something else owns is left alone"
+gw=$(ip_of srv)
+stop a; in_ a ip route add $H via $gw metric 100; up a
+wait_for "the explanation" sh -c "docker exec $id-a knock status | grep 'web.*another route'"
+sh_ a "ip route | grep '$H dev knock0'" && fail "took over an existing route"
+in_ a ip route del $H; in_ a knock group a none >/dev/null
+wait_for "the route once it is free" sh -c "docker exec $id-a ip route | grep -q '$H dev knock0'"
+
 echo "== withdrawing and stopping undo everything"
 apply 'allow a -> r: icmp' | tail -1
 wait_for "the route to go" sh -c "! docker exec $id-a ip route | grep -q '$H'"

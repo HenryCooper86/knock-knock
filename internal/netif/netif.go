@@ -16,5 +16,14 @@ type System struct {
 	forwarder
 }
 
+// Owner says who a route to exactly one prefix belongs to.
+type Owner int
+
+const (
+	Nobody Owner = iota
+	Ours
+	Other
+)
+
 // SetNames makes names resolvable on this device.
 func (s *System) SetNames(names []Name) error { return SetHosts(HostsFile, names) }

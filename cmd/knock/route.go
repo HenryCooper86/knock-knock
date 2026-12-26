@@ -1,23 +1,28 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
+	"os"
+	"slices"
+	"strings"
 
 	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
 )
 
-func routeCommand(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+func routeCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	yes := fs.Bool("yes", false, "add without asking, even if existing rules give access to it")
 	return func(args []string) error {
 		switch {
 		case len(args) == 1 && args[0] == "list":
 			return listRoutes(ctx)
 		case len(args) == 4 && args[0] == "add":
-			return addRoute(ctx, args[1], args[2], args[3])
+			return addRoute(ctx, args[1], args[2], args[3], *yes)
 		case len(args) == 2 && args[0] == "remove":
 			return removeRoute(ctx, args[1])
 		}
@@ -60,7 +65,7 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	return p, nil
 }
 
-func addRoute(ctx context.Context, name, network, device string) error {
+func addRoute(ctx context.Context, name, network, device string, yes bool) error {
 	p, err := parsePrefix(network)
 	if err != nil {
 		return err
@@ -73,20 +78,53 @@ func addRoute(ctx context.Context, name, network, device string) error {
 	if err != nil {
 		return err
 	}
-	before := policy.ViewOf(s.log)
-	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
-		return l.SignSetRoute(s.key, trust.Route{Name: name, Prefix: p, Via: d.Identity})
-	}); err != nil {
+	r := trust.Route{Name: name, Prefix: p, Via: d.Identity}
+	cs, err := s.routeGrants(r)
+	if err != nil {
+		return err
+	}
+	if len(cs) > 0 {
+		fmt.Printf("Existing rules would give access to %s at once:\n", name)
+		printChanges(cs)
+		if !yes {
+			fmt.Print("\nAdd it? [y/N] ")
+			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+				return errors.New("nothing was changed")
+			}
+		}
+	}
+	if err := s.addRoute(ctx, r); err != nil {
 		return err
 	}
 	fmt.Printf("%s now stands for %s, reached through %s.\nOn %s, start knock with: sudo knock up --router\n", name, formatPrefix(p), d.Name, d.Name)
-	if cs := policy.Diff(before, policy.ViewOf(s.log)); len(cs) > 0 {
-		fmt.Println("\nExisting rules already give access to it:")
-		printChanges(cs)
-	} else {
+	if len(cs) == 0 {
 		fmt.Printf("Nothing may use it until a policy names it, for example: allow laptop -> %s: tcp/443\n", name)
 	}
 	return nil
+}
+
+// routeGrants lists the access that adding r would give under existing rules.
+func (s *session) routeGrants(r trust.Route) ([]policy.Change, error) {
+	// Signing checks the route. The result is not sent anywhere.
+	if _, err := s.log.SignSetRoute(s.key, r); err != nil {
+		return nil, err
+	}
+	before := policy.ViewOf(s.log)
+	after := before
+	after.Routes = append(slices.Clone(before.Routes), r)
+	return policy.Diff(before, after), nil
+}
+
+// addRoute adds r only if the network is still as it was when shown.
+func (s *session) addRoute(ctx context.Context, r trust.Route) error {
+	head := s.log.Head()
+	return s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		if l.Head() != head {
+			return trust.Signed{}, errors.New("the network changed in the meantime; try again")
+		}
+		return l.SignSetRoute(s.key, r)
+	})
 }
 
 func removeRoute(ctx context.Context, name string) error {
@@ -94,11 +132,21 @@ func removeRoute(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	before := policy.ViewOf(s.log)
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveRoute(s.key, name) }); err != nil {
 		return err
 	}
-	fmt.Printf("Removed %s. Rules that name it stay in the policy and would apply again to a new route with this name.\n", name)
+	fmt.Printf("Removed %s. Rules that name it stay in the policy, as comments in 'knock policy show', and would apply again to a new route with this name.\n", name)
+	printLosses(before, s.log)
 	return nil
+}
+
+// printLosses shows other access that went with something removed.
+func printLosses(before policy.View, l *trust.Log) {
+	if cs := policy.Diff(before, policy.ViewOf(l)); len(cs) > 0 {
+		fmt.Println("\nThis also changed:")
+		printChanges(cs)
+	}
 }
 
 // findTarget finds a device or route.

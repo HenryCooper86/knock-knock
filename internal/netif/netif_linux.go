@@ -33,29 +33,53 @@ func Configure(name string, ip netip.Addr, prefix netip.Prefix) error {
 // CanForward reports whether this system can be a router.
 const CanForward = true
 
+// RouteOwner reports whether the system has a route to exactly p. One that
+// belongs to something else wins even if ours exists too.
+func (s *System) RouteOwner(p netip.Prefix) (Owner, error) {
+	link, err := netlink.LinkByName(s.Interface)
+	if err != nil {
+		return Nobody, err
+	}
+	rs, err := netlink.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Dst: ipNet(p), Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_DST|netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return Nobody, fmt.Errorf("listing routes: %w", err)
+	}
+	owner := Nobody
+	for _, r := range rs {
+		if r.LinkIndex != link.Attrs().Index {
+			return Other, nil
+		}
+		owner = Ours
+	}
+	return owner, nil
+}
+
+func ipNet(p netip.Prefix) *net.IPNet {
+	return &net.IPNet{IP: p.Addr().AsSlice(), Mask: net.CIDRMask(p.Bits(), 32)}
+}
+
 func (s *System) route(p netip.Prefix) (*netlink.Route, error) {
 	link, err := netlink.LinkByName(s.Interface)
 	if err != nil {
 		return nil, err
 	}
-	return &netlink.Route{LinkIndex: link.Attrs().Index, Scope: netlink.SCOPE_LINK, Dst: &net.IPNet{IP: p.Addr().AsSlice(), Mask: net.CIDRMask(p.Bits(), 32)}}, nil
+	return &netlink.Route{LinkIndex: link.Attrs().Index, Scope: netlink.SCOPE_LINK, Dst: ipNet(p)}, nil
 }
 
-// AddRoute sends p through the overlay. It never replaces another route.
+// AddRoute sends p through the overlay. Linux allows it alongside another
+// route with a different metric, and would then prefer it, so check RouteOwner.
 func (s *System) AddRoute(p netip.Prefix) error {
 	r, err := s.route(p)
 	if err != nil {
 		return err
 	}
-	if err := netlink.RouteAdd(r); errors.Is(err, unix.EEXIST) {
-		return errors.New("this device already has another route to it")
-	} else if err != nil {
+	if err := netlink.RouteAdd(r); err != nil {
 		return fmt.Errorf("adding route %s: %w", p, err)
 	}
 	return nil
 }
 
-// RemoveRoute undoes AddRoute.
+// RemoveRoute undoes AddRoute. A route that is already gone is not an error.
 func (s *System) RemoveRoute(p netip.Prefix) error {
 	r, err := s.route(p)
 	if err != nil {
