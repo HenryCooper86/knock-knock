@@ -36,9 +36,17 @@ Access commands (nothing is allowed until a policy allows it):
   knock policy apply <file> [--yes]          show what would change, confirm, then apply
   knock explain <from> <to> [service]        say what is allowed and which rule allows it
 
+Networks behind a device, such as an office or a printer:
+  knock route add <name> <address or network> <device>
+                                             name it, so that policies can allow it
+  knock route remove <name>
+  knock route list
+
 Device commands:
   sudo knock join <link> [--name laptop]     enroll this device; use "-" to paste a secret link
-  sudo knock up [--port N] [--endpoint IP:PORT]
+  sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--no-names]
+                                             --router lets this device forward for routes (Linux)
+                                             --no-names leaves /etc/hosts alone
   knock status [--json]
 `
 
@@ -51,7 +59,7 @@ var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status},
 }
 

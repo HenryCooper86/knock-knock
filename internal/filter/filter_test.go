@@ -22,7 +22,7 @@ func set(t testing.TB, services string) policy.Set {
 	if services == "" {
 		return policy.Set{}
 	}
-	p, _, err := policy.Parse("allow a -> b: "+services, []trust.Device{a, b})
+	p, _, err := policy.Parse("allow a -> b: "+services, []trust.Device{a, b}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func set(t testing.TB, services string) policy.Set {
 
 func newFilter(t testing.TB, in, out string) *Filter {
 	f := New(nil, me)
-	f.Set(map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, in), Out: set(t, out)}})
+	f.Set(Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, in), Out: set(t, out)}}})
 	return f
 }
 
@@ -185,7 +185,7 @@ func TestAnyIsOneWay(t *testing.T) {
 func TestWithdrawnAccessEndsOpenConnections(t *testing.T) {
 	f := newFilter(t, "tcp/22", "udp/53")
 	run(t, f, t0, []step{{"query", udp(me, nas, 6000, 53), false, true}, {"ssh", tcp(nas, me, 5, 22, ack), true, true}})
-	f.Set(map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, "icmp"), Out: set(t, "icmp")}})
+	f.Set(Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, "icmp"), Out: set(t, "icmp")}}})
 	run(t, f, t0, []step{
 		{"reply after withdrawal", udp(nas, me, 53, 6000), true, false},
 		{"ssh data", tcp(nas, me, 5, 22, ack), true, false},
@@ -194,7 +194,7 @@ func TestWithdrawnAccessEndsOpenConnections(t *testing.T) {
 	// An unrelated change must not break what is still allowed.
 	f = newFilter(t, "", "udp/53")
 	f.allow(udp(me, nas, 6000, 53), false, t0)
-	f.Set(map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", Out: set(t, "udp/53, tcp/1")}})
+	f.Set(Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", Out: set(t, "udp/53, tcp/1")}}})
 	run(t, f, t0, []step{{"reply", udp(nas, me, 53, 6000), true, true}})
 }
 
@@ -234,7 +234,7 @@ func TestFloodIsBounded(t *testing.T) {
 		f.allow(udp(nas, me, uint16(i), uint16(i>>8)+1), true, t0)
 		f.allow(udp(other, me, uint16(i), 1), true, t0)
 	}
-	p := (*f.peers.Load())[nas]
+	p := f.rules.Load().peers[nas]
 	if n := len(p.flows.items); n > maxFlows || n != p.flows.order.Len() {
 		t.Fatalf("%d flows", n)
 	}
@@ -251,6 +251,10 @@ func TestFloodIsBounded(t *testing.T) {
 
 func FuzzAllow(f *testing.F) {
 	fl := newFilter(f, "udp/53, tcp/22", "icmp, udp")
+	r := routeRules(f, true, "udp, icmp", "any")
+	r.Peers[nas] = Peer{ID: trust.Key{2}, Name: "nas", In: set(f, "udp/53, tcp/22"), Out: set(f, "icmp, udp")}
+	fl.Set(r)
+	f.Add(udp(nas, desk, 1, 53), true)
 	f.Add(tcp(nas, me, 1, 22, syn), true)
 	f.Add(fragmented(udp(nas, me, 1, 53), 1, 0, true), true)
 	f.Add(icmp(me, nas, 8, 1), false)
@@ -273,8 +277,8 @@ func BenchmarkTCP(b *testing.B) {
 // Access is withdrawn in one direction while the other stays open widely
 // enough that the old connection could pass for one opened the other way.
 func TestWithdrawnOneWay(t *testing.T) {
-	rules := func(in string) map[netip.Addr]Peer {
-		return map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, in), Out: set(t, "any")}}
+	rules := func(in string) Rules {
+		return Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas", In: set(t, in), Out: set(t, "any")}}}
 	}
 	f := New(nil, me)
 	f.Set(rules("tcp/22, udp/53"))
@@ -342,7 +346,7 @@ func TestBusyPeerLosesNothing(t *testing.T) {
 func TestUnknownConnections(t *testing.T) {
 	with := func(in, out, wasIn, wasOut string) *Filter {
 		f := New(nil, me)
-		f.Set(map[netip.Addr]Peer{nas: {ID: trust.Key{2}, In: set(t, in), Out: set(t, out), WasIn: set(t, wasIn), WasOut: set(t, wasOut)}})
+		f.Set(Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, In: set(t, in), Out: set(t, out), WasIn: set(t, wasIn), WasOut: set(t, wasOut)}}})
 		return f
 	}
 	sshIn, sshOut := tcp(nas, me, 443, 22, ack), tcp(me, nas, 22, 443, ack)
@@ -359,10 +363,90 @@ func TestUnknownConnections(t *testing.T) {
 	// it was recorded, nor revived if it was not.
 	f := with("tcp/22", "tcp", "tcp/22", "tcp")
 	run(t, f, t0, []step{{"server speaks first", tcp(me, nas, 22, 50000, ack), false, true}, {"client", tcp(nas, me, 50000, 22, ack), true, true}})
-	if n := len((*f.peers.Load())[nas].flows.items); n != 0 {
+	if n := len(f.rules.Load().peers[nas].flows.items); n != 0 {
 		t.Fatal("guessed who opened an ambiguous connection")
 	}
 	f.allow(tcp(nas, me, 50001, 22, syn), true, t0)
-	f.Set(map[netip.Addr]Peer{nas: {ID: trust.Key{2}, In: set(t, "tcp/22"), WasIn: set(t, "tcp/22"), WasOut: set(t, "tcp")}})
+	f.Set(Rules{Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, In: set(t, "tcp/22"), WasIn: set(t, "tcp/22"), WasOut: set(t, "tcp")}}})
 	run(t, f, t0, []step{{"recorded session continues", tcp(me, nas, 22, 50001, ack), false, true}, {"client", tcp(nas, me, 50001, 22, ack), true, true}})
+}
+
+var (
+	printer = netip.MustParseAddr("10.0.0.5")
+	desk    = netip.MustParseAddr("10.0.0.9")
+	outside = netip.MustParseAddr("10.0.1.1")
+)
+
+func withRoutes(t testing.TB, serve bool, office, print string) *Filter {
+	f := New(nil, me)
+	f.Set(routeRules(t, serve, office, print))
+	return f
+}
+
+func routeRules(t testing.TB, serve bool, office, print string) Rules {
+	return Rules{
+		Peers: map[netip.Addr]Peer{nas: {ID: trust.Key{2}, Name: "nas"}, other: {ID: trust.Key{3}, Name: "other"}},
+		Routes: []Route{
+			{Name: "office", Prefix: netip.MustParsePrefix("10.0.0.0/24"), Peer: nas, Serve: serve, Allow: set(t, office)},
+			{Name: "printer", Prefix: netip.PrefixFrom(printer, 32), Peer: nas, Serve: serve, Allow: set(t, print)},
+		},
+	}
+}
+
+func TestUsingARoute(t *testing.T) {
+	f := withRoutes(t, false, "tcp/80, udp/53, icmp", "tcp/631")
+	run(t, f, t0, []step{
+		{"open", tcp(me, desk, 5000, 80, syn), false, true}, {"answer", tcp(desk, me, 80, 5000, synack), true, true},
+		{"another port", tcp(me, desk, 5000, 631, syn), false, false},
+		{"the more specific route decides", tcp(me, printer, 5000, 631, syn), false, true},
+		{"and only it", tcp(me, printer, 5000, 80, syn), false, false},
+		{"outside the route", tcp(me, outside, 5000, 80, syn), false, false},
+		{"host opens to us", tcp(desk, me, 5000, 22, syn), true, false},
+		{"host opens to us from an allowed port", tcp(desk, me, 80, 22, syn), true, false},
+		{"query", udp(me, desk, 5000, 53), false, true}, {"answer", udp(desk, me, 53, 5000), true, true},
+		{"answer from another host", udp(printer, me, 53, 5000), true, false},
+		{"unasked", udp(desk, me, 53, 5001), true, false},
+		{"ping", icmp(me, desk, 8, 7), false, true}, {"pong", icmp(desk, me, 0, 7), true, true},
+		{"pong from another host", icmp(netip.MustParseAddr("10.0.0.10"), me, 0, 7), true, false},
+		{"ping us", icmp(desk, me, 8, 7), true, false},
+		{"a route does not open the device itself", tcp(me, nas, 5000, 80, syn), false, false},
+		{"not from our address", tcp(printer, desk, 5000, 80, syn), false, false},
+	})
+	run(t, f, t0, []step{{"in progress after a restart", tcp(desk, me, 80, 6000, ack), true, true}, {"answer", tcp(me, desk, 6000, 80, ack), false, true}})
+	f.Set(routeRules(t, false, "udp/53", "tcp/631"))
+	run(t, f, t0, []step{{"withdrawn", tcp(me, desk, 5000, 80, ack), false, false}, {"their side", tcp(desk, me, 80, 5000, ack), true, false},
+		{"kept through the change", udp(desk, me, 53, 5000), true, true}})
+}
+
+func TestServingARoute(t *testing.T) {
+	f := withRoutes(t, true, "tcp/80, udp/53, icmp", "")
+	run(t, f, t0, []step{
+		{"open", tcp(nas, desk, 5000, 80, syn), true, true}, {"answer", tcp(desk, nas, 80, 5000, synack), false, true},
+		{"another port", tcp(nas, desk, 5000, 22, syn), true, false},
+		{"outside the route", tcp(nas, outside, 5000, 80, syn), true, false},
+		{"another device", tcp(other, desk, 5000, 80, syn), true, false},
+		{"between devices", tcp(nas, other, 5000, 80, syn), true, false},
+		{"host opens to the device", tcp(desk, nas, 80, 22, syn), false, false},
+		{"host opens to another device", tcp(desk, other, 80, 22, syn), false, false},
+		{"unasked", udp(desk, nas, 53, 5000), false, false},
+		{"query", udp(nas, desk, 5000, 53), true, true}, {"answer", udp(desk, nas, 53, 5000), false, true},
+		{"ping", icmp(nas, desk, 8, 7), true, true}, {"pong", icmp(desk, nas, 0, 7), false, true},
+		{"a route does not open this device", tcp(nas, me, 5000, 80, syn), true, false},
+		{"printer", tcp(nas, printer, 5000, 80, syn), true, false},
+	})
+	big := udp(nas, desk, 5000, 53)
+	run(t, f, t0, []step{
+		{"first fragment", fragmented(big, 9, 0, true), true, true}, {"second", fragmented(big, 9, 32, false), true, true},
+		{"second to another host", fragmented(udp(nas, printer, 1, 1), 9, 32, false), true, false},
+	})
+	if b := f.Blocks(); b[len(b)-1].Peer != "nas" || !func() bool {
+		for _, x := range b {
+			if x.Inbound && x.Route == "printer" && x.Service == "tcp/80" {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Errorf("%+v", b)
+	}
 }

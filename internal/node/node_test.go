@@ -93,7 +93,7 @@ func (n *network) submit(sign func(*trust.Log) (trust.Signed, error)) {
 
 func (n *network) policy(text string) {
 	n.Helper()
-	p, _, err := policy.Parse(text, n.log.Devices())
+	p, _, err := policy.Parse(text, n.log.Devices(), n.log.Routes())
 	n.ok(err)
 	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignPolicy(n.admin, p) })
 }
@@ -134,6 +134,16 @@ func (n *network) start(dir Dir, noUDP bool) *running { n.Helper(); return n.via
 // via announces only the address returned by front, given the real one.
 func (n *network) via(dir Dir, noUDP bool, front func(netip.AddrPort) netip.AddrPort) *running {
 	n.Helper()
+	return n.with(dir, func(o *Options) {
+		o.noUDP = noUDP
+		if front != nil {
+			o.onlyEndpoints, o.Endpoints[0] = true, front(o.Endpoints[0])
+		}
+	})
+}
+
+func (n *network) with(dir Dir, change func(*Options)) *running {
+	n.Helper()
 	// Reserve a free port so the announced endpoint is known in advance.
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	n.ok(err)
@@ -156,15 +166,10 @@ func (n *network) via(dir Dir, noUDP bool, front func(netip.AddrPort) netip.Addr
 			}
 		}
 	}()
-	ep := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))
-	if front != nil {
-		ep = front(ep)
-	}
-	r.Agent, err = NewAgent(Options{
-		onlyEndpoints: front != nil,
-		Dir:           dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true, noUDP: noUDP,
-		Endpoints: []netip.AddrPort{ep},
-	})
+	opt := Options{Dir: dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true,
+		Endpoints: []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))}}
+	change(&opt)
+	r.Agent, err = NewAgent(opt)
 	n.ok(err)
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
@@ -183,7 +188,11 @@ func (n *network) via(dir Dir, noUDP bool, front func(netip.AddrPort) netip.Addr
 
 // ping sends packets from a to b and reports whether one arrives in time.
 func ping(a, b *running, within time.Duration) bool {
-	msg := tuntest.Ping(b.self.IP, a.self.IP)
+	return deliver(a, b, tuntest.Ping(b.self.IP, a.self.IP), within)
+}
+
+// deliver sends msg into a until it comes out of b or time runs out.
+func deliver(a, b *running, msg []byte, within time.Duration) bool {
 	for len(b.got) > 0 {
 		<-b.got // left over from an earlier ping
 	}
@@ -729,7 +738,7 @@ func TestPolicyIsEnforced(t *testing.T) {
 	}
 
 	// A device that ignores its own rules is stopped by the receiver.
-	b.filter.Set(map[netip.Addr]filter.Peer{a.self.IP: {ID: a.self.Identity, In: allow(t), Out: allow(t)}})
+	b.filter.Set(filter.Rules{Peers: map[netip.Addr]filter.Peer{a.self.IP: {ID: a.self.Identity, In: allow(t), Out: allow(t)}}})
 	if ping(b, a, 2*time.Second) {
 		t.Fatal("receiver trusts the sender's filter")
 	}
@@ -759,7 +768,7 @@ func TestPolicyIsEnforced(t *testing.T) {
 }
 
 func allow(t *testing.T) policy.Set {
-	p, _, err := policy.Parse("allow * -> *: any", nil)
+	p, _, err := policy.Parse("allow * -> *: any", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

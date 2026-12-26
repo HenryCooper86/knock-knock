@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	"knock-knock/internal/policy"
@@ -61,12 +62,12 @@ func setGroups(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		before := s.log.Devices()
+		before := policy.ViewOf(s.log)
 		if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetGroups(s.key, d.Identity, groups) }); err != nil {
 			return err
 		}
 		fmt.Printf("%s is now in: %s\n", d.Name, formatGroups(groups))
-		printChanges(policy.DiffDevices(s.log.Policy(), before, s.log.Devices()))
+		printChanges(policy.Diff(before, policy.ViewOf(s.log)))
 		return nil
 	}
 }
@@ -87,7 +88,7 @@ func printChanges(cs []policy.Change) {
 		if !c.Lost.Empty() {
 			loses = c.Lost.String()
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.From.Name, c.To.Name, gains, loses, c.Now)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.From.Name, c.To.Name(), gains, loses, c.Now)
 	}
 	w.Flush()
 	if len(cs) > most {
@@ -114,7 +115,7 @@ func showPolicy(ctx context.Context) error {
 		return err
 	}
 	if p := s.log.Policy(); p != nil && len(p.Rules) > 0 {
-		fmt.Print(policy.Format(p, s.log.Devices()))
+		fmt.Print(policy.Format(p, s.log.Devices(), s.log.Routes()))
 		return nil
 	}
 	fmt.Print(policy.Example)
@@ -140,15 +141,17 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	if err != nil {
 		return err
 	}
-	p, warnings, err := policy.Parse(string(text), s.log.Devices())
+	p, warnings, err := policy.Parse(string(text), s.log.Devices(), s.log.Routes())
 	if err != nil {
 		return err
 	}
 	for _, w := range warnings {
 		fmt.Println("Note:", w)
 	}
-	base := s.log.Policy()
-	printChanges(policy.Diff(base, &p, s.log.Devices()))
+	before := policy.ViewOf(s.log)
+	after := before
+	after.Policy = &p
+	printChanges(policy.Diff(before, after))
 	if !apply {
 		return nil
 	}
@@ -161,8 +164,8 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	}
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
 		// What was shown and confirmed must be exactly what gets signed.
-		again, _, err := policy.Parse(string(text), l.Devices())
-		if err != nil || !reflect.DeepEqual(again, p) || l.Policy() != base {
+		again, _, err := policy.Parse(string(text), l.Devices(), l.Routes())
+		if err != nil || !reflect.DeepEqual(again, p) || l.Policy() != before.Policy || !slices.Equal(l.Routes(), before.Routes) {
 			return trust.Signed{}, errors.New("the network changed in the meantime; run the command again")
 		}
 		return l.SignPolicy(s.key, p)
@@ -194,30 +197,39 @@ func explain(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		to, err := findDevice(s.log, args[1])
+		to, err := findTarget(s.log, args[1])
 		if err != nil {
 			return err
 		}
 		if from.Identity == to.Identity {
 			return errors.New("a device can always reach itself")
 		}
+		if from.Identity == to.Route.Via {
+			return fmt.Errorf("%s is on the same network as %s and reaches it directly, so policies do not apply", from.Name, to.Name())
+		}
 		p := s.log.Policy()
 		ok, why := policy.Explain(p, from, to, a)
 		switch {
 		case a == nil:
-			fmt.Printf("%s can open on %s: %s\n", from.Name, to.Name, policy.Between(p, from, to))
+			fmt.Printf("%s can open on %s: %s\n", from.Name, to.Name(), policy.To(p, from, to))
 		case ok:
-			fmt.Printf("Allowed: %s can open %s on %s.\n", from.Name, a, to.Name)
+			fmt.Printf("Allowed: %s can open %s on %s.\n", from.Name, a, to.Name())
 		default:
-			fmt.Printf("Denied: no rule lets %s open %s on %s.\n", from.Name, a, to.Name)
-			if all := policy.Between(p, from, to); !all.Empty() {
+			fmt.Printf("Denied: no rule lets %s open %s on %s.\n", from.Name, a, to.Name())
+			if all := policy.To(p, from, to); !all.Empty() {
 				fmt.Printf("It can open: %s\n", all)
 			}
 		}
 		for _, r := range why {
 			fmt.Printf("  rule %d: %s\n", r.Number, policy.FormatRule(r.Rule, s.log.Devices()))
 		}
-		fmt.Printf("\n%s is in: %s\n%s is in: %s\n", from.Name, formatGroups(from.Groups), to.Name, formatGroups(to.Groups))
+		fmt.Printf("\n%s is in: %s\n", from.Name, formatGroups(from.Groups))
+		if r := to.Route; r.Name != "" {
+			via, _ := s.log.Device(r.Via)
+			fmt.Printf("%s is %s, reached through %s\n", r.Name, formatPrefix(r.Prefix), via.Name)
+		} else {
+			fmt.Printf("%s is in: %s\n", to.Name(), formatGroups(to.Groups))
+		}
 		return nil
 	}
 }

@@ -5,8 +5,9 @@ Admins sign every membership change and each device checks the signatures, so a 
 server cannot add a device or redirect an address. See [docs/design.md](docs/design.md) for
 the design, its limits and the roadmap.
 
-**Status: step 3 of 6. Not ready for production.** Devices connect directly through most NATs and
+**Status: step 4 of 6. Not ready for production.** Devices connect directly through most NATs and
 use an encrypted relay when they cannot. Nothing is allowed until an admin-signed policy allows it.
+Devices reach each other by name, and can reach networks behind a device.
 
 ## Try it
 
@@ -45,6 +46,17 @@ use an encrypted relay when they cannot. Nothing is allowed until an admin-signe
 
    To allow everything, use `allow * -> *: any`.
 
+5. **Use names.** `ssh nas` or `ssh nas.home.internal`, where `home` is the network's name. Names are
+   lines in `/etc/hosts`, removed when knock stops. `knock up --no-names` leaves the file alone.
+
+6. **Reach things that cannot run knock,** such as a printer or an office network, through a Linux device there:
+
+       ./bin/knock route add printer 192.168.1.20 nas
+       ./bin/knock route add office 192.168.1.0/24 nas
+       sudo ./bin/knock up --router            # on nas; needs iptables
+
+   Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
+
 `knock status` shows connections and what was recently blocked. `knock revoke <name>` removes a device permanently.
 To enroll by approval instead of a secret link, use `knock link`, then `knock approve`.
 
@@ -53,4 +65,5 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     go test -race ./...
     test/e2e/run.sh        # real programs in Linux containers; needs Docker
     test/e2e/policy.sh     # access rules with real connections; needs Docker
+    test/e2e/route.sh      # names and networks behind a device; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -42,6 +43,9 @@ type Options struct {
 	Tun       tun.Device
 	Port      int              // 0 means the default, falling back to any free port
 	Endpoints []netip.AddrPort // extra addresses to announce, such as a port forward
+	Router    bool             // forward for routes that an admin assigns to this device
+	Names     bool             // make peers' names resolvable here
+	System    System           // nil changes nothing outside the interface
 	// allowLoopback lets tests run both ends on one machine.
 	allowLoopback bool
 	onlyEndpoints bool // tests: announce nothing else
@@ -55,8 +59,9 @@ type peer struct {
 	linked    bool // the policy connects us, so WireGuard knows it
 	announced trust.Announcement
 	signed    trust.Signed
-	kicked    time.Time     // last handshake attempt
-	wait      time.Duration // before the next one
+	kicked    time.Time      // last handshake attempt
+	wait      time.Duration  // before the next one
+	nets      []netip.Prefix // networks reached through it
 }
 
 // Agent runs an enrolled device.
@@ -70,6 +75,9 @@ type Agent struct {
 	filter *filter.Filter
 	port   int
 	kick   chan struct{}
+	system chan struct{}
+
+	routing atomic.Pointer[routing]
 
 	mu        sync.Mutex
 	log       *trust.Log
@@ -79,6 +87,8 @@ type Agent struct {
 	connected bool
 	lastErr   string
 	announce  chan struct{}
+
+	routeProblems map[string]string // by route name
 }
 
 // NewAgent loads saved state and starts WireGuard. It does not need the server.
@@ -99,7 +109,8 @@ func NewAgent(opt Options) (*Agent, error) {
 	if !ok {
 		return nil, ErrRevoked
 	}
-	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1)}
+	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
+	a.routing.Store(&routing{})
 	since := time.Now().Add(-rememberAccess)
 	if err := trust.Walk(id.Network, l.Since(0), func(l *trust.Log, changed time.Time) {
 		if self, ok := l.Device(id.ID()); ok && changed.After(since) {
@@ -164,7 +175,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop,
+	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop,
 		func(ctx context.Context) error { a.bind.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
@@ -308,7 +319,7 @@ func (a *Agent) flush() error {
 func (a *Agent) reconcile() error {
 	self, ok := a.log.Device(a.id.ID())
 	if !ok {
-		a.filter.Set(nil)
+		a.filter.Set(filter.Rules{})
 		for _, p := range a.peers {
 			a.unlink(p)
 		}
@@ -341,13 +352,19 @@ func (a *Agent) reconcile() error {
 			rules[d.IP] = filter.Peer{ID: d.Identity, Name: d.Name, In: now.in, Out: now.out, WasIn: was.in, WasOut: was.out}
 		}
 	}
-	a.filter.Set(rules)
+	routes := a.routeAccess(self, stuck)
+	a.filter.Set(filter.Rules{Peers: rules, Routes: routes.rules})
+	defer signal(a.system)
+	needed := func(d trust.Device) bool {
+		r := rules[d.IP]
+		return !r.In.Empty() || !r.Out.Empty() || routes.peers[d.Identity]
+	}
 
 	for id, p := range a.peers {
 		if _, exists := a.log.Device(id); !exists || !p.linked {
 			continue
 		}
-		if r := rules[p.device.IP]; r.In.Empty() && r.Out.Empty() {
+		if !needed(p.device) {
 			if err := a.unlink(p); err != nil {
 				errs = errors.Join(errs, err)
 				continue
@@ -365,11 +382,16 @@ func (a *Agent) reconcile() error {
 			a.peers[d.Identity] = p
 		}
 		p.device = d // groups may have changed
-		if r := rules[d.IP]; p.linked || r.In.Empty() && r.Out.Empty() {
+		nets := routes.nets[d.Identity]
+		if !needed(d) || p.linked && slices.Equal(p.nets, nets) {
 			continue
 		}
-		if err := a.engine.add(d.WireGuard, d.IP, a.bind.AddPeer(d.Identity, d.IP)); err != nil {
+		if err := a.engine.add(d.WireGuard, d.IP, nets, a.bind.AddPeer(d.Identity, d.IP)); err != nil {
 			errs = errors.Join(errs, err)
+			continue
+		}
+		p.nets = nets
+		if p.linked {
 			continue
 		}
 		p.linked, p.wait = true, 0
@@ -425,7 +447,7 @@ func (a *Agent) dialable(overlay netip.Prefix) func(netip.AddrPort) bool {
 		ip := ep.Addr().Unmap()
 		return ep.IsValid() && ep.Port() != 0 && !ip.IsUnspecified() && !ip.IsMulticast() && ip.Zone() == "" &&
 			(!ip.IsLoopback() || a.opt.allowLoopback) &&
-			!overlay.Contains(ip) // would route the tunnel through itself
+			!overlay.Contains(ip) && !a.routing.Load().tunneled(ip) // would route the tunnel through itself
 	}
 }
 
@@ -489,6 +511,7 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 			slog.Info("network changed")
 			local = l
 			a.bind.NetworkChanged()
+			signal(a.system)
 		}
 		a.mu.Lock()
 		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head()}

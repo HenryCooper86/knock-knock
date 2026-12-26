@@ -82,6 +82,8 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 
 func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	port := fs.Int("port", 0, "UDP port for WireGuard (default 41820, or any free port)")
+	router := fs.Bool("router", false, "forward for routes that an admin assigns to this device (Linux only)")
+	noNames := fs.Bool("no-names", false, "do not add other devices' names to "+netif.HostsFile)
 	var extra []netip.AddrPort
 	fs.Func("endpoint", "extra public IP:PORT where this device can be reached; repeatable", func(s string) error {
 		ep, err := netip.ParseAddrPort(s)
@@ -95,6 +97,9 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if *port < 0 || *port > 65535 {
 			return errors.New("--port must be between 1 and 65535")
 		}
+		if *router && !netif.CanForward {
+			return errors.New("only Linux devices can use --router")
+		}
 		ln, err := node.ListenStatus(socketPath)
 		if err != nil {
 			return err
@@ -104,7 +109,8 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return fmt.Errorf("creating network interface: %w", err)
 		}
-		a, err := node.NewAgent(node.Options{Dir: stateDir(), Tun: dev, Port: *port, Endpoints: extra})
+		sys := &netif.System{}
+		a, err := node.NewAgent(node.Options{Dir: stateDir(), Tun: dev, Port: *port, Endpoints: extra, Router: *router, Names: !*noNames, System: sys})
 		if err != nil {
 			dev.Close()
 			return err
@@ -117,6 +123,7 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err := netif.Configure(ifname, a.Self().IP, a.Prefix()); err != nil {
 			return err
 		}
+		sys.Interface, sys.Overlay = ifname, a.Prefix()
 		go a.ServeStatus(ctx, ln)
 		slog.Info("running", "name", a.Self().Name, "ip", a.Self().IP, "interface", ifname)
 		return a.Run(ctx)
@@ -178,6 +185,21 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		if hidden > 0 && s.Policy {
 			fmt.Printf("\nDevices with no access to or from this one: %d\n", hidden)
 		}
+		if len(s.Routes) > 0 {
+			fmt.Println("\nNetworks behind devices:")
+			r := table()
+			for _, x := range s.Routes {
+				state := "in use, may open: " + x.Allow
+				if x.Serve {
+					state = "forwarding"
+				}
+				if x.Problem != "" {
+					state = x.Problem
+				}
+				fmt.Fprintf(r, "  %s\t%s\tthrough %s\t%s\n", x.Name, formatPrefix(x.Prefix), x.Via, state)
+			}
+			r.Flush()
+		}
 		if len(s.Blocked) > 0 {
 			fmt.Println("\nRecently blocked:")
 			b := table()
@@ -185,6 +207,9 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 				from, to := s.Name, x.Peer
 				if x.Inbound {
 					from, to = to, from
+				}
+				if x.Route != "" {
+					to = x.Route
 				}
 				fmt.Fprintf(b, "  %s -> %s\t%s\tpackets: %d\t%s ago\n", from, to, x.Service, x.Count, time.Since(x.Last).Round(time.Second))
 			}

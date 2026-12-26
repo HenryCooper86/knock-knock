@@ -28,7 +28,19 @@ type Status struct {
 	Peers       []PeerStatus `json:"peers"`
 	// Policy is false until an admin has set one, when nothing is allowed.
 	Policy  bool           `json:"policy"`
+	Routes  []RouteStatus  `json:"routes"`
 	Blocked []filter.Block `json:"blocked"`
+}
+
+// RouteStatus describes a route this device may use or serves.
+type RouteStatus struct {
+	Name   string       `json:"name"`
+	Prefix netip.Prefix `json:"prefix"`
+	Via    string       `json:"via"`
+	Serve  bool         `json:"serve"`           // this device is the one forwarding
+	Allow  string       `json:"allow,omitempty"` // what this device may open there
+	// Problem says why the route is not in use, if so.
+	Problem string `json:"problem,omitempty"`
 }
 
 // PeerStatus describes one peer.
@@ -64,7 +76,7 @@ func (a *Agent) Status() (Status, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{},
+	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
 	for id, p := range a.peers {
@@ -82,6 +94,15 @@ func (a *Agent) Status() (Status, error) {
 			ps.Path = "relay"
 		}
 		s.Peers = append(s.Peers, ps)
+	}
+	r := a.routeAccess(self, nil)
+	for _, x := range slices.Concat(r.serve, r.use) {
+		via, _ := a.log.Device(x.Via)
+		rs := RouteStatus{Name: x.Name, Prefix: x.Prefix, Via: via.Name, Serve: x.Via == self.Identity, Problem: a.routeProblems[x.Name]}
+		if !rs.Serve {
+			rs.Allow = policy.To(a.log.Policy(), self, policy.RouteTarget(x, a.log.Routes())).String()
+		}
+		s.Routes = append(s.Routes, rs)
 	}
 	slices.SortFunc(s.Peers, func(x, y PeerStatus) int { return x.IP.Compare(y.IP) })
 	return s, nil

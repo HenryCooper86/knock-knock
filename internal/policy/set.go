@@ -165,10 +165,60 @@ func matches(ss []trust.Subject, d trust.Device) bool {
 	return slices.ContainsFunc(ss, func(s trust.Subject) bool { return s.Matches(d) })
 }
 
-// Between returns what from may open on to.
-func Between(p *trust.Policy, from, to trust.Device) (s Set) {
+// Target is a destination: a device, or a route if Route has a name.
+type Target struct {
+	trust.Device
+	Route  trust.Route
+	within []string // routes whose network includes this one
+}
+
+// RouteTarget returns r as a destination. A rule for a network also applies to
+// routes inside it, because all lists every route.
+func RouteTarget(r trust.Route, all []trust.Route) Target {
+	t := Target{Route: r}
+	for _, o := range all {
+		if o.Name != r.Name && o.Prefix.Bits() <= r.Prefix.Bits() && o.Prefix.Overlaps(r.Prefix) {
+			t.within = append(t.within, o.Name)
+		}
+	}
+	return t
+}
+
+// Name returns the target's name.
+func (t Target) Name() string {
+	if t.Route.Name != "" {
+		return t.Route.Name
+	}
+	return t.Device.Name
+}
+
+func (t Target) in(ss []trust.Subject) bool {
+	if t.Route.Name == "" {
+		return matches(ss, t.Device)
+	}
+	return slices.ContainsFunc(ss, func(s trust.Subject) bool {
+		return s.Route != "" && (s.Route == t.Route.Name || slices.Contains(t.within, s.Route))
+	})
+}
+
+// Targets lists every possible destination.
+func Targets(devices []trust.Device, routes []trust.Route) (out []Target) {
+	for _, d := range devices {
+		out = append(out, Target{Device: d})
+	}
+	for _, r := range routes {
+		out = append(out, RouteTarget(r, routes))
+	}
+	return
+}
+
+// Between returns what one device may open on another.
+func Between(p *trust.Policy, from, to trust.Device) Set { return To(p, from, Target{Device: to}) }
+
+// To returns what from may open on a target.
+func To(p *trust.Policy, from trust.Device, to Target) (s Set) {
 	for _, r := range rules(p) {
-		if matches(r.From, from) && matches(r.To, to) {
+		if matches(r.From, from) && to.in(r.To) {
 			for _, a := range r.Allow {
 				s.add(a)
 			}
@@ -192,9 +242,9 @@ type Reason struct {
 
 // Explain returns the rules that let from open some or all of a on to. With a nil access it
 // returns every rule connecting them in that direction.
-func Explain(p *trust.Policy, from, to trust.Device, a *trust.Access) (allowed bool, why []Reason) {
+func Explain(p *trust.Policy, from trust.Device, to Target, a *trust.Access) (allowed bool, why []Reason) {
 	for i, r := range rules(p) {
-		if !matches(r.From, from) || !matches(r.To, to) {
+		if !matches(r.From, from) || !to.in(r.To) {
 			continue
 		}
 		var s Set
@@ -205,7 +255,7 @@ func Explain(p *trust.Policy, from, to trust.Device, a *trust.Access) (allowed b
 			why = append(why, Reason{i + 1, r})
 		}
 	}
-	all := Between(p, from, to)
+	all := To(p, from, to)
 	if a == nil {
 		return !all.Empty(), why
 	}
@@ -213,41 +263,50 @@ func Explain(p *trust.Policy, from, to trust.Device, a *trust.Access) (allowed b
 	return all.covers(*a), why
 }
 
-// Change is a difference in what one device may reach on another.
+// Change is a difference in what one device may reach.
 type Change struct {
-	From, To     trust.Device
+	From         trust.Device
+	To           Target
 	Gained, Lost Set
 	Now          Set
 }
 
-// Diff compares two policies for every pair of devices.
-func Diff(before, after *trust.Policy, devices []trust.Device) []Change {
-	return diff(before, after, devices, devices)
+// View is what access depends on.
+type View struct {
+	Policy  *trust.Policy
+	Devices []trust.Device
+	Routes  []trust.Route
 }
 
-// DiffDevices compares the same devices before and after a change to them, such
-// as new groups.
-func DiffDevices(p *trust.Policy, before, after []trust.Device) []Change {
-	return diff(p, p, before, after)
-}
+// ViewOf returns the current state of a log.
+func ViewOf(l *trust.Log) View { return View{l.Policy(), l.Devices(), l.Routes()} }
 
-func diff(p, q *trust.Policy, before, after []trust.Device) (out []Change) {
-	old := map[trust.Key]trust.Device{}
-	for _, d := range before {
-		old[d.Identity] = d
+// Diff lists how access changes from one view to another.
+func Diff(before, after View) (out []Change) {
+	devices := map[trust.Key]trust.Device{}
+	for _, d := range before.Devices {
+		devices[d.Identity] = d
 	}
-	for _, from := range after {
-		for _, to := range after {
-			if from.Identity == to.Identity {
+	// A route that now leads somewhere else counts as new.
+	routes := map[trust.Route]Target{}
+	for _, r := range before.Routes {
+		routes[r] = RouteTarget(r, before.Routes)
+	}
+	targets := Targets(after.Devices, after.Routes)
+	for _, from := range after.Devices {
+		for _, to := range targets {
+			if from.Identity == to.Identity || from.Identity == to.Route.Via {
 				continue
 			}
-			var x Set
-			f, ok1 := old[from.Identity]
-			t, ok2 := old[to.Identity]
-			if ok1 && ok2 {
-				x = Between(p, f, t)
+			old, existed := routes[to.Route]
+			if to.Route.Name == "" {
+				old.Device, existed = devices[to.Identity]
 			}
-			y := Between(q, from, to)
+			var x Set
+			if f, ok := devices[from.Identity]; ok && existed {
+				x = To(before.Policy, f, old)
+			}
+			y := To(after.Policy, from, to)
 			if c := (Change{from, to, y.minus(x), x.minus(y), y}); !c.Gained.Empty() || !c.Lost.Empty() {
 				out = append(out, c)
 			}
@@ -257,7 +316,7 @@ func diff(p, q *trust.Policy, before, after []trust.Device) (out []Change) {
 }
 
 func (c Change) String() string {
-	s := c.From.Name + " -> " + c.To.Name + ":"
+	s := c.From.Name + " -> " + c.To.Name() + ":"
 	if !c.Gained.Empty() {
 		s += fmt.Sprintf(" +[%s]", c.Gained)
 	}

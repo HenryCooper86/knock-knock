@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"knock-knock/internal/trust"
@@ -14,6 +15,7 @@ const Example = `# Nothing is allowed unless a line here allows it.
 #   allow <who> -> <where>: <services>
 #
 # who, where   a device name, a @group, or * for every device
+#              where can also be a route name; * does not include routes
 # services     any, icmp, tcp, udp, tcp/22, udp/8000-8999
 # Separate several with commas. Text after # is a note.
 #
@@ -21,9 +23,9 @@ const Example = `# Nothing is allowed unless a line here allows it.
 # allow * -> dns: udp/53, tcp/53
 `
 
-// Parse reads a policy file. Device names are resolved to keys using devices.
+// Parse reads a policy file. Device names are resolved to keys.
 // Warnings describe rules that are valid but currently match nothing.
-func Parse(text string, devices []trust.Device) (p trust.Policy, warnings []string, err error) {
+func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.Policy, warnings []string, err error) {
 	byName := map[string]trust.Key{}
 	groups := map[string]bool{}
 	for _, d := range devices {
@@ -31,6 +33,10 @@ func Parse(text string, devices []trust.Device) (p trust.Policy, warnings []stri
 		for _, g := range d.Groups {
 			groups[g] = true
 		}
+	}
+	isRoute := map[string]bool{}
+	for _, r := range routes {
+		isRoute[r.Name] = true
 	}
 	p.Rules = []trust.Rule{}
 	var errs []error
@@ -51,7 +57,7 @@ func Parse(text string, devices []trust.Device) (p trust.Policy, warnings []stri
 			continue
 		}
 		r := trust.Rule{Note: strings.TrimSpace(note)}
-		subjects := func(s string) (out []trust.Subject) {
+		subjects := func(s string, dest bool) (out []trust.Subject) {
 			for _, w := range strings.Split(s, ",") {
 				w = strings.TrimSpace(w)
 				var x trust.Subject
@@ -65,18 +71,23 @@ func Parse(text string, devices []trust.Device) (p trust.Policy, warnings []stri
 					}
 				} else if k, ok := byName[w]; ok {
 					x.Device = k
+				} else if isRoute[w] && dest {
+					x.Route = w
+				} else if isRoute[w] {
+					bad("%q is a route, which can only be a destination", w)
+					continue
 				} else if w == "" {
 					bad("a name is missing")
 					continue
 				} else {
-					bad("there is no device named %q (write @%s for a group)", w, w)
+					bad("there is no device or route named %q (write @%s for a group)", w, w)
 					continue
 				}
 				out = append(out, x)
 			}
 			return
 		}
-		r.From, r.To = subjects(who), subjects(where)
+		r.From, r.To = subjects(who, false), subjects(where, true)
 		for _, w := range strings.Split(services, ",") {
 			a, err := trust.ParseAccess(strings.TrimSpace(w))
 			if err != nil {
@@ -99,6 +110,9 @@ func FormatRule(r trust.Rule, devices []trust.Device) string {
 		var out []string
 		for _, s := range ss {
 			t := s.String()
+			if s.Route != "" {
+				t = s.Route
+			}
 			if !s.Device.IsZero() {
 				t = "removed-device"
 				for _, d := range devices {
@@ -123,13 +137,16 @@ func FormatRule(r trust.Rule, devices []trust.Device) string {
 }
 
 // Format writes a policy as a file that Parse accepts. Rules or subjects that
-// refer only to removed devices no longer do anything and are left out.
-func Format(p *trust.Policy, devices []trust.Device) string {
+// refer only to removed devices or routes no longer do anything and are left out.
+func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) string {
 	current := func(ss []trust.Subject) (out []trust.Subject) {
 		for _, s := range ss {
 			gone := !s.Device.IsZero()
 			for _, d := range devices {
 				gone = gone && d.Identity != s.Device
+			}
+			if s.Route != "" {
+				gone = !slices.ContainsFunc(routes, func(r trust.Route) bool { return r.Name == s.Route })
 			}
 			if !gone {
 				out = append(out, s)

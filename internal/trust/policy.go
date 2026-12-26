@@ -23,12 +23,14 @@ type Rule struct {
 	Note  string    `json:"note,omitempty"`
 }
 
-// Subject selects devices: everyone, a group, or one device. A device is
+// Subject selects devices: everyone, a group, or one device. As a destination
+// it can also be a route, which is never included in "everyone". A device is
 // identified by key, never by name, because a removed device's name can be
 // taken by a new one.
 type Subject struct {
 	Group  string // without the @
 	Device Key
+	Route  string
 }
 
 // Everyone is the subject that matches all devices.
@@ -40,9 +42,13 @@ func (s Subject) String() string {
 		return "@" + s.Group
 	case !s.Device.IsZero():
 		return s.Device.String()
+	case s.Route != "":
+		return routePrefix + s.Route
 	}
 	return "*"
 }
+
+const routePrefix = "route:"
 
 func (s Subject) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
 func (s *Subject) UnmarshalText(b []byte) (err error) {
@@ -58,13 +64,20 @@ func (s *Subject) UnmarshalText(b []byte) (err error) {
 		s.Group = g
 		return nil
 	}
+	if r, ok := strings.CutPrefix(t, routePrefix); ok {
+		if !ValidName(r) {
+			return errors.New("invalid route name")
+		}
+		s.Route = r
+		return nil
+	}
 	if s.Device, err = ParseKey(t); err == nil && s.Device.IsZero() {
 		err = errors.New("invalid device key")
 	}
 	return err
 }
 
-// Matches reports whether d is selected.
+// Matches reports whether the device d is selected.
 func (s Subject) Matches(d Device) bool {
 	switch {
 	case s.Group != "":
@@ -72,7 +85,7 @@ func (s Subject) Matches(d Device) bool {
 	case !s.Device.IsZero():
 		return s.Device == d.Identity
 	}
-	return true
+	return s.Route == ""
 }
 
 // Protocols an Access can name.
@@ -160,6 +173,9 @@ func (p *Policy) Check() error {
 			if n < 1 || n > maxPerRule {
 				return fmt.Errorf("rule %d needs 1 to %d sources, destinations and services", i+1, maxPerRule)
 			}
+		}
+		if slices.ContainsFunc(r.From, func(s Subject) bool { return s.Route != "" }) {
+			return fmt.Errorf("rule %d: a route can only be a destination", i+1)
 		}
 		// Notes are printed on terminals, so no control characters.
 		if len(r.Note) > maxNoteSize || strings.ContainsFunc(r.Note, func(c rune) bool { return c < ' ' || c == 0x7f || c >= 0x80 && c < 0xa0 }) {

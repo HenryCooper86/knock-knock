@@ -63,9 +63,13 @@ func (e *engine) close() { e.dev.Close() }
 
 func peerLine(k trust.Key) string { return "public_key=" + hex.EncodeToString(k[:]) + "\n" }
 
-// add allows a peer to use exactly one overlay address.
-func (e *engine) add(k trust.Key, ip netip.Addr, endpoint string) error {
-	return e.dev.IpcSet(peerLine(k) + "endpoint=" + endpoint + "\nreplace_allowed_ips=true\nallowed_ip=" + ip.String() + "/32\n")
+// add allows a peer to use exactly one overlay address, and to forward for nets.
+func (e *engine) add(k trust.Key, ip netip.Addr, nets []netip.Prefix, endpoint string) error {
+	s := peerLine(k) + "endpoint=" + endpoint + "\nreplace_allowed_ips=true\nallowed_ip=" + ip.String() + "/32\n"
+	for _, n := range nets {
+		s += "allowed_ip=" + n.String() + "\n"
+	}
+	return e.dev.IpcSet(s)
 }
 
 func (e *engine) remove(k trust.Key) error { return e.dev.IpcSet(peerLine(k) + "remove=true\n") }

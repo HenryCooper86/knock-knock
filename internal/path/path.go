@@ -241,6 +241,14 @@ func (b *Bind) SetCandidates(id, probeKey trust.Key, addrs []netip.AddrPort) {
 		keep = append(keep, c)
 	}
 	for _, c := range p.cands {
+		if !b.cfg.Allowed(c.addr) {
+			// A new route leads this address into the tunnel itself.
+			if c == p.best {
+				p.best, p.attempt, p.nextRound = nil, 0, time.Time{}
+				p.route.Store(&route{relay: true})
+			}
+			continue
+		}
 		// The path in use stays until it stops working.
 		if (c.learned || c == p.best) && find(keep, c.addr) == nil {
 			c.learned = true

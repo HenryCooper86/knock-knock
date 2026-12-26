@@ -1,8 +1,11 @@
 package netif
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 )
 
@@ -21,3 +24,33 @@ func Configure(name string, ip netip.Addr, prefix netip.Prefix) error {
 	}
 	return nil
 }
+
+// CanForward reports whether this system can be a router.
+const CanForward = false
+
+type forwarder struct{}
+
+// Forward is not supported on macOS.
+func (s *System) Forward(to []netip.Prefix) error {
+	if len(to) == 0 {
+		return nil
+	}
+	return errors.New("only Linux devices can forward")
+}
+
+// AddRoute sends p through the overlay.
+func (s *System) AddRoute(p netip.Prefix) error { return s.route("add", p) }
+
+// RemoveRoute undoes AddRoute.
+func (s *System) RemoveRoute(p netip.Prefix) error { return s.route("delete", p) }
+
+func (s *System) route(verb string, p netip.Prefix) error {
+	out, err := exec.Command("/sbin/route", "-n", verb, "-net", p.String(), "-interface", s.Interface).CombinedOutput()
+	// route can fail and still report success.
+	if err != nil || bytes.Contains(out, []byte("File exists")) || bytes.Contains(out, []byte("not in table")) {
+		return fmt.Errorf("route %s %s: %s", verb, p, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+func copyLabel(string, *os.File) error { return nil }

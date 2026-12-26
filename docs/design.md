@@ -25,6 +25,8 @@ hash and an Ed25519 signature. Devices replay the log to derive the state.
 | `revoke_device` | admin | Removes a device permanently. Its keys can never return. |
 | `set_groups` | admin | Replaces the groups a device is in. Invites can also carry groups. |
 | `policy` | admin | Replaces the access policy. |
+| `set_route` | admin | Names an address or network that is reached through a device. |
+| `remove_route` | admin | Removes it. Revoking the device does too. |
 
 Verifiers fail closed: an unknown entry type or field stops the log advancing.
 Signed bytes are transmitted verbatim, so there is no canonicalization step, and
@@ -132,6 +134,51 @@ Rules are one-way. Replies are recognized as follows:
 
 Every device receives the whole log, so it can see all device names, groups and rules.
 
+## Names
+
+Each device writes the names of the peers it is connected to into `/etc/hosts`, as
+`nas.home.internal` and `nas`. `.internal` is reserved for private use, so these names can never
+belong to someone on the internet.
+
+A hosts file does less than a DNS server but fails better. Mesh networks that take over DNS
+settings can leave a device without internet names after a crash. Here the worst case is a few
+stale lines, replaced at the next start. The names come from the signed log, so the server
+cannot redirect them.
+
+- Only lines between knock-knock's markers are changed, and the file is swapped in one step.
+- A short name is left out if the file already defines it, if it is this device's own name, or if
+  it is special (`localhost`, `wpad` and similar). The full name always works.
+- A short name does take priority over one that DNS would find through a search domain. Anyone
+  holding an invite chooses their device's name, so use full names or `--no-names` where that matters.
+- Tools that ask a DNS server directly, such as `dig`, do not see these names. There are no
+  wildcard names and no forwarding of company domains.
+
+## Networks behind a device
+
+A route names an address or network, and the device it is reached through. Policies use the name
+like a device's: `allow laptop -> printer: tcp/631`.
+
+- **`*` never includes routes.** A rule meant for devices cannot open an office network by accident.
+  A rule for a network does cover narrower routes inside it, because they are the same machines.
+- **The device must agree.** It forwards only if started with `--router`. An admin key alone, even a
+  stolen one, cannot turn a laptop into a way into the network it happens to be on.
+- **The router decides.** It checks every packet against the policy like any receiver. Access is one
+  way: hosts behind it cannot open connections to devices.
+- **The router forwards nothing else.** If it had to turn on forwarding, its firewall blocks all other
+  forwarding, and this holds even after a crash. Stopping restores the previous state.
+- **Hosts see the router's address,** not the device's, so they need no setup. Their own logs cannot
+  tell devices apart.
+
+A device leaves a route unused, and `knock status` says why, if it is on that network itself, if
+another route to the same network exists, or if the route contains the control server. It also never
+sends the tunnel to a peer address that a route leads into the tunnel.
+
+Limits: IPv4 only. Two networks that use the same addresses cannot both be routed. A device whose
+own network uses the same range as a route cannot use that route, which is common with
+`192.168.1.0/24`. Forwarding uses iptables; other firewalls, such as firewalld, may need to be told to
+allow it. A policy for a device does not restrict its address inside a routed network, so allowing a
+whole network also allows the devices on it. The same applies to the router's own address there.
+
 ## Local security
 
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
@@ -143,7 +190,7 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 1. Signed enrollment and direct connections (done)
 2. NAT traversal, encrypted relay (done)
 3. Signed policies, deny by default, reachability explanations (done)
-4. Private DNS, subnet routing
+4. Private names, networks behind devices (done)
 5. Dashboard, OIDC sign-in
 6. Three-node clustering with Raft
 

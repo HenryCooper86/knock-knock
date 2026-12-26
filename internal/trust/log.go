@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"time"
@@ -56,10 +57,12 @@ type payload struct {
 	RevokeDevice *Key       `json:"revoke_device,omitempty"`
 	SetGroups    *SetGroups `json:"set_groups,omitempty"`
 	Policy       *Policy    `json:"policy,omitempty"`
+	SetRoute     *Route     `json:"set_route,omitempty"`
+	RemoveRoute  *string    `json:"remove_route,omitempty"`
 }
 
 func (p *payload) bodies() (n int) {
-	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil} {
+	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil, p.SetRoute != nil, p.RemoveRoute != nil} {
 		if set {
 			n++
 		}
@@ -103,6 +106,7 @@ type Log struct {
 	genesis Genesis
 	invites map[Key]*InviteState
 	devices map[Key]Device
+	routes  map[string]Route
 	seen    map[Key]bool // every key ever enrolled, so none can return
 	lastIP  netip.Addr
 	policy  *Policy // nil until the first one, which means deny everything
@@ -110,7 +114,7 @@ type Log struct {
 
 // Load replays entries and checks that they belong to the network id.
 func Load(id Hash, entries []Signed) (*Log, error) {
-	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, seen: map[Key]bool{}}
+	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, seen: map[Key]bool{}}
 	if len(entries) == 0 {
 		return nil, errors.New("log is empty")
 	}
@@ -239,6 +243,7 @@ func (l *Log) append(e Signed) error {
 			return errors.New("no such device")
 		}
 		delete(l.devices, *p.RevokeDevice)
+		maps.DeleteFunc(l.routes, func(_ string, r Route) bool { return r.Via == *p.RevokeDevice })
 	case p.SetGroups != nil:
 		d, ok := l.devices[p.SetGroups.Device]
 		if !ok {
@@ -249,6 +254,16 @@ func (l *Log) append(e Signed) error {
 		}
 		d.Groups = p.SetGroups.Groups
 		l.devices[d.Identity] = d
+	case p.SetRoute != nil:
+		if err := l.checkRoute(*p.SetRoute); err != nil {
+			return err
+		}
+		l.routes[p.SetRoute.Name] = *p.SetRoute
+	case p.RemoveRoute != nil:
+		if _, ok := l.routes[*p.RemoveRoute]; !ok {
+			return errors.New("no such route")
+		}
+		delete(l.routes, *p.RemoveRoute)
 	case p.Policy != nil:
 		if err := p.Policy.Check(); err != nil {
 			return err
@@ -311,6 +326,9 @@ func (l *Log) addDevice(p payload) error {
 	groups := p.Device.Groups
 	if err := checkGroups(groups); err != nil {
 		return err
+	}
+	if _, ok := l.routes[r.Name]; ok {
+		return fmt.Errorf("name %q is taken by a route", r.Name)
 	}
 	if invite != nil {
 		if len(groups) > 0 {
@@ -377,6 +395,14 @@ func (l *Log) SignSetGroups(admin ed25519.PrivateKey, k Key, groups []string) (S
 
 func (l *Log) SignPolicy(admin ed25519.PrivateKey, p Policy) (Signed, error) {
 	return l.signNext(admin, payload{Policy: &p})
+}
+
+func (l *Log) SignSetRoute(admin ed25519.PrivateKey, r Route) (Signed, error) {
+	return l.signNext(admin, payload{SetRoute: &r})
+}
+
+func (l *Log) SignRemoveRoute(admin ed25519.PrivateKey, name string) (Signed, error) {
+	return l.signNext(admin, payload{RemoveRoute: &name})
 }
 
 // SignDevice admits the device in req using an admin or invite key. Only an
