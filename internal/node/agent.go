@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"knock-knock/internal/netif"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -45,12 +46,17 @@ type Options struct {
 	Port      int              // 0 means the default, falling back to any free port
 	Endpoints []netip.AddrPort // extra addresses to announce, such as a port forward
 	Router    bool             // forward for routes that an admin assigns to this device
+	ExitNode  bool             // forward to the internet for an exit that an admin assigns to this device
+	Exit      string           // name of the exit to send this device's internet traffic through
+	Mark      uint32           // put on this program's own packets, which must not enter an exit
+	DNS       bool             // use the DNS servers the log names
 	Names     bool             // make peers' names resolvable here
 	System    System           // nil changes nothing outside the interface
 	// allowLoopback lets tests run both ends on one machine.
 	allowLoopback bool
 	onlyEndpoints bool // tests: announce nothing else
 	noUDP         bool // tests: start with UDP blocked
+	noForwarder   bool // tests: do not listen for DNS questions
 }
 
 type access struct{ in, out policy.Set }
@@ -84,6 +90,7 @@ type Agent struct {
 	mu        sync.Mutex
 	log       *trust.Log
 	dirty     bool // log changes not yet enforced and saved
+	expired   bool // this device has expired and waits to be renewed
 	peers     map[trust.Key]*peer
 	past      map[trust.Key]access // everything allowed recently, including now
 	connected bool
@@ -91,6 +98,9 @@ type Agent struct {
 	announce  chan struct{}
 
 	routeProblems map[string]string // by route name
+	exitProblem   string
+	dnsProblem    string
+	dnsZones      []netif.Zone // in use
 }
 
 // NewAgent loads saved state and starts WireGuard. It does not need the server.
@@ -143,6 +153,12 @@ func NewAgent(opt Options) (*Agent, error) {
 	if a.engine, err = newEngine(a.filter, a.bind, id.WireGuard, port); err != nil {
 		return nil, err
 	}
+	if opt.Mark != 0 {
+		if err := a.engine.dev.IpcSet(fmt.Sprintf("fwmark=%d\n", opt.Mark)); err != nil {
+			a.Close()
+			return nil, fmt.Errorf("marking WireGuard's packets: %w", err)
+		}
+	}
 	if a.port, _, err = a.engine.stats(); err == nil {
 		err = a.reconcile()
 	}
@@ -178,7 +194,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop,
+	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop, a.clockLoop,
 		func(ctx context.Context) error { a.bind.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
@@ -194,6 +210,28 @@ func (a *Agent) Run(ctx context.Context) error {
 	wg.Wait()
 	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
 		return err
+	}
+	return nil
+}
+
+// clockCheck is how often a device looks whether time alone has changed what
+// is allowed: a device expired or a rule ended. No server is needed for that.
+var clockCheck = 10 * time.Second
+
+func (a *Agent) clockLoop(ctx context.Context) error {
+	last := time.Now()
+	for sleep(ctx, clockCheck) {
+		now := time.Now()
+		a.mu.Lock()
+		// A clock that was set back may bring something back, too.
+		if now.Before(last) || a.log.Passed(last, now) {
+			if err := a.reconcile(); err != nil {
+				a.dirty = true // the sync loop tries again
+				slog.Warn("cannot apply an expiry yet", "err", err)
+			}
+		}
+		a.mu.Unlock()
+		last = now
 	}
 	return nil
 }
@@ -348,6 +386,25 @@ func (a *Agent) reconcile() error {
 		clear(a.peers)
 		return ErrRevoked
 	}
+	// An expired device is a stranger until an admin renews it. It keeps
+	// following the log so that it learns of the renewal.
+	if self.Expired(time.Now()) {
+		a.filter.Set(filter.Rules{})
+		var errs error
+		for _, p := range a.peers {
+			errs = errors.Join(errs, a.unlink(p))
+		}
+		if !a.expired {
+			slog.Warn("this device has expired and is disconnected until an admin renews it", "since", self.Expires)
+		}
+		a.expired = true
+		signal(a.system)
+		return errs
+	}
+	if a.expired {
+		slog.Info("this device was renewed")
+	}
+	a.expired = false
 	var errs error
 	// Removed devices go first, before another device's rules can apply to
 	// their address.

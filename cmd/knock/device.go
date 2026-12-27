@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"knock-knock/internal/transport"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"regexp"
@@ -89,6 +91,9 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	port := fs.Int("port", 0, "UDP port for WireGuard (default 41820, or any free port)")
 	router := fs.Bool("router", false, "forward for routes that an admin assigns to this device (Linux only)")
+	exitNode := fs.Bool("exit-node", false, "let devices that the rules allow reach the internet through this one, if an admin makes it an exit (Linux only)")
+	useExit := fs.String("use-exit", "", "send this device's internet traffic through the exit with this `name` (Linux only)")
+	noDNS := fs.Bool("no-dns", false, "do not use the DNS servers that the admins signed")
 	noNames := fs.Bool("no-names", false, "do not add other devices' names to "+netif.HostsFile)
 	var extra []netip.AddrPort
 	fs.Func("endpoint", "extra public IP:PORT where this device can be reached; repeatable", func(s string) error {
@@ -103,8 +108,18 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if *port < 0 || *port > 65535 {
 			return errors.New("--port must be between 1 and 65535")
 		}
-		if *router && !netif.CanForward {
-			return errors.New("only Linux devices can use --router")
+		if (*router || *exitNode) && !netif.CanForward {
+			return errors.New("only Linux devices can use --router and --exit-node")
+		}
+		opt := node.Options{Port: *port, Endpoints: extra, Router: *router, ExitNode: *exitNode, Exit: *useExit, Names: !*noNames, DNS: !*noDNS}
+		if *useExit != "" {
+			if !netif.CanForward {
+				return errors.New("only Linux devices can use --use-exit so far")
+			}
+			// This program's own connections must keep going out directly.
+			opt.Mark = netif.Mark
+			netif.MarkDialer(transport.Dialer)
+			net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: transport.Dialer.DialContext}
 		}
 		ln, err := node.ListenStatus(socketPath)
 		if err != nil {
@@ -116,7 +131,8 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 			return fmt.Errorf("creating network interface: %w", err)
 		}
 		sys := &netif.System{}
-		a, err := node.NewAgent(node.Options{Dir: stateDir(), Tun: dev, Port: *port, Endpoints: extra, Router: *router, Names: !*noNames, System: sys})
+		opt.Dir, opt.Tun, opt.System = stateDir(), dev, sys
+		a, err := node.NewAgent(opt)
 		if err != nil {
 			dev.Close()
 			return err
@@ -156,6 +172,11 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			}
 		}
 		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
+		if !s.Expires.IsZero() && !time.Now().Before(s.Expires) {
+			fmt.Printf("This device expired on %s, so it is disconnected. An admin can run 'knock expire %s <when>'.\n\n", s.Expires.Format("2 Jan 2006 15:04"), s.Name)
+		} else if !s.Expires.IsZero() {
+			fmt.Printf("This device expires on %s unless an admin renews it.\n\n", s.Expires.Format("2 Jan 2006 15:04"))
+		}
 		if !s.Policy {
 			fmt.Print("No policy has been applied, so nothing is allowed. An admin can run 'knock policy apply'.\n\n")
 		}
@@ -206,6 +227,29 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			}
 			r.Flush()
 		}
+		if x := s.Exit; x != nil {
+			switch {
+			case x.Problem != "":
+				fmt.Printf("\nInternet through %s: NOT WORKING: %s\n", x.Name, x.Problem)
+			default:
+				fmt.Printf("\nInternet through %s: leaves at %s, may open: %s\n", x.Name, x.Via, x.Allow)
+			}
+		}
+		if len(s.DNS) > 0 {
+			fmt.Println("\nDNS servers signed by the admins:")
+			r := table()
+			for _, z := range s.DNS {
+				domain := "names under " + z.Domain
+				if z.Domain == trust.AllNames {
+					domain = "every other name"
+				}
+				fmt.Fprintf(r, "  %s\t%s\n", domain, joinAddrs(z.Servers))
+			}
+			r.Flush()
+		}
+		if s.DNSProblem != "" {
+			fmt.Println("\nDNS: " + s.DNSProblem)
+		}
 		if len(s.Blocked) > 0 {
 			fmt.Println("\nRecently blocked:")
 			b := table()
@@ -229,4 +273,12 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		}
 		return nil
 	}
+}
+
+func joinAddrs(ips []netip.Addr) string {
+	var s []string
+	for _, ip := range ips {
+		s = append(s, ip.String())
+	}
+	return strings.Join(s, ", ")
 }

@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -28,6 +29,22 @@ type fakeSystem struct {
 	foreign map[netip.Prefix]bool // routes that belong to something else
 	adds    int
 	blind   bool // looking up routes fails
+	exit    bool
+	dns     []netif.Zone
+}
+
+func (f *fakeSystem) UseExit(on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.exit = on
+	return nil
+}
+
+func (f *fakeSystem) SetDNS(_ netip.Addr, zones []netif.Zone) ([]netip.Addr, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dns = zones
+	return nil, nil
 }
 
 func (f *fakeSystem) RouteOwner(p netip.Prefix) (netif.Owner, error) {
@@ -91,6 +108,12 @@ func (f *fakeSystem) state() string {
 	}
 	for _, p := range f.forward {
 		out = append(out, "forward "+p.String())
+	}
+	if f.exit {
+		out = append(out, "exit")
+	}
+	for _, z := range f.dns {
+		out = append(out, fmt.Sprintf("dns %s=%v", z.Domain, z.Servers))
 	}
 	for _, n := range slices.Sorted(maps.Keys(f.names)) {
 		out = append(out, n+"="+f.names[n])
@@ -327,4 +350,111 @@ func (f *fakeSystem) short(full string) string {
 		return s
 	}
 	return "absent"
+}
+
+// An exit needs three to agree: a rule, the device that forwards, and the
+// device whose traffic it is.
+func TestExitNeedsEveryonesConsent(t *testing.T) {
+	n := newNetwork(t)
+	sysA, sysB, sysC := &fakeSystem{}, &fakeSystem{}, &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.Exit = sysA, "internet" })
+	b := n.with(n.join("gw"), func(o *Options) { o.System, o.ExitNode = sysB, true })
+	c := n.with(n.join("phone"), func(o *Options) { o.System = sysC })
+	// Asked for, but not there yet: the device is cut off, and says why.
+	eventually(t, "the explanation", func() bool {
+		s, _ := a.Status()
+		return sysA.state() == "exit" && s.Exit != nil && strings.Contains(s.Exit.Problem, "no exit named internet")
+	})
+	n.route("internet", "0.0.0.0/0", b)
+	n.route("office", "10.9.0.0/24", b)
+	n.policy("allow laptop -> gw: icmp")
+	eventually(t, "the explanation", func() bool {
+		s, _ := a.Status()
+		return s.Exit != nil && strings.Contains(s.Exit.Problem, "no rule lets this device use internet")
+	})
+	if carry(a, b, "100.80.0.1", "203.0.113.5") {
+		t.Fatal("used an exit without a rule")
+	}
+
+	n.policy("allow laptop, phone -> internet: icmp")
+	eventually(t, "the exit", func() bool {
+		s, _ := a.Status()
+		return s.Exit != nil && s.Exit.Problem == "" && s.Exit.Via == "gw" && s.Exit.Allow == "icmp"
+	})
+	eventually(t, "forwarding", func() bool { return sysB.state() == "forward 0.0.0.0/0" })
+	eventually(t, "a ping through the exit", func() bool { return carry(a, b, "100.80.0.1", "203.0.113.5") })
+	// The exit is the internet only: not private addresses, not the network
+	// behind the same device, not the overlay, not the exit itself.
+	for _, to := range []string{"10.9.0.7", "192.168.1.1", "10.0.0.1", "100.80.0.3", "100.80.0.200", "169.254.169.254"} {
+		if carry(a, b, "100.80.0.1", to) {
+			t.Errorf("the rule for the exit reached %s", to)
+		}
+	}
+	if ping(a, b, 1e9) {
+		t.Error("the rule for the exit opens the device that is the exit")
+	}
+	// The phone may use it but did not ask to, so nothing of it goes there:
+	// an admin cannot redirect a device's traffic.
+	if s, _ := c.Status(); s.Exit != nil || len(s.Routes) != 0 || strings.Contains(sysC.state(), "exit") {
+		t.Errorf("the phone was given an exit: %+v, %s", s, sysC.state())
+	}
+	c.mu.Lock()
+	linked := c.peers[b.self.Identity] != nil && c.peers[b.self.Identity].linked
+	c.mu.Unlock()
+	if linked {
+		t.Error("the phone is connected to an exit it does not use")
+	}
+	// A rule for the office does not come with the exit either.
+	n.policy("allow laptop -> internet: icmp\nallow laptop -> office: icmp")
+	b.stop()
+	b2 := n.with(b.opt.Dir, func(o *Options) { o.System, o.ExitNode, o.Router = sysB, true, true })
+	eventually(t, "the office", func() bool { return carry(a, b2, "100.80.0.1", "10.9.0.7") })
+	if carry(a, b2, "100.80.0.1", "10.9.1.7") {
+		t.Error("reached a private address next to the office")
+	}
+}
+
+func TestExitNodeNeedsLocalConsent(t *testing.T) {
+	n := newNetwork(t)
+	sys := &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.Exit = &fakeSystem{}, "internet" })
+	// A router for local networks has not agreed to carry internet traffic.
+	b := n.with(n.join("gw"), func(o *Options) { o.System, o.Router = sys, true })
+	n.route("internet", "0.0.0.0/0", b)
+	n.policy("allow laptop -> internet: any\nallow laptop -> gw: icmp")
+	eventually(t, "the hint", func() bool {
+		s, _ := b.Status()
+		return len(s.Routes) == 1 && strings.Contains(s.Routes[0].Problem, "--exit-node")
+	})
+	eventually(t, "a ping", func() bool { return ping(a, b, 1e9) })
+	if carry(a, b, "100.80.0.1", "203.0.113.5") || sys.state() != "" {
+		t.Errorf("forwards to the internet without --exit-node: %s", sys.state())
+	}
+}
+
+func TestSignedDNS(t *testing.T) {
+	n := newNetwork(t)
+	sysA, sysB, sysC := &fakeSystem{}, &fakeSystem{}, &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.DNS, o.noForwarder = sysA, true, true })
+	n.with(n.join("gw"), func(o *Options) { o.System, o.DNS, o.Exit, o.noForwarder = sysB, true, "internet", true })
+	n.with(n.join("kiosk"), func(o *Options) { o.System, o.noForwarder = sysC, true }) // started with --no-dns
+	set := func(domain, server string) {
+		n.submit(func(l *trust.Log) (trust.Signed, error) {
+			return l.SignSetDNS(n.admin, trust.DNS{Domain: domain, Servers: []netip.Addr{netip.MustParseAddr(server)}})
+		})
+	}
+	set("corp.example", "10.0.0.53")
+	set(".", "9.9.9.9")
+	eventually(t, "the domain", func() bool { return sysA.state() == "dns corp.example=[10.0.0.53]" })
+	// Only a device that uses an exit takes the servers for every other name.
+	eventually(t, "both", func() bool { return sysB.state() == "dns .=[9.9.9.9], dns corp.example=[10.0.0.53], exit" })
+	if s, _ := a.Status(); len(s.DNS) != 1 || s.DNS[0].Domain != "corp.example" || s.DNSProblem != "" {
+		t.Errorf("%+v %q", s.DNS, s.DNSProblem)
+	}
+	if sysC.state() != "" {
+		t.Errorf("--no-dns was ignored: %s", sysC.state())
+	}
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveDNS(n.admin, "corp.example") })
+	eventually(t, "the domain to go", func() bool { return sysA.state() == "" })
+	a.stop()
 }

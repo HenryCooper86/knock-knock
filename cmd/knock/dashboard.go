@@ -94,11 +94,13 @@ func (d *dash) handler() http.Handler {
 	web, _ := fs.Sub(webFiles, "web")
 	mux.Handle("GET /", http.FileServerFS(web))
 	for path, a := range map[string]action{
-		"state": d.state, "access": deviceAccess, "explain": explainAccess,
-		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "groups": changeGroups,
-		"invite": newInvite, "revoke-invite": cancelInvite,
-		"route-add": routeAdd, "route-remove": routeRemove,
+		"state": d.state, "access": deviceAccess, "explain": explainAccess, "activity": activity,
+		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "groups": changeGroups, "expiry": changeExpiry,
+		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice,
+		"route-add": routeAdd, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
+		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
+		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
 	} {
 		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, a) })
 	}
@@ -146,6 +148,12 @@ func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action) {
 			reply(http.StatusOK, out)
 			return
 		}
+		// Not a failure, but not what was asked for either: the page must not
+		// say that the change was made.
+		if w := new(waiting); errors.As(err, &w) {
+			reply(http.StatusAccepted, map[string]string{"proposed": "This needs a second admin, so it is proposed and nothing has changed yet. Another admin can approve it under Admins."})
+			return
+		}
 	}
 	reply(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 }
@@ -167,6 +175,15 @@ type (
 		Owner  string    `json:"owner,omitempty"`
 		Groups []string  `json:"groups"`
 		Added  time.Time `json:"added"`
+		// Guest says all a device from outside may do, such as "tcp/22 on nas".
+		Guest string `json:"guest,omitempty"`
+		// Key is the WireGuard key, and Endpoints are the addresses the device
+		// last said it can be reached at.
+		Key       string   `json:"key"`
+		Endpoints []string `json:"endpoints"`
+		// Expires is when the device stops being a member unless it is renewed.
+		Expires time.Time `json:"expires,omitzero"`
+		Expired bool      `json:"expired"`
 		// Seen is when a device that is not online last signed an announcement.
 		// The server can hide one but not invent one.
 		Seen   time.Time `json:"seen,omitzero"`
@@ -186,6 +203,11 @@ type (
 		Name   string `json:"name"`
 		Prefix string `json:"prefix"`
 		Via    string `json:"via"`
+		Exit   bool   `json:"exit"` // internet traffic can leave through the device
+	}
+	webDNS struct {
+		Domain  string   `json:"domain"`
+		Servers []string `json:"servers"`
 	}
 	webInvite struct {
 		ID      string    `json:"id"`
@@ -193,6 +215,9 @@ type (
 		Uses    int       `json:"uses"`
 		Expires time.Time `json:"expires"`
 		Groups  []string  `json:"groups"`
+		Guest   string    `json:"guest,omitempty"` // what the guest it admits may do
+		// DevicesExpire is when the devices it admits expire.
+		DevicesExpire time.Time `json:"devices_expire,omitzero"`
 	}
 	webAccess struct {
 		From  string `json:"from"`
@@ -214,6 +239,158 @@ type webServer struct {
 	Working bool   `json:"working"`
 }
 
+type (
+	webAdmin struct {
+		Key      string   `json:"key"`
+		Name     string   `json:"name"`
+		Role     string   `json:"role"`
+		Groups   []string `json:"groups"`
+		Me       bool     `json:"me"`
+		Founding bool     `json:"founding"` // may change the servers
+	}
+	// webProposal is a change that waits for a second admin.
+	webProposal struct {
+		ID      string    `json:"id"`
+		By      string    `json:"by"`
+		At      time.Time `json:"at"`
+		Lapses  time.Time `json:"lapses"`
+		Kind    string    `json:"kind"`
+		Text    string    `json:"text"`
+		Mine    bool      `json:"mine"`
+		CanSign bool      `json:"can_sign"`
+	}
+)
+
+func setAdmin(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		Key, Name, Role string
+		Groups          []string
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	k, err := trust.ParseKey(strings.TrimSpace(in.Key))
+	if err != nil {
+		return nil, errors.New("that is not an admin key; the new admin gets one from 'knock admin new'")
+	}
+	a := trust.Admin{Key: k, Name: in.Name, Role: in.Role, Groups: in.Groups}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetAdmin(s.key, a) })
+}
+
+func removeAdmin(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ Key trust.Key }](body)
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveAdmin(s.key, in.Key) })
+}
+
+func setTwoPerson(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ Kinds []string }](body)
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignTwoPerson(s.key, in.Kinds) })
+}
+
+// proposalPreview is what the second admin sees before signing. The ID covers
+// the proposal and the state of the network it would change.
+type proposalPreview struct {
+	ID      string      `json:"id"`
+	Text    string      `json:"text"`
+	By      string      `json:"by"`
+	Rules   string      `json:"rules,omitempty"` // the whole new rules, if it replaces them
+	Changes []webChange `json:"changes"`
+}
+
+func previewProposal(s *session, id string) (proposalPreview, trust.Proposal, error) {
+	p, err := findProposal(s.log, id)
+	if err != nil {
+		return proposalPreview{}, p, errors.New("this change is no longer waiting; look again")
+	}
+	cs, err := s.effect(p)
+	if err != nil {
+		return proposalPreview{}, p, err
+	}
+	by, _ := s.log.Admin(p.By)
+	v := proposalPreview{Text: s.log.Describe(p), By: by.Name, Changes: webChanges(cs)}
+	if p.Policy != nil {
+		v.Rules = policy.Format(p.Policy, s.log.Devices(), s.log.Routes())
+	}
+	v.ID = digest(p.ID, s.log.Head(), v)
+	return v, p, nil
+}
+
+func checkProposal(_ context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ ID string }](body)
+	if err != nil {
+		return nil, err
+	}
+	v, _, err := previewProposal(s, in.ID)
+	return v, err
+}
+
+// signProposal is the second signature. It is given only for exactly what the
+// page showed.
+func signProposal(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ ID, Confirmed string }](body)
+	if err != nil {
+		return nil, err
+	}
+	changed := errors.New("the network changed since you looked at this; look again")
+	v, p, err := previewProposal(s, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	if v.ID != in.Confirmed {
+		return nil, changed
+	}
+	head := s.log.Head()
+	return v.Changes, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		if l.Head() != head {
+			return trust.Signed{}, changed
+		}
+		return l.SignApprove(s.key, p.ID)
+	})
+}
+
+func rejectProposal(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ ID string }](body)
+	if err != nil {
+		return nil, err
+	}
+	p, err := findProposal(s.log, in.ID)
+	if err != nil {
+		return nil, errors.New("this change is no longer waiting; look again")
+	}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignReject(s.key, p.ID) })
+}
+
+// webEvent is one signed change to the network.
+type webEvent struct {
+	Seq   int       `json:"seq"`
+	Time  time.Time `json:"time"`
+	Hash  string    `json:"hash"`
+	Kind  string    `json:"kind"`
+	About string    `json:"about,omitempty"`
+	Text  string    `json:"text"`
+	By    string    `json:"by"`
+}
+
+// activity lists every change ever made, newest first. It comes from the log
+// this computer verified, not from anything the server says happened.
+func activity(_ context.Context, s *session, _ []byte) (any, error) {
+	events, err := trust.History(s.Network, s.log.Since(0))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]webEvent, 0, len(events))
+	for _, e := range slices.Backward(events) {
+		out = append(out, webEvent{e.Seq, e.Time, e.Hash.String(), e.Kind, e.About, e.Text, e.By})
+	}
+	return out, nil
+}
+
 // onlineFor is a little over the time between two announcements.
 const onlineFor = 150 * time.Second
 
@@ -222,30 +399,72 @@ const gridMax = 30
 
 func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	out := struct {
-		Network  string       `json:"network"`
-		Range    string       `json:"range"`
-		Servers  []webServer  `json:"servers"`
-		JoinLink string       `json:"join_link"`
-		Devices  []webDevice  `json:"devices"`
-		Routes   []webRoute   `json:"routes"`
-		Invites  []webInvite  `json:"invites"`
-		Waiting  []webWaiting `json:"waiting"`
-		SignIn   string       `json:"sign_in,omitempty"`
-		Policy   string       `json:"policy"`
-		Rules    int          `json:"rules"`
-		Access   []webAccess  `json:"access"` // null if there are too many devices
+		Network   string            `json:"network"`
+		ID        string            `json:"id"`      // of the network: the hash of its first entry
+		Entries   int               `json:"entries"` // signed changes so far
+		Head      string            `json:"head"`
+		Admin     string            `json:"admin"`  // this computer's admin key, public half
+		Advice    string            `json:"advice"` // what the servers can survive
+		Me        webAdmin          `json:"me"`
+		Admins    []webAdmin        `json:"admins"`
+		TwoPerson []string          `json:"two_person"` // kinds of change that need two admins
+		Kinds     []string          `json:"kinds"`      // every kind there is
+		Proposals []webProposal     `json:"proposals"`
+		Range     string            `json:"range"`
+		Servers   []webServer       `json:"servers"`
+		JoinLink  string            `json:"join_link"`
+		Devices   []webDevice       `json:"devices"`
+		Routes    []webRoute        `json:"routes"`
+		DNS       []webDNS          `json:"dns"`
+		Invites   []webInvite       `json:"invites"`
+		Waiting   []webWaiting      `json:"waiting"`
+		SignIn    string            `json:"sign_in,omitempty"`
+		Policy    string            `json:"policy"`
+		Rules     int               `json:"rules"`
+		Checks    []webCheck        `json:"checks"`
+		Kit       webKit            `json:"kit"`
+		Templates []policy.Template `json:"templates"`
+		Access    []webAccess       `json:"access"` // null if there are too many devices
 	}{
-		Network: s.log.Name(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
-		Devices: []webDevice{}, Routes: []webRoute{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
+		Network: s.log.Name(), ID: s.Network.String(), Admin: trust.PublicKey(s.key).String(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
+		Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
 	if c, _ := s.log.SignIn(); c.Issuer != "" {
 		out.SignIn = c.Issuer
+	}
+	mine := trust.PublicKey(s.key)
+	out.TwoPerson, out.Kinds, out.Proposals = append([]string{}, s.log.TwoPerson()...), trust.Kinds, []webProposal{}
+	for _, a := range s.log.Admins() {
+		w := webAdmin{a.Key.String(), a.Name, a.Role, append([]string{}, a.Groups...), a.Key == mine, s.log.Founding(a.Key)}
+		if out.Admins = append(out.Admins, w); w.Me {
+			out.Me = w
+		}
+	}
+	for _, p := range s.log.Proposals() {
+		if p.Expired(time.Now()) {
+			continue
+		}
+		by, _ := s.log.Admin(p.By)
+		out.Proposals = append(out.Proposals, webProposal{proposalID(p.ID), by.Name, p.At, p.At.Add(7 * 24 * time.Hour), p.Kind(), s.log.Describe(p), p.By == mine, s.log.MayApprove(mine, p) == nil})
 	}
 	if list, err := s.serverStates(ctx); err != nil {
 		return nil, err
 	} else if len(list) == 0 {
 		out.Servers = []webServer{{Addr: s.Server, State: "active", Working: true}}
+		out.Advice = advice(1, 1, 1)
 	} else {
+		voters, current, leaving := 0, 0, 0
+		for _, x := range list {
+			switch {
+			case x.Leaving:
+				leaving++
+			case x.Voter && x.Current:
+				voters, current = voters+1, current+1
+			case x.Voter:
+				voters++
+			}
+		}
+		out.Advice = strings.ReplaceAll(advice(len(list)-leaving, voters, current), "\n", " ")
 		for _, x := range list {
 			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online})
 		}
@@ -269,8 +488,11 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		}
 	}
 	for _, x := range s.log.Devices() {
-		w := webDevice{ID: x.Identity.String(), Name: x.Name, IP: x.IP.String(), Owner: x.Owner, Groups: x.Groups, Added: x.Added}
+		w := webDevice{ID: x.Identity.String(), Name: x.Name, IP: x.IP.String(), Owner: x.Owner, Groups: x.Groups, Added: x.Added, Key: x.WireGuard.String(), Endpoints: []string{}, Expires: x.Expires, Expired: x.Expired(time.Now()), Guest: guestText(s.log, x.Guest)}
 		if a, ok := seen[x.Identity]; ok {
+			for _, e := range a.Endpoints {
+				w.Endpoints = append(w.Endpoints, e.String())
+			}
 			if at := time.UnixMilli(a.Time); time.Since(at) < onlineFor {
 				w.Online = true
 			} else {
@@ -284,11 +506,22 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	}
 	for _, r := range s.log.Routes() {
 		via, _ := s.log.Device(r.Via)
-		out.Routes = append(out.Routes, webRoute{r.Name, formatPrefix(r.Prefix), via.Name})
+		out.Routes = append(out.Routes, webRoute{r.Name, formatPrefix(r.Prefix), via.Name, r.Exit()})
+	}
+	for _, d := range s.log.DNS() {
+		w := webDNS{Domain: d.Domain}
+		for _, ip := range d.Servers {
+			w.Servers = append(w.Servers, ip.String())
+		}
+		out.DNS = append(out.DNS, w)
 	}
 	for _, i := range s.log.Invites() {
 		if i.Live(time.Now()) {
-			out.Invites = append(out.Invites, webInvite{inviteID(i.Key), i.Used, i.Uses, time.Unix(i.Expires, 0), i.Groups})
+			w := webInvite{ID: inviteID(i.Key), Used: i.Used, Uses: i.Uses, Expires: time.Unix(i.Expires, 0), Groups: i.Groups, Guest: guestText(s.log, i.Guest)}
+			if i.DevicesExpire != 0 {
+				w.DevicesExpire = time.Unix(i.DevicesExpire, 0)
+			}
+			out.Invites = append(out.Invites, w)
 		}
 	}
 	reqs, err := s.client.Pending(ctx)
@@ -310,9 +543,15 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		out.Waiting[i].Email, out.Waiting[i].Problem = answer()
 	}
 	slices.SortFunc(out.Waiting, func(a, b webWaiting) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID)) })
-	if p := s.log.Policy(); p != nil && len(p.Rules) > 0 {
+	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks) > 0 {
 		out.Rules, out.Policy = len(p.Rules), policy.Format(p, s.log.Devices(), s.log.Routes())
 	}
+	out.Checks, out.Templates = webChecks(policy.Checks(withInvites(policy.ViewOf(s.log), s.log))), policy.Templates
+	out.Kit.File, out.Kit.Locked = kitHere(s.dir), s.Sealed != nil
+	if a, ok := s.log.Admin(s.Recovery); ok {
+		out.Kit.Admin = a.Name
+	}
+	out.Entries, out.Head = s.log.Len(), s.log.Head().String()
 	if len(out.Devices) <= gridMax {
 		out.Access = []webAccess{}
 		for _, from := range s.log.Devices() {
@@ -384,9 +623,18 @@ func deviceAccess(_ context.Context, s *session, body []byte) (any, error) {
 }
 
 func explainAccess(_ context.Context, s *session, body []byte) (any, error) {
-	in, err := read[struct{ From, To string }](body)
+	in, err := read[struct{ From, To, Service string }](body)
 	if err != nil {
 		return nil, err
+	}
+	// With a service, the answer is about that one alone: "can laptop open tcp/22 on nas?"
+	var service *trust.Access
+	if in.Service != "" {
+		a, err := trust.ParseAccess(in.Service)
+		if err != nil {
+			return nil, err
+		}
+		service = &a
 	}
 	from, err := findDevice(s.log, in.From)
 	if err != nil {
@@ -401,22 +649,27 @@ func explainAccess(_ context.Context, s *session, body []byte) (any, error) {
 		Text   string `json:"text"`
 	}
 	rules := []rule{}
-	_, why := policy.Explain(s.log.Policy(), from, to, nil)
+	allowed, why := policy.Explain(s.log.Policy(), from, to, service)
 	for _, r := range why {
 		rules = append(rules, rule{r.Number, policy.FormatRule(r.Rule, s.log.Devices())})
 	}
-	return map[string]any{"allow": policy.To(s.log.Policy(), from, to).String(), "rules": rules}, nil
+	return map[string]any{"allow": policy.To(s.log.Policy(), from, to).String(), "allowed": allowed, "rules": rules}, nil
 }
 
 func approveCode(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
-		Code   string
-		Groups []string
+		Code    string
+		Groups  []string
+		Expires string
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	d, note, err := s.approve(ctx, in.Code, in.Groups)
+	end, err := parseWhen(in.Expires)
+	if err != nil {
+		return nil, err
+	}
+	d, note, err := s.approve(ctx, in.Code, in.Groups, end)
 	return map[string]string{"name": d.Name, "ip": d.IP.String(), "note": note}, err
 }
 
@@ -424,10 +677,15 @@ func approveCode(ctx context.Context, s *session, body []byte) (any, error) {
 // the email address to this device's key, so the server cannot have swapped it.
 func (d *dash) approvePerson(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
-		ID     string // the request that was shown, not only its device
-		Email  string
-		Groups []string
+		ID      string // the request that was shown, not only its device
+		Email   string
+		Groups  []string
+		Expires string
 	}](body)
+	if err != nil {
+		return nil, err
+	}
+	end, err := parseWhen(in.Expires)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +704,7 @@ func (d *dash) approvePerson(ctx context.Context, s *session, body []byte) (any,
 		if email == "" || email != in.Email {
 			return nil, errors.New("this device's owner has changed; look again")
 		}
-		x, err := s.admit(ctx, r.Entry, email, in.Groups)
+		x, err := s.admit(ctx, r.Entry, email, in.Groups, end)
 		return map[string]string{"name": x.Name, "ip": x.IP.String()}, err
 	}
 	return nil, errors.New("this device is no longer waiting, or asks for something else now; look again")
@@ -479,19 +737,81 @@ func changeGroups(ctx context.Context, s *session, body []byte) (any, error) {
 	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
 }
 
+// changeExpiry sets when a device stops being a member, or renews one.
+func changeExpiry(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		ID   trust.Key
+		When string
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	when, err := parseWhen(in.When)
+	if err != nil {
+		return nil, err
+	}
+	before := policy.ViewOf(s.log)
+	if err := s.setExpiry(ctx, in.ID, when); err != nil {
+		return nil, err
+	}
+	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
+}
+
 func newInvite(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
 		Uses, Hours int
 		Groups      []string
+		Devices     string // when its devices expire
 	}](body)
+	if err != nil {
+		return nil, err
+	}
+	end, err := parseWhen(in.Devices)
 	if err != nil {
 		return nil, err
 	}
 	if in.Hours < 1 || in.Hours > 24*365 {
 		return nil, errors.New("an invite can last from 1 hour to 1 year")
 	}
-	l, until, err := s.invite(ctx, in.Uses, time.Duration(in.Hours)*time.Hour, in.Groups)
+	l, until, err := s.invite(ctx, in.Uses, time.Duration(in.Hours)*time.Hour, end, in.Groups)
 	return map[string]any{"link": l.String(), "until": until}, err
+}
+
+// shareDevice makes the link for a guest of one device.
+func shareDevice(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		ID       string // of the device to share
+		Services []string
+		Until    string
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	k, err := trust.ParseKey(in.ID)
+	if err != nil {
+		return nil, errors.New("no such device")
+	}
+	to, ok := s.log.Device(k)
+	if !ok {
+		return nil, errors.New("no such device")
+	}
+	var allow []trust.Access
+	for _, w := range in.Services {
+		a, err := trust.ParseAccess(strings.TrimSpace(w))
+		if err != nil {
+			return nil, err
+		}
+		allow = append(allow, a)
+	}
+	until, err := parseWhen(in.Until)
+	if err != nil {
+		return nil, err
+	}
+	if until.IsZero() {
+		return nil, errors.New("a guest cannot stay for ever; say how long")
+	}
+	l, use, err := s.share(ctx, to, allow, until)
+	return map[string]any{"link": l.String(), "until": use, "expires": until}, err
 }
 
 func cancelInvite(ctx context.Context, s *session, body []byte) (any, error) {
@@ -540,6 +860,29 @@ func routeAdd(ctx context.Context, s *session, body []byte) (any, error) {
 	return struct{}{}, s.addRoute(ctx, r)
 }
 
+func dnsSet(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ Domain, Servers string }](body)
+	if err != nil {
+		return nil, err
+	}
+	d, err := parseDNS(in.Domain, []string{in.Servers})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetDNS(s.key, d) }); err != nil {
+		return nil, err
+	}
+	return map[string]string{"advice": dnsAdvice(s.log, d)}, nil
+}
+
+func dnsRemove(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ Domain string }](body)
+	if err != nil {
+		return nil, err
+	}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveDNS(s.key, in.Domain) })
+}
+
 func routeRemove(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct{ Name string }](body)
 	if err != nil {
@@ -583,6 +926,46 @@ type policyPreview struct {
 	ID      string      `json:"id"`
 	Notes   []string    `json:"notes"`
 	Changes []webChange `json:"changes"`
+	Checks  []webCheck  `json:"checks"`
+}
+
+// webKit says where this computer's recovery kit stands. The kit itself is a
+// file: its key never goes to the page.
+type webKit struct {
+	Admin string `json:"admin,omitempty"` // the admin whose key the last kit made here holds
+	File  string `json:"file,omitempty"`  // set while that file is still on this computer
+	// Locked says that this computer's own admin key needs a passphrase.
+	Locked bool `json:"locked"`
+}
+
+func makeKit(ctx context.Context, s *session, body []byte) (any, error) {
+	if _, err := read[struct{}](body); err != nil {
+		return nil, err
+	}
+	path, err := s.makeKit(ctx)
+	var wait *waiting
+	if err != nil && !errors.As(err, &wait) {
+		return nil, err
+	}
+	return struct {
+		File    string `json:"file"`
+		Waiting bool   `json:"waiting"`
+	}{path, wait != nil}, nil
+}
+
+// webCheck is one check in the rules and whether it holds.
+type webCheck struct {
+	Text string `json:"text"`
+	OK   bool   `json:"ok"`
+	Why  string `json:"why,omitempty"`
+}
+
+func webChecks(rs []policy.Result) []webCheck {
+	out := []webCheck{}
+	for _, r := range rs {
+		out = append(out, webCheck{r.Text, r.OK, r.Why})
+	}
+	return out
 }
 
 func preview(s *session, text string) (policyPreview, trust.Policy, error) {
@@ -593,7 +976,7 @@ func preview(s *session, text string) (policyPreview, trust.Policy, error) {
 	before := policy.ViewOf(s.log)
 	after := before
 	after.Policy = &p
-	v := policyPreview{Notes: append([]string{}, notes...), Changes: webChanges(policy.Diff(before, after))}
+	v := policyPreview{Notes: append([]string{}, notes...), Changes: webChanges(policy.Diff(before, after)), Checks: webChecks(policy.Checks(withInvites(after, s.log)))}
 	v.ID = digest(text, s.log.Head(), v)
 	return v, p, nil
 }
@@ -620,6 +1003,11 @@ func applyPolicy(ctx context.Context, s *session, body []byte) (any, error) {
 	}
 	if now.ID != in.ID {
 		return nil, changed
+	}
+	for _, c := range now.Checks {
+		if !c.OK {
+			return nil, fmt.Errorf("a check does not hold: %s (%s). Change the rules or the check", c.Why, c.Text)
+		}
 	}
 	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
 		if l.Head() != head {

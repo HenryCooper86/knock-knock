@@ -1,20 +1,26 @@
+import { ICONS } from "./icons.js";
+
 // All text from the network is inserted as text, never as HTML.
 const $ = (id) => document.getElementById(id);
-function h(tag, props = {}, ...children) {
-  const e = document.createElement(tag);
+function fill(e, props, children) {
   for (const [k, v] of Object.entries(props)) {
-    if (k in e && k !== "list") e[k] = v;
-    else e.setAttribute(k, v);
+    if (k in e && k !== "list" && !(e instanceof SVGElement && typeof v !== "function")) e[k] = v;
+    else e.setAttribute(k === "className" ? "class" : k, v);
   }
-  e.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  e.append(...children.flat(4).filter((c) => c !== null && c !== undefined && c !== false && c !== ""));
   return e;
 }
+const h = (tag, props = {}, ...children) => fill(document.createElement(tag), props, children);
+const svg = (tag, props = {}, ...children) => fill(document.createElementNS("http://www.w3.org/2000/svg", tag), props, children);
+
+const shapes = (name) => ICONS[name].map(([tag, attrs]) => svg(tag, attrs));
+const icon = (name, look = "") => svg("svg", { class: "icon " + look, viewBox: "0 0 24 24", "aria-hidden": "true" }, shapes(name));
 
 // The address holds the key to this page. Keep it for reloads of this tab only
 // and take it out of the address bar and history.
 if (/^#[A-Z0-9]{20,}$/.test(location.hash)) {
   sessionStorage.setItem("token", location.hash.slice(1));
-  history.replaceState(null, "", "/#access");
+  history.replaceState(null, "", "/#overview");
 }
 const token = sessionStorage.getItem("token") ?? "";
 
@@ -27,27 +33,44 @@ async function api(path, body = {}) {
   }
   const v = await r.json();
   if (!r.ok) throw new Error(v.error);
+  // Signed and sent, but only as a proposal: nothing has changed yet.
+  if (r.status === 202) throw Object.assign(new Error(v.proposed), { proposed: true });
   return v;
 }
 
+// say shows one message at a time. Problems stay until someone closes them.
+let fading;
 function say(text, bad = false) {
-  $("message").textContent = text;
-  $("message").className = bad ? "bad" : "";
+  clearTimeout(fading);
+  if (!text) return $("toasts").replaceChildren();
+  const t = h("div", { className: "toast" + (bad ? " bad" : "") }, icon(bad ? "info" : "check"), h("span", {}, text), h("button", { type: "button", className: "x", "aria-label": "Dismiss", onclick: () => say("") }, "×"));
+  $("toasts").replaceChildren(t);
+  if (!bad) fading = setTimeout(() => say(""), 12000);
 }
 
-let state, asked = 0, busy = 0, stale = false;
+let state, events = { head: "", list: [] }, asked = 0, busy = 0, stale = false;
+function live(ok) {
+  $("live").className = "live " + (ok ? "ok" : "bad");
+  $("live").textContent = ok ? "Live" : "Not connected";
+  $("live").title = ok ? `Checked ${new Date().toLocaleTimeString()}. This page updates by itself every few seconds.` : "The page cannot reach the dashboard program.";
+}
 async function refresh(force = false) {
   const n = ++asked;
   busy++;
   try {
     const got = await api("state");
     if (n !== asked) return; // a newer answer is on its way
+    // The history only changes when the log does.
+    if (got.head !== events.head) events = { head: got.head, list: await api("activity") };
+    if (n !== asked) return;
     state = got;
     if (stale) say("");
     stale = false;
+    live(true);
   } catch (e) {
     if (n !== asked) return;
     stale = true;
+    live(false);
     return say(e.message, true);
   } finally {
     busy--;
@@ -61,13 +84,13 @@ const shown = {};
 const keyOf = (e) => JSON.stringify([e.closest("form")?.dataset.key ?? e.closest("tr")?.firstElementChild.textContent, e.name || e.getAttribute("aria-label") || e.textContent]);
 function redraw(box, now, draw, force) {
   const at = box.contains(document.activeElement) ? document.activeElement : null;
-  if (shown[box.id] === now || (!force && at?.matches("input, textarea"))) return;
+  if (shown[box.id] === now || (!force && at?.matches("input, textarea, select"))) return;
   shown[box.id] = now;
-  const typed = new Map([...box.querySelectorAll("form input")].map((e) => [keyOf(e), e.value]));
+  const typed = new Map([...box.querySelectorAll("form input, form select")].map((e) => [keyOf(e), e.value]));
   const focus = at && keyOf(at);
-  box.replaceChildren(...draw().filter(Boolean));
-  for (const e of box.querySelectorAll("form input")) e.value = typed.get(keyOf(e)) ?? e.value;
-  if (focus) [...box.querySelectorAll("a, button, input, textarea")].find((e) => keyOf(e) === focus)?.focus({ preventScroll: true });
+  box.replaceChildren(...draw().flat(4).filter(Boolean));
+  for (const e of box.querySelectorAll("form input, form select")) if (typed.has(keyOf(e))) e.value = typed.get(keyOf(e));
+  if (focus) [...box.querySelectorAll("a, button, input, textarea, select")].find((e) => keyOf(e) === focus)?.focus({ preventScroll: true });
 }
 
 // run does something, says what happened and shows the result.
@@ -81,7 +104,11 @@ async function run(button, path, body, done) {
     say(text);
   } catch (e) {
     const place = $("dialog").open && $("dialog").querySelector(".alarm");
-    if (place) place.textContent = e.message;
+    if (e.proposed) {
+      $("dialog").close();
+      await refresh(true);
+      say(e.message);
+    } else if (place) place.textContent = e.message;
     else say(e.message, true);
   } finally {
     button.disabled = false;
@@ -90,25 +117,47 @@ async function run(button, path, body, done) {
 
 const groups = (s) => s.split(/[\s,]+/).map((g) => g.replace(/^@/, "")).filter(Boolean);
 const showGroups = (gs) => (gs?.length ? gs.map((g) => "@" + g).join(" ") : "none");
+const chips = (gs) => (gs?.length ? h("span", { className: "chips" }, gs.map((g) => h("a", { className: "chip", href: "#groups", title: `Group ${g}` }, "@" + g))) : h("span", { className: "quiet" }, "none"));
 const when = (t) => new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+function ago(t) {
+  const s = (Date.now() - new Date(t)) / 1000;
+  const text = s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${plural(Math.round(s / 3600), "hour")} ago` : s < 86400 * 30 ? `${plural(Math.round(s / 86400), "day")} ago` : when(t);
+  return h("time", { dateTime: new Date(t).toISOString(), title: when(t) }, text);
+}
+// until says how long something still lasts.
+function until(t) {
+  const hours = (new Date(t) - Date.now()) / 3600e3;
+  const text = hours <= 0 ? "expired" : hours < 1 ? "in under an hour" : hours < 48 ? `in ${plural(Math.round(hours), "hour")}` : `in ${Math.round(hours / 24)} days`;
+  return h("span", { title: when(t), className: "nowrap " + (hours <= 0 ? "badText" : hours < 24 * 7 ? "warnText" : "") }, text);
+}
+const whenField = (text, name, hint) => field(text, name, { placeholder: "never", list: "whens" }, hint);
+const whenList = () => h("datalist", { id: "whens" }, ["never", "24h", "7d", "30d", "90d", "365d"].map((v) => h("option", { value: v })));
+const short = (key) => key.slice(0, 8) + "…" + key.slice(-4);
 
+// A dialog can have a part that follows the network while it is open.
+let liveDialog = null;
+$("dialog").addEventListener("close", () => { liveDialog = null; });
 function ask(title, ...content) {
   const d = $("dialog");
-  d.replaceChildren(h("h2", {}, title), ...content);
+  liveDialog = null;
+  d.className = "";
+  d.replaceChildren(h("header", {}, h("h2", {}, title), h("button", { type: "button", className: "x", "aria-label": "Close", onclick: () => d.close() }, "×")), h("div", { className: "body" }, ...content.flat(4).filter(Boolean)));
   d.setAttribute("aria-label", title);
   if (!d.open) d.showModal();
+  d.querySelector(".body").scrollTop = 0;
   return d;
 }
 const cancel = (text = "Cancel") => h("button", { type: "button", onclick: () => $("dialog").close() }, text);
 const problem = () => h("p", { className: "alarm", role: "alert" });
+const actions = (...buttons) => h("div", { className: "actions" }, buttons);
 
 // sure asks before act. Its button works only after a moment, so that a double
 // click, or a click on something that just moved, confirms nothing.
 function sure(title, label, look, act, ...content) {
   const b = h("button", { className: look, disabled: true, onclick: () => act(b) }, label);
   setTimeout(() => { b.disabled = false; }, 700);
-  ask(title, ...content, problem(), h("div", { className: "actions" }, b, cancel()));
+  ask(title, ...content, problem(), actions(b, cancel()));
 }
 
 // form calls submit with its fields' values, its button and a way to empty it.
@@ -123,172 +172,762 @@ function form(key, submit, ...children) {
   return f;
 }
 function field(text, name, props = {}, hint) {
-  return h("label", {}, text, hint && h("small", {}, hint), h("input", { name, autocomplete: "off", spellcheck: false, ...props }));
+  return h("label", {}, h("span", {}, text), h("input", { name, autocomplete: "off", spellcheck: false, ...props }), hint && h("small", {}, hint));
 }
-function table(heads, rows) {
-  return h("div", { className: "scroll" }, h("table", { className: "list" },
+// choose is a field with a fixed set of answers: [value, text] pairs.
+function choose(text, name, options, now, hint, props = {}) {
+  return h("label", {}, h("span", {}, text), h("select", { name, ...props }, options.map(([v, t]) => h("option", { value: v, selected: v === now }, t))), hint && h("small", {}, hint));
+}
+function table(heads, rows, look = "") {
+  return h("div", { className: "scroll" }, h("table", { className: "list " + look },
     h("thead", {}, h("tr", {}, heads.map((t) => h("th", { scope: "col" }, t)))),
     h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))))));
 }
+const head = (title, about, ...acts) => h("header", { className: "head" }, h("div", {}, h("h1", {}, title), about && h("p", {}, about)), acts.length ? actions(acts) : null);
+const card = (title, ...content) => h("section", { className: "card" }, title && h("h2", {}, title), content);
+// A card whose heading has a button next to it.
+const panel = (title, act, ...content) => h("section", { className: "card" }, h("div", { className: "cardhead" }, h("h2", {}, title), act), content);
+const empty = (ic, title, text, ...acts) => h("div", { className: "empty" }, icon(ic), h("h3", {}, title), h("p", {}, text), acts.length ? actions(acts) : null);
+const copy = (text, label = "Copy") => h("button", { type: "button", className: "small", onclick: async (e) => { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; setTimeout(() => { e.target.textContent = label; }, 1500); } }, label);
+const command = (text) => h("div", { className: "command" }, h("code", {}, text), copy(text));
+const add = (text, act) => h("button", { type: "button", className: "main", onclick: act }, icon("plus"), text);
+// Every page says in plain words what it is for.
+const help = (title, ...points) => h("aside", { className: "help" }, h("h2", {}, icon("info"), title), points.map((p) => (typeof p === "string" ? h("p", {}, p) : p)));
+const cols = (body, side) => h("div", { className: "cols" }, h("div", { className: "col" }, body), h("div", { className: "col narrow" }, side));
+// steps is a numbered list of things to do in order: [title, text, extra].
+const steps = (list) => h("ol", { className: "steps" }, list.filter(Boolean).map(([title, text, ...more]) => h("li", {}, h("strong", {}, title), text && h("p", {}, text), more)));
+const lede = (text) => h("p", { className: "lede" }, text);
+// next tells what to do after something worked.
+function next(title, ...content) {
+  ask(title, ...content);
+  $("dialog").classList.add("good");
+}
+
 function changes(list) {
   if (!list.length) return h("p", {}, "No device's access changes.");
   const most = 200;
   return h("div", {}, list.length > most && h("p", {}, `${list.length} pairs change. These are the first ${most}.`),
-    table(["From", "To", "Gains", "Loses", "Can then open"], list.slice(0, most).map((c) => [c.from, c.to, c.gains || "–", c.loses || "–", c.result])));
+    table(["From", "To", "Gains", "Loses", "Can then open"], list.slice(0, most).map((c) => [c.from, c.to, c.gains ? h("span", { className: "gain" }, c.gains) : "–", c.loses ? h("span", { className: "loss" }, c.loses) : "–", c.result])));
 }
 function showChanges(title, list) {
-  if (list.length) ask(title, h("p", {}, "This changed who can open what:"), changes(list), h("div", { className: "actions" }, cancel("Close")));
+  if (list.length) { ask(title, h("p", {}, "This changed who can open what:"), changes(list), actions(cancel("Close"))); $("dialog").classList.add("wide"); }
 }
 
+// Everyday names for what a rule opens.
+const SERVICES = [["any", "Everything"], ["tcp/80, tcp/443", "Websites"], ["tcp/22", "SSH (remote terminal)"], ["tcp/3389", "Remote desktop"], ["tcp/445", "File sharing"], ["udp/53, tcp/53", "DNS (looking up names)"], ["icmp", "Ping"]];
+const squash = (s) => s.replace(/\s/g, "").split(",").sort().join();
+const whatText = (w) => SERVICES.find(([v]) => squash(v) === squash(w))?.[1] ?? w;
+const whoText = (s) => s.split(",").map((x) => x.trim()).map((x) => (x === "*" ? "every device" : x)).join(", ");
+
 let order = []; // people stay where they are while others arrive
+function welcome(d) {
+  next(`${d.name} is in`, lede(`Its address is ${d.ip}. Other devices will know it as ${d.name}.${state.network}.internal.${d.note ? " " + d.note : ""}`),
+    steps([["Start it", "Run this on the device, and it connects.", command("sudo knock up")],
+      ["Let it reach something", "A new device can open nothing until a rule allows it."]]),
+    actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ from: d.name }); } }, "Write a rule for it"), cancel("Later")));
+}
 function drawWaiting() {
   const people = state.waiting.filter((w) => w.email), others = state.waiting.filter((w) => !w.email);
   order = [...order.filter((id) => people.some((w) => w.id === id)), ...people.map((w) => w.id).filter((id) => !order.includes(id))];
   people.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  const admitted = (d) => `Approved ${d.name}. Its address is ${d.ip}.${d.note ? " " + d.note : ""}`;
-  const groupField = () => field("Groups, if any", "groups", { placeholder: "servers, web" });
-  const letIn = (w) => (v) => sure(`Let in ${w.name}?`, `Let in ${w.name}`, "main", (b) => run(b, "approve-person", { id: w.id, email: w.email, groups: groups(v.groups) }, admitted),
+  const admitted = (d) => { welcome(d); return ""; };
+  const more = () => h("details", {}, h("summary", {}, "Groups and expiry"), h("div", { className: "row" }, field("Groups", "groups", { placeholder: "servers, web" }, "Rules can name a group instead of each device."), whenField("Expires", "expires", "For a guest: 30d. Empty means never.")));
+  const letIn = (w) => (v) => sure(`Let in ${w.name}?`, `Let in ${w.name}`, "main", (b) => run(b, "approve-person", { id: w.id, email: w.email, groups: groups(v.groups), expires: v.expires.trim() }, admitted),
     h("p", {}, h("strong", {}, w.email), " signed in on this device and becomes its owner."),
-    h("p", {}, groups(v.groups).length ? `It joins ${showGroups(groups(v.groups))}.` : "It joins no groups."));
+    h("p", {}, groups(v.groups).length ? `It joins ${showGroups(groups(v.groups))}.` : "It joins no groups.", v.expires.trim() && v.expires.trim() !== "never" ? ` It expires: ${v.expires.trim()}.` : " It never expires."));
   const names = others.map((w) => w.name);
-  return [...people.map((w) => h("div", {}, h("h2", {}, `${w.name} is knocking`),
-    form(w.id, letIn(w), h("p", { className: "who" }, h("strong", {}, w.email), h("br"), `signed in on it with ${new URL(state.sign_in).host}`), groupField(), h("button", {}, "Let it in")))),
-  others.length && h("div", {}, h("h2", {}, names.length === 1 ? `${names[0]} is knocking` : `${names.length} devices are knocking: ${names.join(", ")}`),
+  return [...people.map((w) => h("div", { className: "knocker" }, h("h2", {}, icon("bell"), `${w.name} is knocking`),
+    form(w.id, letIn(w), h("p", { className: "who" }, h("strong", {}, w.email), ` signed in on it with ${new URL(state.sign_in).host}`), more(), h("button", { className: "main" }, "Let it in")))),
+  others.length && h("div", { className: "knocker" }, h("h2", {}, icon("bell"), names.length === 1 ? `${names[0]} is knocking` : `${names.length} devices are knocking: ${names.join(", ")}`),
     h("p", {}, "Type the code shown on the device itself. A name proves nothing, because anyone can choose it."),
     others.filter((w) => w.problem).map((w) => h("p", {}, `${w.name}: the sign-in does not count, because ${w.problem}.`)),
-    form("code", (v, b, clear) => run(b, "approve", { code: v.code, groups: groups(v.groups) }, (d) => { clear(); return admitted(d); }),
-      field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), groupField(), h("button", {}, "Let it in")))];
+    form("code", (v, b, clear) => run(b, "approve", { code: v.code, groups: groups(v.groups), expires: v.expires.trim() }, (d) => { clear(); return admitted(d); }),
+      h("div", { className: "row" }, field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), h("button", { className: "main" }, "Let it in")), more())), whenList()];
 }
 
+// Adding a device, one step at a time.
+function addDevice() {
+  const choice = (ic, title, text, act) => h("button", { type: "button", className: "choice", onclick: act }, icon(ic), h("strong", {}, title), h("span", {}, text));
+  ask("Add a device", lede("A device is anything that runs knock: a laptop, a phone, a server. Adding one takes about a minute, and it can reach nothing until a rule allows it."),
+    h("div", { className: "choices" },
+      choice("devices", "I have the device here", "Run one command on it, then approve it on this page."),
+      choice("invites", "Send a link instead", "For someone else's device, or to add several at once.")),
+    actions(cancel()));
+  const [here, link] = $("dialog").querySelectorAll(".choice");
+  here.onclick = joinHere;
+  link.onclick = inviteDialog;
+}
+function joinHere() {
+  const box = h("div", { className: "waitbox" });
+  let last;
+  const draw = () => {
+    const now = JSON.stringify(state.waiting);
+    if (now === last || box.contains(document.activeElement) && document.activeElement.matches("input")) return;
+    last = now;
+    box.replaceChildren(...(state.waiting.length ? drawWaiting() : [h("p", { className: "pending" }, h("span", { className: "spinner" }), "Waiting for the device to knock. This page notices by itself.")]).flat(4).filter(Boolean));
+  };
+  ask("Add a device you have here", steps([
+    ["Put knock on the device", "Copy the knock program to it. It runs on Linux and macOS."],
+    ["Run this on the device", state.sign_in ? "It opens a sign-in page, so that you see whose device it is." : "It shows a code. Leave it on the screen.", command("sudo knock join " + state.join_link)],
+    ["Let it in", state.sign_in ? "It appears here once its owner has signed in." : "Type the code here. It proves that this is the device in front of you.", box],
+    ["Start it", "Once it is in, this connects it.", command("sudo knock up")],
+  ]), actions(h("button", { type: "button", onclick: addDevice }, "Back"), cancel("Close")));
+  $("dialog").classList.add("wide");
+  liveDialog = draw;
+  draw();
+}
+function inviteDialog() {
+  ask("Send an invite link", lede("Whoever opens the link on a device can add that device, without you approving it. So send it privately, and let it expire soon."),
+    form("invite", async (v, b) => {
+      let made;
+      await run(b, "invite", { uses: Number(v.uses), hours: Number(v.hours), groups: groups(v.groups), devices: v.devices.trim() }, (x) => { made = x; });
+      if (!made) return;
+      next("Your invite link", lede("It is shown only once. Send it to the person, by a private channel."),
+        h("code", { className: "secret" }, made.link),
+        steps([["On the device", "Run this and paste the link when asked.", command("sudo knock join -")], ["Then start it", null, command("sudo knock up")]]),
+        actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
+    },
+    h("div", { className: "row" }, field("How many devices can use it", "uses", { type: "number", min: 1, max: 1000, value: 1, required: true }),
+      field("Hours until the link stops working", "hours", { type: "number", min: 1, max: 8760, value: 24, required: true })),
+    h("details", {}, h("summary", {}, "Groups and expiry"),
+      field("Groups", "groups", { list: "groupnames" }, "Every device that uses the link joins these, so that rules for the group apply to it at once."),
+      whenField("Its devices expire", "devices", "For contractors and guests: 30d, or a last day such as 2027-01-10.")), whenList(),
+    h("datalist", { id: "groupnames" }, groupNames().map((g) => h("option", { value: g }))), problem(),
+    actions(h("button", { className: "main" }, "Create link"), cancel())));
+}
+const groupNames = () => [...new Set(state.devices.flatMap((d) => d.groups ?? []))].sort();
+
+function why(v) {
+  return v.rules.length ? h("ol", { className: "because" }, v.rules.map((r) => h("li", {}, h("span", { className: "quiet" }, `Rule ${r.number}`), h("code", {}, r.text)))) : null;
+}
 async function explain(from, to) {
   try {
     const v = await api("explain", { from, to });
-    ask(`${from} to ${to}`, h("p", {}, `Can open: ${v.allow}`),
-      h("ol", {}, v.rules.map((r) => h("li", {}, `Rule ${r.number}: `, h("code", {}, r.text)))),
-      h("div", { className: "actions" }, h("button", { onclick: () => { $("dialog").close(); location.hash = "rules"; } }, "Edit rules"), cancel("Close")));
+    ask(`${from} to ${to}`, h("p", { className: v.allow ? "verdict yes" : "verdict no" }, v.allow ? `${from} can open ${v.allow === "any" ? "everything" : v.allow} on ${to}.` : `${from} cannot open anything on ${to}.`),
+      v.rules.length ? h("p", {}, "Because of:") : null, why(v),
+      actions(h("button", { onclick: () => { $("dialog").close(); location.hash = "rules"; } }, "Edit rules"), cancel("Close")));
   } catch (e) {
     say(e.message, true);
   }
 }
 
+// What a device's state means, in one word for a dot and a phrase for people.
+function status(d) {
+  if (d.expired) return { look: "gone", text: "Expired", seen: d.expires };
+  if (d.forked) return { look: "bad", text: "Has a different history" };
+  if (d.ahead) return { look: "bad", text: "Has changes this page has not received" };
+  if (d.online) return d.behind ? { look: "wait", text: "Online, waiting for the latest change" } : { look: "on", text: "Online" };
+  return { look: "off", text: d.seen ? "Offline" : "Not seen yet", seen: d.seen };
+}
+const dot = (d) => { const s = status(d); return h("span", { className: "state " + s.look }, s.text, s.seen && [", ", ago(s.seen)]); };
+
+// The map puts devices on a ring and draws a line for each open door. Lines
+// between two devices that can open each other have no arrow.
+let lit; // the device whose doors are highlighted
+function map(tall = 480) {
+  const W = 760, cx = W / 2, cy = tall / 2, rx = W / 2 - 230, ry = tall / 2 - 92;
+  const ds = state.devices, pos = new Map();
+  ds.forEach((d, i) => {
+    const a = (i / ds.length) * 2 * Math.PI - Math.PI / 2;
+    pos.set(d.name, { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), a, d });
+  });
+  // Networks sit just outside the ring, fanned out around the device they are behind.
+  const behind = {};
+  for (const r of state.routes) (behind[r.via] ??= []).push(r);
+  for (const [via, list] of Object.entries(behind)) {
+    const p = pos.get(via);
+    if (!p) continue;
+    list.forEach((r, k) => {
+      const a = p.a + (k - (list.length - 1) / 2) * Math.max(0.34, 0.5 - ds.length * 0.01);
+      pos.set(r.name, { x: cx + (rx + 84) * Math.cos(a), y: cy + (ry + 44) * Math.sin(a), a, r });
+    });
+  }
+  const pairs = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow]));
+  const edges = [];
+  for (const a of state.access) {
+    const back = pairs.has(a.to + "/" + a.from);
+    if (back && a.from > a.to) continue; // drawn once, from the other side
+    const p = pos.get(a.from), q = pos.get(a.to);
+    if (!p || !q) continue;
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2, c = { x: mx + (cx - mx) * 0.45, y: my + (cy - my) * 0.45 };
+    const cut = (from, to, by) => { const l = Math.hypot(to.x - from.x, to.y - from.y) || 1; return { x: to.x - ((to.x - from.x) / l) * by, y: to.y - ((to.y - from.y) / l) * by, ux: (to.x - from.x) / l, uy: (to.y - from.y) / l }; };
+    const s = cut(c, p, 17), e = cut(c, q, back ? 17 : 21);
+    const line = `M${s.x.toFixed(1)} ${s.y.toFixed(1)}Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${e.x.toFixed(1)} ${e.y.toFixed(1)}`;
+    const tip = !back && `${(e.x + e.ux * 7).toFixed(1)},${(e.y + e.uy * 7).toFixed(1)} ${(e.x - e.uy * 4.5).toFixed(1)},${(e.y + e.ux * 4.5).toFixed(1)} ${(e.x + e.uy * 4.5).toFixed(1)},${(e.y - e.ux * 4.5).toFixed(1)}`;
+    const label = back ? `${a.from} and ${a.to} can open each other. Show why.` : `${a.from} can open ${a.allow} on ${a.to}. Show why.`;
+    const up = pos.get(a.from).d?.online && (pos.get(a.to).r || pos.get(a.to).d?.online);
+    edges.push(svg("g", { class: "edge" + (back ? " both" : "") + (up ? " up" : ""), "data-ends": a.from + " " + a.to, tabindex: 0, role: "button", "aria-label": label,
+      onclick: () => explain(a.from, a.to), onkeydown: (ev) => { if (ev.key === "Enter") explain(a.from, a.to); } },
+    svg("title", {}, back ? `${a.from} → ${a.to}: ${a.allow}\n${a.to} → ${a.from}: ${pairs.get(a.to + "/" + a.from)}` : `${a.from} → ${a.to}: ${a.allow}`),
+    svg("path", { class: "hit", d: line }), svg("path", { class: "line", d: line }), tip && svg("polygon", { class: "tip", points: tip })));
+  }
+  const light = (name) => {
+    lit = name;
+    root.classList.toggle("lit", !!name);
+    for (const g of root.querySelectorAll(".edge")) g.classList.toggle("on", !!name && g.dataset.ends.split(" ").includes(name));
+    const near = new Set(name ? [name, ...state.access.filter((a) => a.from === name || a.to === name).flatMap((a) => [a.from, a.to])] : []);
+    for (const g of root.querySelectorAll(".node")) g.classList.toggle("on", near.has(g.dataset.name));
+  };
+  const nodes = [...pos].map(([name, p]) => {
+    // A device with networks behind it is named above, out of their way.
+    const side = p.d && behind[name] ? "middle" : Math.cos(p.a) > 0.25 ? "start" : Math.cos(p.a) < -0.25 ? "end" : "middle";
+    const lx = side === "start" ? 22 : side === "end" ? -22 : 0, ly = side === "middle" ? (Math.sin(p.a) < 0 || (p.d && behind[name]) ? -23 : 32) : 4;
+    const look = p.r ? "net" : status(p.d).look;
+    const open = () => (p.r ? (location.hash = "networks") : deviceDrawer(p.d.name));
+    return svg("g", { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
+      "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
+      onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
+    p.r ? svg("rect", { class: "door", x: -13, y: -13, width: 26, height: 26, rx: 7 }) : svg("circle", { class: "door", r: 14 }),
+    svg("g", { class: "glyph", transform: "translate(-7.200 -7.200) scale(.6)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : p.d.guest ? "guest" : "devices")),
+    !p.r && svg("circle", { class: "lamp", cx: 10.500, cy: -10.500, r: 3.500 }),
+    svg("text", { x: lx, y: ly, "text-anchor": side }, name), p.r && svg("text", { class: "sub", x: lx, y: ly + 14, "text-anchor": side }, p.r.prefix));
+  });
+  const root = svg("svg", { class: "map", viewBox: `0 0 ${W} ${tall}`, role: "group", "aria-label": "Map of devices and the doors open between them" }, edges, nodes);
+  return h("figure", { className: "mapbox" }, root, h("figcaption", {},
+    h("span", { className: "key on" }, "online"), h("span", { className: "key off" }, "offline"), h("span", { className: "key net" }, "network behind a device"),
+    h("span", { className: "quiet" }, "A line is an open door, and an arrow shows who may open it. Point at a device to see only its doors; click one for details.")));
+}
+
+function attention() {
+  const list = [], put = (look, text, label, go) => list.push(h("li", { className: look }, h("span", {}, text), label && (typeof go === "string" ? h("a", { href: go, className: "go" }, label) : h("button", { className: "link go", onclick: go }, label))));
+  const names = (key) => state.devices.filter((d) => d[key]).map((d) => d.name).join(", ");
+  if (names("forked")) put("bad", `The server gave a different history to ${names("forked")}.`, "See devices", "#devices");
+  if (names("ahead")) put("bad", `${names("ahead")} has changes this page has not received.`, "See devices", "#devices");
+  for (const s of state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
+  for (const c of state.checks.filter((c) => !c.ok)) put("bad", `A check in the rules no longer holds: ${c.why}.`, "See rules", "#rules");
+  if (state.kit.file) put("warn", "The recovery kit is still on this computer, where it protects nothing.", "What to do", "#admins");
+  else if (!state.kit.admin && state.me.role === "owner") put("note", "No recovery kit was made on this computer. If its key is lost, the network may be too.", "Make one", "#admins");
+  const mine = state.proposals.filter((p) => p.can_sign);
+  if (mine.length) put("warn", `${plural(mine.length, "change waits", "changes wait")} for your signature as the second admin.`, "Look", "#admins");
+  if (state.devices.length && !state.rules) put("warn", "No rules exist, so no device can reach another.", "Write the first rule", () => writeRule());
+  if (state.devices.length > 1 && state.rules && state.access && !state.access.length) put("warn", "The rules open nothing between the devices you have.", "Check the rules", "#rules");
+  const gone = state.devices.filter((d) => d.expired), going = state.devices.filter((d) => !d.expired && d.expires && new Date(d.expires) - Date.now() < 7 * 86400e3);
+  if (gone.length) put("warn", `${gone.map((d) => d.name).join(", ")} ${gone.length === 1 ? "has" : "have"} expired and can reach nothing until renewed.`, "See devices", "#devices");
+  if (going.length) put("note", `${going.map((d) => d.name).join(", ")} ${going.length === 1 ? "expires" : "expire"} within a week.`, "See devices", "#devices");
+  if (state.servers.length < 3) put("note", state.servers.length === 1 ? "There is one server. If it fails, devices stay connected but nothing can be changed." : "Two servers cannot take over from each other. A third makes any one of them safe to lose.", "See servers", "#servers");
+  const never = state.devices.filter((d) => !d.online && !d.seen && !d.expired);
+  if (never.length) put("note", `${never.map((d) => d.name).join(", ")} ${never.length === 1 ? "has" : "have"} not been seen since the server started.`, "See devices", "#devices");
+  const soon = state.invites.filter((i) => new Date(i.expires) - Date.now() < 3600e3);
+  if (soon.length) put("note", `${plural(soon.length, "invite expires", "invites expire")} within the hour.`, "See invites", "#invites");
+  if (!state.sign_in) put("note", "People do not sign in when they add a device, so devices have no owner.", "Set it up", "#settings");
+  return list;
+}
+
+function timeline(list) {
+  return h("ol", { className: "timeline" }, list.map((e) => h("li", { className: e.kind }, h("span", { className: "what" }, e.text), h("span", { className: "quiet" }, ago(e.time), ", signed by ", e.by))));
+}
+
+// The first steps, for someone who has never seen this before.
+function start() {
+  const key = "started:" + state.id;
+  if (localStorage.getItem(key)) return null;
+  const list = [
+    ["Create the network", true, "Done. This computer holds the key that signs every change."],
+    ["Add your first device", state.devices.length >= 1, "A laptop, a phone or a server that should be on the network.", "Add a device", addDevice],
+    ["Add a second one", state.devices.length >= 2, "A network needs two ends.", "Add a device", addDevice],
+    ["Let them reach each other", state.rules > 0, "Nothing is allowed until a rule says so. You choose who may open what.", "Write the first rule", () => writeRule()],
+    ["See that it works", !!state.access?.length, "The map below draws a line for every open door.", "Test a connection", () => { accessMode = "test"; location.hash = "access"; render(true); }],
+  ];
+  const done = list.filter((s) => s[1]).length, at = list.findIndex((s) => !s[1]);
+  if (at < 0) return null;
+  return h("section", { className: "card start" }, h("div", { className: "cardhead" }, h("h2", {}, "Get started"),
+    h("span", { className: "quiet" }, `${done} of ${list.length} done`), h("progress", { max: list.length, value: done, "aria-label": "Steps done" }),
+    h("button", { className: "small", onclick: () => { localStorage.setItem(key, "1"); render(true); } }, "Hide")),
+  h("ol", { className: "checklist" }, list.map(([title, ok, text, label, act], i) => h("li", { className: ok ? "done" : i === at ? "now" : "" },
+    h("span", { className: "mark" }, ok ? icon("check") : String(i + 1)), h("div", {}, h("strong", {}, title), h("p", {}, text)), i === at && label && h("button", { className: "main", onclick: act }, label)))));
+}
+
+function overviewView() {
+  const online = state.devices.filter((d) => d.online).length, todo = attention();
+  const down = state.servers.filter((s) => !s.working).length;
+  const tile = (ic, look, n, text, sub, href, more) => h("a", { href, className: "tile " + look }, h("span", { className: "lab" }, h("span", { className: "ic" }, icon(ic)), text[0].toUpperCase() + text.slice(1)), h("strong", {}, String(n)), more, h("small", {}, sub));
+  // One bar for all devices: online, offline, expired.
+  const gone = state.devices.filter((d) => d.expired).length, all = state.devices.length || 1;
+  const part = (look, from, n) => n > 0 && svg("rect", { class: look, x: (from / all) * 100, y: 0, width: Math.max((n / all) * 100 - 1, 0.500), height: 4, rx: 2 });
+  const split = svg("svg", { class: "split", viewBox: "0 0 100 4", preserveAspectRatio: "none", "aria-hidden": "true" }, part("on", 0, online), part("off", online, all - online - gone), part("gone", all - gone, gone));
+  const offline = state.devices.length - online;
+  return [head(state.network, `Your private network. Devices on it reach each other from anywhere, and only where a rule allows it.`),
+    start(),
+    h("div", { className: "tiles" },
+      tile("devices", online ? "ok" : "", `${online}/${state.devices.length}`, state.devices.length === 1 ? "device online" : "devices online", offline ? `${offline} offline` : state.devices.length ? "all of them" : "none added yet", "#devices", state.devices.length ? split : null),
+      tile("access", "", state.access ? state.access.length : "–", "open doors", `from ${plural(state.rules, "rule")}`, "#access"),
+      tile("bell", state.waiting.length ? "warn" : "", state.waiting.length, state.waiting.length === 1 ? "device knocking" : "devices knocking", state.waiting.length ? "waiting for you" : "nobody is waiting", "#devices"),
+      tile("servers", down ? "bad" : "ok", down ? `${down} down` : "OK", "servers", `${state.servers.length - down} of ${state.servers.length} answering`, "#servers"),
+      tile("activity", "", state.entries, "signed changes", events.list[0] ? ["last ", ago(events.list[0].time)] : "", "#activity")),
+    cols(
+      panel("Who can open what", h("a", { href: "#access", className: "small button" }, "Open the map"),
+        !state.devices.length ? empty("devices", "No devices yet", "Add one and it appears here.", add("Add a device", addDevice))
+          : state.access ? map(430) : h("p", { className: "quiet" }, "This network is too large to draw. Look up one device under Access.")),
+      [card(todo.length ? "Worth a look" : "Nothing needs you",
+        todo.length ? h("ul", { className: "todo" }, todo) : h("p", { className: "quiet" }, "Every server answers, every device has the same history, and nobody is knocking.")),
+      panel("Latest changes", h("a", { href: "#activity", className: "small button" }, "All activity"), timeline(events.list.slice(0, 6)))])];
+}
+
+let accessMode = "map";
 let picked; // the device whose access is listed, in a large network
-const accessList = h("div");
+const accessList = h("div"), tested = h("div", { className: "answer" });
+const deviceOptions = () => state.devices.map((d) => [d.name, d.name]);
+const targetOptions = () => [...deviceOptions(), ...state.routes.map((r) => [r.name, r.exit ? `${r.name} (the internet)` : `${r.name} (${r.prefix})`])];
 function accessView() {
-  const intro = h("div", { className: "head" }, h("div", {}, h("h2", {}, "Who can open what"),
-    h("p", { className: "quiet" }, "Each row is a device and each column is where it wants to go. A green door is open for the services on it. Everything else is shut.")));
-  if (!state.devices.length) return [intro, h("p", {}, "There are no devices yet."), h("button", { className: "main", onclick: inviteDialog }, "Invite a device")];
-  if (!state.rules) intro.append(h("p", {}, "No rules exist, so every door is shut. ", h("a", { href: "#rules" }, "Write the first rule"), "."));
+  const intro = head("Who can open what", "Think of every device as a house with its doors shut. A rule opens one door, for one visitor. This page shows every door that is open right now.");
+  if (!state.devices.length) return [intro, empty("access", "No devices yet", "Doors appear here once devices have joined.", add("Add a device", addDevice))];
+  const tab = (mode, text) => h("button", { type: "button", role: "tab", "aria-selected": String(accessMode === mode), onclick: () => { accessMode = mode; render(true); } }, text);
+  const tabs = h("div", { className: "tabs", role: "tablist" }, state.access && tab("map", "Map"), state.access && tab("grid", "Table"), !state.access && tab("map", "One device"), tab("test", "Test a connection"));
+  const none = !state.rules && h("p", { className: "banner warn" }, "No rules exist, so every door is shut. ", h("button", { className: "link", onclick: () => writeRule() }, "Write the first rule"));
+  const about = help("How to read this", "Each device checks the rules itself. A server cannot open a door, and neither can a stolen password, because there are none.",
+    "Click a line or a cell to see which rule opens it.", h("button", { onclick: () => writeRule() }, "Open another door"));
+  if (accessMode === "test") {
+    const test = async (v, b) => {
+      b.disabled = true;
+      try {
+        const service = v.service === "custom" ? v.custom.trim().toLowerCase() : v.service;
+        const r = await api("explain", { from: v.from, to: v.to, service });
+        const what = service ? whatText(service).toLowerCase() : "anything";
+        tested.replaceChildren(h("p", { className: r.allowed ? "verdict yes" : "verdict no" }, r.allowed ? `Yes. ${v.from} can open ${what} on ${v.to}.` : `No. ${v.from} cannot open ${what} on ${v.to}.`),
+          ...(r.allowed ? [h("p", {}, "Because of:"), why(r)] : [h("p", {}, r.allow ? `It can open ${r.allow} there.` : "No rule connects them in this direction."), h("button", { onclick: () => writeRule({ from: v.from, to: v.to }) }, "Write a rule that allows it")]));
+      } catch (e) { tested.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message)); } finally { b.disabled = false; }
+    };
+    const custom = field("Which service", "custom", { placeholder: "tcp/8080" }, "A protocol and a port, such as tcp/8080.");
+    custom.hidden = true;
+    return [intro, tabs, cols(card("Can this device open that one?", lede("Ask before you try it for real. The answer comes from the same rules the devices enforce."),
+      form("test", test, h("div", { className: "row" }, choose("From", "from", deviceOptions()), choose("To", "to", targetOptions(), state.devices[1]?.name),
+        choose("What", "service", [["", "Anything at all"], ...SERVICES.slice(1), ["custom", "Something else"]], "", null, { onchange: (e) => { custom.hidden = e.target.value !== "custom"; } }), custom),
+      actions(h("button", { className: "main" }, "Test"))), tested), about)];
+  }
   if (!state.access) {
     const show = async (v) => {
       picked = v.device;
       try {
         const list = await api("access", { device: picked });
-        if (picked === v.device) accessList.replaceChildren(list.length ? table(["From", "To", "Can open", ""], list.map((a) => [a.from, a.to, a.allow, h("button", { onclick: () => explain(a.from, a.to) }, "Why?")])) : h("p", {}, "Nothing is open to or from this device."));
+        if (picked === v.device) accessList.replaceChildren(list.length ? table(["From", "To", "Can open", ""], list.map((a) => [a.from, a.to, a.allow, h("button", { className: "small", onclick: () => explain(a.from, a.to) }, "Why?")])) : h("p", {}, "Nothing is open to or from this device."));
       } catch (e) { accessList.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message)); }
     };
     if (picked) show({ device: picked });
-    return [intro, form("access", show, field("Device", "device", { required: true, list: "names" }), nameList(), h("button", { className: "main" }, "Show access")), accessList];
+    return [intro, tabs, none, card(null, form("access", show, h("div", { className: "row" }, choose("Device", "device", deviceOptions(), picked), h("button", { className: "main" }, "Show access"))), accessList)];
   }
+  if (accessMode === "map") return [intro, tabs, none, cols(card(null, map(520)), about)];
   const to = [...state.devices.map((d) => ({ name: d.name })), ...state.routes.map((r) => ({ name: r.name, via: r.via }))];
   const open = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow]));
-  return [intro, h("div", { className: "scroll" }, h("table", { className: "doors" },
+  return [intro, tabs, none, card(null, lede("Each row is a device, and each column is somewhere it might want to go. A filled cell is an open door."), h("div", { className: "scroll" }, h("table", { className: "doors" },
     h("thead", {}, h("tr", {}, h("td", { className: "self" }), to.map((t) => h("th", { scope: "col", className: t.via ? "net" : "" }, t.name)))),
     h("tbody", {}, state.devices.map((d) => h("tr", {}, h("th", { scope: "row" }, d.name), to.map((t) => {
       const allow = open.get(d.name + "/" + t.name);
       if (allow) return h("td", {}, h("button", { title: allow, "aria-label": `${d.name} can open ${allow} on ${t.name}. Show why.`, onclick: () => explain(d.name, t.name) }, h("span", {}, allow === "any" ? "everything" : allow)));
       const self = d.name === t.name || t.via === d.name;
       return h("td", { className: self ? "self" : "shut", title: self ? "" : `${d.name} cannot open anything on ${t.name}` });
-    }))))))];
+    })))))))];
 }
 
-const nameList = () => h("datalist", { id: "names" }, state.devices.map((d) => h("option", { value: d.name })));
-
+let query = "", only = "all";
+const deviceList = h("div");
+function drawDevices() {
+  const q = query.trim().toLowerCase();
+  const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))));
+  deviceList.replaceChildren(list.length ? table(["Device", "Address", "Groups", "State", "Expires", ""], list.map((d) => [
+    h("button", { className: "name", onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
+    h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups), dot(d), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
+      d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", onclick: () => removeDialog(d) }, "Remove")]]), "rows")
+    : h("p", { className: "quiet pad" }, `No device matches. There are ${state.devices.length} in all.`));
+}
 function devicesView() {
-  const status = (d) => {
-    if (d.forked) return h("span", { className: "alarm" }, "Has a different history");
-    if (d.ahead) return h("span", { className: "alarm" }, "Has changes this page has not received");
-    if (d.online) return d.behind ? "Online, waiting for the latest change" : "Online";
-    return d.seen ? `Last seen ${when(d.seen)}` : "Not seen since the server started";
-  };
-  return [h("div", { className: "head" }, h("h2", {}, "Devices"), h("button", { className: "main", onclick: inviteDialog }, "Invite a device")),
-    state.devices.length ? table(["Name", "Address", "Owner", "Groups", "State", "Added", ""], state.devices.map((d) => [h("strong", {}, d.name), d.ip, d.owner ?? "–", showGroups(d.groups), status(d), when(d.added), [
-      h("button", { onclick: () => groupsDialog(d) }, "Set groups"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove")]])) : h("p", {}, "There are no devices yet. Invite the first one."),
-    h("h3", {}, "Without a secret link"), h("p", {}, "Run this on the device. " + (state.sign_in ? "Its owner signs in there, and you approve it here." : "It shows a code, and you approve it here.")), h("code", { className: "secret" }, "sudo knock join " + state.join_link)];
+  const about = help("What is a device?", "Anything that runs knock: a laptop, a phone, a server. Each has a name and a private address that work from anywhere.",
+    "Whether one is online comes from messages it signed itself. A server can hide them but cannot invent them.",
+    "Things that cannot run knock, such as a printer, are reached through a device near them. See Networks.");
+  if (!state.devices.length) return [head("Devices", "The laptops, phones and servers on your network."), cols(empty("devices", "No devices yet", "Add the first one. It takes about a minute.", add("Add a device", addDevice)), about)];
+  const online = state.devices.filter((d) => d.online).length;
+  const pick = (value, text) => h("button", { type: "button", "aria-pressed": String(only === value), onclick: () => { only = value; render(true); } }, text);
+  drawDevices();
+  return [head(["Devices", h("span", { className: "n" }, String(state.devices.length))], "The laptops, phones and servers on your network.", add("Add a device", addDevice)),
+    h("section", { className: "card flush" }, h("div", { className: "tools" },
+      h("input", { type: "search", value: query, placeholder: "Search by name, address, owner or @group", "aria-label": "Filter devices", oninput: (e) => { query = e.target.value; drawDevices(); } }),
+      h("div", { className: "pick", role: "group", "aria-label": "Show" }, pick("all", `All ${state.devices.length}`), pick("online", `Online ${online}`), pick("offline", `Offline ${state.devices.length - online}`))),
+    deviceList), about];
 }
 
+// The drawer shows everything known about one device.
+async function deviceDrawer(name) {
+  const d = state.devices.find((x) => x.name === name);
+  if (!d) return;
+  let list = state.access?.filter((a) => a.from === name || a.to === name);
+  if (!list) try { list = await api("access", { device: name }); } catch { list = []; }
+  const out = list.filter((a) => a.from === name), into = list.filter((a) => a.to === name);
+  const doors = (rows, other) => rows.length ? h("ul", { className: "doorlist" }, rows.map((a) => h("li", {}, h("button", { className: "link", onclick: () => explain(a.from, a.to) }, a[other]), h("span", {}, a.allow === "any" ? "everything" : a.allow)))) : h("p", { className: "quiet" }, "Nothing.");
+  const row = (k, v) => [h("dt", {}, k), h("dd", {}, v)];
+  const past = events.list.filter((e) => e.about === name);
+  const routes = state.routes.filter((r) => r.via === name);
+  const dlg = ask(d.name, h("p", {}, dot(d)),
+    d.guest && h("p", { className: "banner note" }, `A guest from outside. It may open ${d.guest}, and nothing else. No rule applies to it, and nothing here can open anything on it.`),
+    d.guest ? actions(h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Change when it leaves"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove"))
+      : actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ from: d.name }); } }, "Write a rule for it"), h("button", { onclick: () => groupsDialog(d) }, "Set groups"), h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Set expiry"),
+        h("button", { onclick: () => shareDialog(d) }, icon("share"), "Share"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove")),
+    h("h3", {}, "Can open"), doors(out, "to"), h("h3", {}, "Can be opened by"), doors(into, "from"),
+    h("h3", {}, "Details"),
+    h("dl", { className: "facts" }, row("Address", h("span", { className: "num" }, d.ip)), row("Name on the network", `${d.name}.${state.network}.internal`), row("Owner", d.owner ?? "Nobody signed in"), d.guest ? row("Guest", "May open " + d.guest) : row("Groups", chips(d.groups)), row("Added", when(d.added)), row("Expires", d.expires ? [when(d.expires), " (", until(d.expires), ")"] : "Never"),
+      row("Reachable at", d.endpoints.length ? h("span", { className: "num" }, d.endpoints.join(", ")) : "Not announced"),
+      routes.length ? row("Leads to", routes.map((r) => `${r.name} (${r.prefix})`).join(", ")) : null,
+      row("WireGuard key", [h("code", { title: d.key }, short(d.key)), " ", copy(d.key)]), row("Identity key", [h("code", { title: d.id }, short(d.id)), " ", copy(d.id)])),
+    past.length ? [h("h3", {}, "History"), timeline(past)] : null);
+  dlg.className = "drawer";
+}
+
+// Sharing lets one device from outside use one device here.
+function shareDialog(d) {
+  const custom = field("Which service", "custom", { placeholder: "tcp/8080" }, "tcp/8080, udp/5000-5010 …");
+  custom.hidden = true;
+  ask(`Share ${d ? d.name : "a device"} with someone outside`, lede("They get a link for one device of theirs. It can open what you choose here on this one device, and nothing else on your network. Nothing on your network can open anything on it, and it leaves by itself."),
+    form("share", async (v, b) => {
+      const to = d ?? state.devices.find((x) => x.name === v.to), what = v.what === "custom" ? v.custom.trim() : v.what;
+      if (!what) return custom.querySelector("input").focus();
+      let made;
+      await run(b, "share", { id: to.id, services: what.split(",").map((x) => x.trim()), until: v.until }, (x) => { made = x; });
+      if (!made) return;
+      next("Your link for the guest", lede(`It is shown only once and works once, until ${when(made.until)}. Send it by a private channel.`),
+        h("code", { className: "secret" }, made.link),
+        steps([["On their device", "They install knock, run this and paste the link when asked.", command("sudo knock join -")], ["Then they start it", null, command("sudo knock up")],
+          ["It leaves by itself", `On ${when(made.expires)}. You can remove it sooner, or let it stay longer, on the Devices page.`]]),
+        h("p", { className: "quiet" }, "A guest does see the names and addresses of your devices, though it can reach only this one."),
+        actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
+    },
+    !d && choose("Which device", "to", state.devices.filter((x) => !x.guest).map((x) => [x.name, x.name])),
+    h("div", { className: "row" }, choose("What they may open", "what", [...SERVICES.slice(1), ["any", "Everything on this device"], ["custom", "Something else"]], "tcp/22", null, { onchange: (e) => { custom.hidden = e.target.value !== "custom"; } }), custom,
+      choose("For how long", "until", [["24h", "One day"], ["7d", "One week"], ["30d", "One month"], ["90d", "Three months"]], "7d")),
+    problem(), actions(h("button", { className: "main" }, "Create link"), cancel())));
+}
 function groupsDialog(d) {
-  ask(`Groups for ${d.name}`, form("groups", (v, b) => run(b, "groups", { id: d.id, groups: groups(v.groups) }, (c) => { showChanges(`${d.name} is in new groups`, c); return `Set groups for ${d.name}.`; }),
-    field("Groups", "groups", { value: (d.groups ?? []).join(", ") }, "Separate with commas. Rules refer to them as @name."), problem(),
-    h("div", { className: "actions" }, h("button", { className: "main" }, "Set groups"), cancel())));
+  ask(`Groups for ${d.name}`, lede("A group is a label. A rule for a group applies to every device that carries it."), form("groups", (v, b) => run(b, "groups", { id: d.id, groups: groups(v.groups) }, (c) => { showChanges(`${d.name} is in new groups`, c); return `Set groups for ${d.name}.`; }),
+    field("Groups", "groups", { value: (d.groups ?? []).join(", "), list: "groupnames" }, "Separate with commas. Rules refer to them as @name."), h("datalist", { id: "groupnames" }, groupNames().map((g) => h("option", { value: g }))), problem(),
+    actions(h("button", { className: "main" }, "Set groups"), cancel())));
+}
+function expiryDialog(d) {
+  ask(d.expired ? `Renew ${d.name}` : `When ${d.name} expires`, lede("An expired device stays on the list but can reach nothing, and nothing can reach it, until you renew it."), form("expiry", (v, b) => run(b, "expiry", { id: d.id, when: v.when.trim() || "never" }, (c) => { showChanges(`${d.name} has a new expiry`, c); return `Set when ${d.name} expires.`; }),
+    whenField("Expires", "when", "A time from now such as 90d or 12h, a last day such as 2027-01-10, or never."), whenList(), problem(),
+    actions(h("button", { className: "main" }, d.expired ? "Renew" : "Set expiry"), cancel())));
 }
 function removeDialog(d) {
   sure(`Remove ${d.name}?`, `Remove ${d.name}`, "remove", (b) => run(b, "revoke", { id: d.id }, (c) => { showChanges(`Removed ${d.name}`, c); return `Removed ${d.name}.`; }),
-    h("p", {}, "Other devices stop talking to it as soon as they hear. It can come back only by enrolling again as a new device."));
+    h("p", {}, "Other devices stop talking to it as soon as they hear. It can come back only by being added again as a new device."));
 }
 
-function inviteDialog() {
-  ask("Invite a device", form("invite", async (v, b) => {
-    let made;
-    await run(b, "invite", { uses: Number(v.uses), hours: Number(v.hours), groups: groups(v.groups) }, (x) => { made = x; });
-    if (!made) return;
-    ask("Your invite link", h("p", {}, "On the device, run ", h("code", {}, "sudo knock join -"), " and paste this link. It is shown only once. Anyone who has it can enroll, so keep it private."),
-      h("code", { className: "secret" }, made.link),
-      h("div", { className: "actions" }, h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
-  },
-  field("How many devices can use it", "uses", { type: "number", min: 1, max: 1000, value: 1, required: true }),
-  field("Hours until it expires", "hours", { type: "number", min: 1, max: 8760, value: 24, required: true }),
-  field("Groups, if any", "groups", {}, "Every device that uses the link joins these."), problem(),
-  h("div", { className: "actions" }, h("button", { className: "main" }, "Create link"), cancel())));
+function groupsView() {
+  const all = new Map(), get = (g) => all.get(g) ?? all.set(g, { members: [], invites: 0, rules: 0 }).get(g);
+  for (const d of state.devices) for (const g of d.groups ?? []) get(g).members.push(d.name);
+  for (const i of state.invites) for (const g of i.groups ?? []) get(g).invites++;
+  const lines = state.rules ? state.policy.split("\n").map((l) => l.split("#")[0]) : [];
+  for (const l of lines) for (const g of new Set([...l.matchAll(/@([a-z0-9-]+)/g)].map((m) => m[1]))) get(g).rules++;
+  const rows = [...all].sort(([a], [b]) => a.localeCompare(b));
+  const loose = state.devices.filter((d) => !d.groups?.length && !d.guest); // a guest is under no rule
+  return [head("Groups", "Labels for devices, so that one rule can cover many of them."),
+    cols([rows.length ? h("section", { className: "card flush" }, table(["Group", "Devices", "Used by", "Invites that add to it", ""], rows.map(([g, v]) => [h("strong", {}, "@" + g),
+      v.members.length ? h("span", { className: "chips" }, v.members.map((n) => h("button", { className: "chip", onclick: () => deviceDrawer(n) }, n))) : h("span", { className: "quiet" }, "no devices"),
+      v.rules ? h("a", { href: "#rules" }, plural(v.rules, "rule")) : h("span", { className: "warnText" }, "no rule, so it opens nothing"), v.invites || "–",
+      h("button", { className: "small", onclick: () => writeRule({ from: "@" + g }) }, "Write a rule")])))
+      : empty("groups", "No groups yet", "Open a device and choose Set groups, or name groups when you send an invite. Then one rule can cover them all.", state.devices.length ? h("a", { href: "#devices", className: "button" }, "Go to devices") : add("Add a device", addDevice)),
+    loose.length && rows.length ? h("p", { className: "quiet" }, `In no group: ${loose.map((d) => d.name).join(", ")}.`) : null],
+    help("Why groups?", "Without groups you write one rule per device. With them you write: everything in @family may open the media server.",
+      "A device added to @family later gets the same doors at once, with no new rule.", "Only an admin can put a device in a group. A device cannot join one by itself."))];
 }
+
 function invitesView() {
-  return [h("div", { className: "head" }, h("h2", {}, "Invites"), h("button", { className: "main", onclick: inviteDialog }, "Invite a device")),
-    state.invites.length ? table(["ID", "Used", "Expires", "Groups", ""], state.invites.map((i) => [h("code", {}, i.id), `${i.used} of ${i.uses}`, when(i.expires), showGroups(i.groups),
-      h("button", { className: "remove", onclick: () => sure(`Cancel invite ${i.id}?`, "Cancel invite", "remove", (b) => run(b, "revoke-invite", { id: i.id }, "Cancelled the invite."), h("p", {}, "Its link stops working. Devices that already used it stay enrolled.")) }, "Cancel invite")])) : h("p", {}, "No invite can be used right now.")];
+  const left = (t) => { const hours = (new Date(t) - Date.now()) / 3600e3; return hours < 1 ? "in under an hour" : hours < 48 ? `in ${plural(Math.round(hours), "hour")}` : `in ${Math.round(hours / 24)} days`; };
+  return [head("Invites", "Links that let a device add itself, without you approving each one.", add("Send an invite link", inviteDialog)),
+    cols(state.invites.length ? h("section", { className: "card flush" }, table(["Invite", "Used", "Link works", "Devices join", "Devices expire", ""], state.invites.map((i) => [h("code", {}, i.id), h("span", { className: "meter" }, h("meter", { min: 0, max: i.uses, value: i.used, "aria-label": `${i.used} of ${i.uses} used` }), `${i.used} of ${i.uses}`), h("span", { title: when(i.expires) }, left(i.expires)), i.guest ? h("span", { className: "chip guest" }, "guest: " + i.guest) : chips(i.groups), i.devices_expire ? when(i.devices_expire) : h("span", { className: "quiet" }, "never"),
+      h("button", { className: "small remove", onclick: () => sure(`Cancel invite ${i.id}?`, "Cancel invite", "remove", (b) => run(b, "revoke-invite", { id: i.id }, "Cancelled the invite."), h("p", {}, "Its link stops working. Devices that already used it stay on the network.")) }, "Cancel")])))
+      : empty("invites", "No invite can be used right now", "Links are shown once, when they are made. Used and expired ones stay in Activity.", add("Send an invite link", inviteDialog)),
+    help("When to use a link", "Use a link for someone else's device, or to set up many at once. Anyone who has the link can join, so it is a secret.",
+      "What a link may do is fixed when it is made: how many devices, until when, and into which groups.", "If you have the device in front of you, adding it with a code is safer.", h("button", { onclick: joinHere }, "Add a device with a code")))];
 }
 
-function addNetwork(v, button, clear, confirmed = "") {
+// Networks, exits and DNS servers are each added in a dialog that says what
+// has to happen next.
+function addNetwork(v, button, confirmed = "") {
+  const exit = v.prefix === "internet";
   return run(button, "route-add", { ...v, confirmed }, (r) => {
-    if (!r.confirm) clear();
-    if (!r.confirm) return `Added ${v.name}. On ${v.via}, start knock with: sudo knock up --router. Then allow it in the rules.`;
-    sure(`Give access to ${v.name}?`, "Add network", "main", (b) => addNetwork(v, b, clear, r.confirm.id),
-      h("p", {}, "Existing rules already use this name and would apply at once:"), h("ol", {}, r.confirm.rules.map((t) => h("li", {}, h("code", {}, t)))), changes(r.confirm.changes));
+    if (r.confirm) {
+      sure(`Give access to ${v.name}?`, exit ? "Add exit" : "Add network", "main", (b) => addNetwork(v, b, r.confirm.id),
+        h("p", {}, "Existing rules already use this name and would apply at once:"), h("ol", {}, r.confirm.rules.map((t) => h("li", {}, h("code", {}, t)))), changes(r.confirm.changes));
+      return "";
+    }
+    next(exit ? `${v.name} is an exit` : `Added ${v.name}`, lede("Two things are left. Until both are done, nobody can use it."),
+      steps([[`On ${v.via}, restart knock like this`, exit ? "This is how that device agrees to carry other devices' internet traffic." : "This is how that device agrees to pass traffic on.", command(exit ? "sudo knock up --exit-node" : "sudo knock up --router")],
+        ["Say who may use it", exit ? "A rule for it opens the internet only, not private networks." : "Like any door, it stays shut until a rule opens it."],
+        exit && ["On each device that should use it", "Its internet traffic then leaves through the exit.", command("sudo knock up --use-exit " + v.name)]]),
+      actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ to: v.name }); } }, "Write the rule"), cancel("Later")));
+    return "";
   });
 }
+function networkDialog() {
+  ask("Add a network behind a device", lede("For things that cannot run knock, such as a printer, a camera or a whole office network. A Linux device that sits next to them passes traffic on."),
+    form("network", (v, b) => addNetwork(v, b),
+      field("Name", "name", { required: true, placeholder: "printer" }, "Rules and people use this name. Lower case, no spaces."),
+      field("Its address, or the network's", "prefix", { required: true, placeholder: "192.168.1.20" }, "One address such as 192.168.1.20, or a range such as 192.168.1.0/24."),
+      choose("Through which device", "via", deviceOptions(), null, "The device that is on that network. It must run Linux."), problem(),
+      actions(h("button", { className: "main" }, "Add network"), cancel())));
+}
+function exitDialog() {
+  ask("Add an exit", lede("An exit lets other devices send their internet traffic through one device, for example from a café through the one at home. Websites then see the exit's address."),
+    form("exit", (v, b) => addNetwork({ ...v, prefix: "internet" }, b),
+      field("Name", "name", { required: true, placeholder: "home-internet" }, "Rules and people use this name. Lower case, no spaces."),
+      choose("Which device is the exit", "via", deviceOptions(), null, "It must run Linux and stay switched on."), problem(),
+      actions(h("button", { className: "main" }, "Add exit"), cancel())));
+}
+function dnsDialog() {
+  const domain = field("Domain", "domain", { placeholder: "corp.example" }, "Names that end in this go to the servers below.");
+  ask("Set DNS servers", lede("DNS turns names into addresses. Here you say which servers answer for which names. The list is signed, so no server can swap it."),
+    form("dns", (v, b) => run(b, "dns-set", { domain: v.scope === "all" ? "." : v.domain, servers: v.servers }, (r) => { next("DNS servers set", lede(r.advice), actions(cancel("Done"))); return ""; }),
+      choose("For which names", "scope", [["domain", "Names under one domain, on every device"], ["all", "Every other name, on devices that use an exit"]], "domain", "The second keeps the questions of a device that uses an exit away from the network it sits in.",
+        { onchange: (e) => { domain.hidden = e.target.value === "all"; } }),
+      domain, field("Server addresses", "servers", { required: true, placeholder: "10.0.0.53" }, "One to three addresses, separated by commas."), problem(),
+      actions(h("button", { className: "main" }, "Set servers"), cancel())));
+}
 function networksView() {
-  return [h("h2", {}, "Networks behind devices"),
-    h("p", { className: "quiet" }, "Reach things that cannot run knock, such as a printer or an office network, through a Linux device that is there."),
-    state.routes.length ? table(["Name", "Network", "Through", ""], state.routes.map((r) => [h("strong", {}, r.name), r.prefix, r.via,
-      h("button", { className: "remove", onclick: () => sure(`Remove ${r.name}?`, `Remove ${r.name}`, "remove", (b) => run(b, "route-remove", { name: r.name }, (c) => { showChanges(`Removed ${r.name}`, c); return `Removed ${r.name}.`; }),
-        h("p", {}, `Devices can no longer reach ${r.prefix} through ${r.via}. Rules that name it apply again if you add a network with this name.`)) }, "Remove")])) : null,
-    h("h3", {}, "Add one"),
-    state.devices.length ? form("network", addNetwork,
-      field("Name", "name", { required: true, placeholder: "printer" }), field("Address or network", "prefix", { required: true, placeholder: "192.168.1.20" }),
-      field("Through device", "via", { required: true, list: "names" }), nameList(), h("button", { className: "main" }, "Add network")) : h("p", {}, "Enroll a device first.")];
+  const users = (name) => state.access ? state.access.filter((a) => a.to === name).length : null;
+  const rows = (list, lost) => list.map((r) => [h("strong", {}, r.name), r.exit ? "The internet" : h("span", { className: "num" }, r.prefix), h("button", { className: "link", onclick: () => deviceDrawer(r.via) }, r.via),
+    users(r.name) === null ? "–" : users(r.name) ? plural(users(r.name), "device") : h("button", { className: "link warnText", onclick: () => writeRule({ to: r.name }) }, "nobody yet: write a rule"),
+    h("button", { className: "small remove", onclick: () => sure(`Remove ${r.name}?`, `Remove ${r.name}`, "remove", (b) => run(b, "route-remove", { name: r.name }, (c) => { showChanges(`Removed ${r.name}`, c); return `Removed ${r.name}.`; }),
+      h("p", {}, `${lost(r)} Rules that name it apply again if you add something with this name.`)) }, "Remove")]);
+  const nets = state.routes.filter((r) => !r.exit), exits = state.routes.filter((r) => r.exit);
+  const allNames = (d) => d.domain === ".";
+  const need = !state.devices.length && h("p", { className: "quiet" }, "Add a device first.");
+  return [head("Networks", "Reach things beyond your devices: a printer, an office, the internet through home, and names only your own servers know."),
+    cols([
+      panel("Networks behind a device", !need && add("Add a network", networkDialog), lede("For things that cannot run knock, such as a printer or an office network."),
+        nets.length ? table(["Name", "Address", "Through", "Who may use it", ""], rows(nets, (r) => `Devices can no longer reach ${r.prefix} through ${r.via}.`)) : need || h("p", { className: "quiet" }, "None yet.")),
+      panel("Exits", !need && add("Add an exit", exitDialog), lede("Send a device's internet traffic through another one, for example from a café through home."),
+        exits.length ? table(["Name", "Reaches", "Leaves at", "Who may use it", ""], rows(exits, (r) => `Devices that use ${r.name} lose their internet connection until they are started without it.`)) : need || h("p", { className: "quiet" }, "None yet.")),
+      panel("DNS servers", add("Set DNS servers", dnsDialog), lede("Which servers turn names into addresses, for example the names of an office."),
+        state.dns.length ? table(["Names", "Servers", "Used by", ""], state.dns.map((d) => [h("strong", {}, allNames(d) ? "Every other name" : d.domain), h("span", { className: "num" }, d.servers.join(", ")), allNames(d) ? "Devices that use an exit" : "Every device",
+          h("button", { className: "small remove", onclick: () => sure(`Remove the DNS servers for ${allNames(d) ? "every other name" : d.domain}?`, "Remove", "remove", (b) => run(b, "dns-remove", { domain: d.domain }, "Removed. Devices ask their usual DNS servers again."),
+            h("p", {}, "Devices go back to the DNS servers their own network gives them for these names.")) }, "Remove")])) : h("p", { className: "quiet" }, "None. Devices use the servers their own network gives them."))],
+    help("Three parties must agree", "You, by adding it here and writing a rule. The device that passes traffic on, by how it is started. And for an exit, each device that uses it.",
+      "So neither an admin nor a server can quietly send a device's traffic somewhere else.", "An exit opens the internet only. Private networks always need an entry and a rule of their own."))];
 }
 
+// Rules can be written without knowing how they are spelled.
 let draft; // unsaved rules survive switching sections
-const previewed = h("div");
+let preset = {}; // what the builder starts with
+const previewed = h("div"), ruleList = h("div"), checkList = h("div");
+const checkText = (c) => [h("strong", {}, whoText(c.from)), c.not ? " must never open " : " must always be able to open ", h("em", {}, c.what ? whatText(c.what).toLowerCase() : "anything"), " on ", h("strong", {}, whoText(c.to))];
+function writeRule(start = {}) {
+  preset = start;
+  if (location.hash === "#rules") render(true); else location.hash = "rules";
+  setTimeout(() => document.querySelector(".builder select")?.focus(), 50);
+}
+function readRules(text) {
+  return text.split("\n").map((line, i) => {
+    const [rule, ...note] = line.split("#");
+    const m = rule.trim().match(/^allow\s+(.+?)\s*->\s*(.+?)\s*:\s*(.+?)(?:\s+until\s+(\S+))?$/);
+    const c = rule.trim().match(/^check\s+(not\s+)?(.+?)\s*->\s*([^:]+?)\s*(?::\s*(.+))?$/);
+    if (c) return { i, check: true, not: !!c[1], from: c[2], to: c[3], what: c[4], note: note.join("#").trim() };
+    return m ? { i, from: m[1], to: m[2], what: m[3], until: m[4], note: note.join("#").trim() } : rule.trim() ? { i, raw: line } : null;
+  }).filter(Boolean);
+}
 function rulesView() {
-  const text = h("textarea", { value: draft ?? state.policy, spellcheck: false, "aria-label": "Rules", oninput: () => { draft = text.value; discard.hidden = false; previewed.replaceChildren(); } });
+  const text = h("textarea", { value: draft ?? state.policy, spellcheck: false, "aria-label": "Rules as text", oninput: () => { draft = text.value; discard.hidden = false; previewed.replaceChildren(); drawRules(); } });
   const reset = () => { draft = undefined; previewed.replaceChildren(); shown.view = ""; };
   const discard = h("button", { hidden: draft === undefined, onclick: () => { reset(); render(true); } }, "Discard edits");
   if (draft === undefined) previewed.replaceChildren();
-  const check = async (e) => {
+  const edit = (now) => { text.value = now; text.dispatchEvent(new Event("input")); };
+  const drawRules = () => {
+    const all = readRules(text.value), list = all.filter((r) => !r.check), checks = all.filter((r) => r.check);
+    const drop = (r) => edit(text.value.split("\n").filter((_, i) => i !== r.i).join("\n"));
+    // The answers are for the rules in force, so they show only while nothing is edited.
+    const holds = (n) => (draft === undefined ? state.checks[n] : null);
+    checkList.replaceChildren(checks.length ? h("ol", { className: "rulelist" }, checks.map((c, n) => h("li", { className: holds(n) && !holds(n).ok ? "broken" : "" },
+      h("span", { className: "mark " + (holds(n) ? (holds(n).ok ? "yes" : "no") : "") }, icon(holds(n) && !holds(n).ok ? "bad" : "admins")),
+      h("span", {}, checkText(c), holds(n) && !holds(n).ok && h("small", { className: "alarm" }, `Broken: ${holds(n).why}.`), c.note && h("small", {}, c.note)),
+      h("button", { className: "small remove", "aria-label": `Delete check ${n + 1}`, onclick: () => drop(c) }, "Delete"))))
+      : h("p", { className: "quiet" }, "No checks. A check is a promise the rules must keep, such as: guests must never open anything on the servers."));
+    ruleList.replaceChildren(list.length ? h("ol", { className: "rulelist" }, list.map((r, n) => h("li", {},
+      h("span", { className: "mark" }, String(n + 1)),
+      r.raw ? h("code", {}, r.raw) : h("span", {}, h("strong", {}, whoText(r.from)), " can open ", h("em", {}, whatText(r.what).toLowerCase()), " on ", h("strong", {}, whoText(r.to)), r.until && h("span", { className: "chip" }, "until " + r.until), r.note && h("small", {}, r.note)),
+      h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, onclick: () => drop(r) }, "Delete"))))
+      : h("p", { className: "quiet" }, "No rules, so every door is shut. Add one above."));
+  };
+  drawRules();
+  const check = async (button) => {
     const checked = draft = text.value;
     discard.hidden = false;
-    e.target.disabled = true;
+    button.disabled = true;
     try {
       const v = await api("policy-check", { text: checked });
       if (draft !== checked) return; // edited meanwhile
-      previewed.replaceChildren(h("h3", {}, "What would change"), ...v.notes.map((n) => h("p", {}, "Note: " + n)), changes(v.changes),
-        h("div", { className: "actions" }, h("button", { className: "main", onclick: (e) => run(e.target, "policy-apply", { text: checked, id: v.id }, () => { reset(); return "Applied the rules. Devices enforce them as soon as they receive them."; }) }, "Apply rules")));
-      previewed.scrollIntoView({ block: "nearest" });
+      const broken = v.checks.filter((c) => !c.ok);
+      previewed.replaceChildren(card("What would change", v.notes.map((n) => h("p", { className: "banner warn" }, "Note: " + n)), changes(v.changes),
+        v.checks.length > 0 && h("ul", { className: "held" }, v.checks.map((c) => h("li", { className: c.ok ? "yes" : "no" }, icon(c.ok ? "ok" : "bad"),
+          h("span", {}, h("code", {}, c.text), h("small", {}, c.ok ? "Still holds." : `Would break: ${c.why}.`))))),
+        broken.length > 0 && h("p", { className: "banner bad" }, `These rules cannot be applied, because they break ${broken.length === 1 ? "a check" : "checks"}. Change the rule, or delete the check if it no longer says what you want.`),
+        actions(h("button", { className: "main", disabled: broken.length > 0, onclick: (e) => run(e.target, "policy-apply", { text: checked, id: v.id }, () => { reset(); return "Applied the rules. Devices enforce them as soon as they receive them."; }) }, "Apply these rules"))));
+      previewed.scrollIntoView({ block: "nearest", behavior: "smooth" });
     } catch (e) {
       previewed.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message));
-    } finally { e.target.disabled = false; }
+    } finally { button.disabled = false; }
   };
-  return [h("h2", {}, "Rules"), h("p", { className: "quiet" }, "One rule per line. Anything no rule allows is refused."), text,
-    h("div", { className: "actions" }, h("button", { onclick: check }, "Preview changes"), discard), previewed];
+  const who = [["*", "Every device"], ...groupNames().map((g) => ["@" + g, `Group @${g}`]), ...deviceOptions()];
+  const where = [...who, ...state.routes.map((r) => [r.name, r.exit ? `${r.name} (the internet)` : `${r.name} (network)`])];
+  const custom = field("Which service", "custom", { placeholder: "tcp/8080" }, "tcp/8080, udp/5000-5010 …");
+  custom.hidden = true;
+  const start = preset;
+  preset = {};
+  const builder = form("builder", (v, b) => {
+    const what = v.what === "custom" ? v.custom.trim() : v.what;
+    if (!what) return custom.querySelector("input").focus();
+    edit(text.value.replace(/\n*$/, text.value.trim() ? "\n" : "") + `allow ${v.from} -> ${v.to}: ${what}${v.until ? " until " + v.until : ""}\n`);
+    check(b);
+  },
+  h("div", { className: "row" }, choose("Who", "from", who, start.from ?? state.devices[0]?.name), h("span", { className: "join" }, "can open"),
+    choose("What", "what", [...SERVICES, ["custom", "Something else"]], start.what ?? "any", null, { onchange: (e) => { custom.hidden = e.target.value !== "custom"; } }), custom,
+    h("span", { className: "join" }, "on"), choose("Where", "to", where, start.to ?? state.devices[1]?.name ?? "*"),
+    field("Until (optional)", "until", { type: "date" }), h("button", { className: "main" }, icon("plus"), "Add rule")));
+  builder.className = "builder";
+  const checker = form("checker", (v, b) => {
+    const what = v.must === "not" && v.what === "any" ? "" : ": " + v.what;
+    edit(text.value.replace(/\n*$/, text.value.trim() ? "\n" : "") + `check ${v.must === "not" ? "not " : ""}${v.from} -> ${v.to}${what}\n`);
+    check(b);
+  },
+  h("div", { className: "row" }, choose("Who", "from", who, groupNames()[0] ? "@" + groupNames()[0] : "*"),
+    choose("Must", "must", [["not", "must never open"], ["", "must always be able to open"]], "not"),
+    choose("What", "what", [["any", "Anything"], ...SERVICES.slice(1)], "any"),
+    h("span", { className: "join" }, "on"), choose("Where", "to", where, state.devices[0]?.name ?? "*"), h("button", {}, icon("plus"), "Add check")));
+  checker.className = "builder";
+  const useTemplate = (t) => sure(`Start from “${t.name}”?`, "Use this template", "main", (b) => { $("dialog").close(); edit(t.text); check(b); },
+    lede(t.about), h("p", {}, "It replaces the rules shown now, and nothing changes until you have previewed and applied it. Its groups are ", h("strong", {}, t.groups.map((g) => "@" + g).join(", ")), ": afterwards, put each device in the one that fits, on the Devices page."));
+  const templates = h("div", { className: "choices" }, state.templates.map((t) => h("button", { type: "button", className: "choice", onclick: () => useTemplate(t) }, icon("template"), h("strong", {}, t.name), h("span", {}, t.about))));
+  const fresh = !state.rules && !readRules(text.value).length;
+  return [head("Rules", "Rules decide who may open what. Anything no rule allows is refused, so an empty list means nothing is open."),
+    fresh && panel("Start from a template", null, lede("Rules for a common setup, with checks that keep them true. You can change every line afterwards."), templates),
+    panel("Add a rule", null, lede("Read it as a sentence. Nothing changes until you have seen exactly who gains and loses what."), builder),
+    cols([panel("Your rules", actions(h("button", { className: "main", onclick: (e) => check(e.target) }, "Preview changes"), discard), ruleList),
+      panel(["Checks", h("span", { className: "n" }, String(readRules(text.value).filter((r) => r.check).length))], null,
+        lede("A check is a promise the rules must keep. No change that breaks one can be signed: not new rules, not a group, not a shared device."), checkList,
+        h("details", {}, h("summary", {}, "Add a check"), checker)),
+      !fresh && h("section", { className: "card" }, h("details", {}, h("summary", {}, "Start again from a template"), templates)), previewed],
+      [h("section", { className: "card" }, h("details", { open: draft !== undefined && !readRules(draft).length }, h("summary", {}, "Edit as text"),
+        lede("The same rules, one per line. Edit here if you prefer typing."), text,
+        h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"),
+          h("dt", {}, "check"), h("dd", {}, h("code", {}, "check not who -> where"), " must stay impossible; ", h("code", {}, "check who -> where: what"), " must stay possible")))),
+      help("How rules work", "A rule opens a door in one direction. If the laptop may open the server, the server still cannot open the laptop.",
+        "Every device checks the rules itself, so a server cannot open a door.", "Use a group instead of a device and the rule covers everything in it, now and later.")])];
+}
+
+let kind = "all", sought = "";
+const eventList = h("div");
+const kinds = { all: "Everything", devices: "Devices", access: "Rules and groups", invites: "Invites", networks: "Networks", admins: "Admins and second signatures", setup: "Servers and sign-in" };
+const kindOf = { device: "devices", revoke_device: "devices", set_expiry: "devices", set_dns: "networks", remove_dns: "networks", set_admin: "admins", remove_admin: "admins", two_person: "admins", propose: "admins", approve: "admins", reject: "admins", set_groups: "access", policy: "access", invite: "invites", revoke_invite: "invites", set_route: "networks", remove_route: "networks", genesis: "setup", servers: "setup", sign_in: "setup" };
+function drawEvents() {
+  const q = sought.trim().toLowerCase();
+  const list = events.list.filter((e) => (kind === "all" || kindOf[e.kind] === kind) && (!q || (e.text + " " + e.by).toLowerCase().includes(q)));
+  eventList.replaceChildren(list.length ? table(["When", "What changed", "Signed by", "Entry"], list.slice(0, 500).map((e) => [h("span", { className: "nowrap" }, when(e.time)), e.text, e.by, h("code", { title: `Hash ${e.hash}` }, `#${e.seq} ${e.hash.slice(0, 8)}`)]))
+    : h("p", { className: "quiet pad" }, "No change matches."), ...(list.length > 500 ? [h("p", { className: "quiet pad" }, `Showing the newest 500 of ${list.length}. Export for the rest.`)] : []));
+}
+function activityView() {
+  drawEvents();
+  const save = () => {
+    const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(events.list, null, 2)], { type: "application/json" })), download: `${state.network}-activity.json` });
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  return [head("Activity", "Everything that ever changed on this network, and who signed it.", h("button", { onclick: save }, "Export as JSON")),
+    cols(h("section", { className: "card flush" }, h("div", { className: "tools" },
+      h("input", { type: "search", value: sought, placeholder: "Search changes", "aria-label": "Search changes", oninput: (e) => { sought = e.target.value; drawEvents(); } }),
+      h("label", { className: "inline" }, "Show", h("select", { onchange: (e) => { kind = e.target.value; drawEvents(); } }, Object.entries(kinds).map(([k, t]) => h("option", { value: k, selected: k === kind }, t))))),
+    eventList),
+    help("Why this list can be trusted", "Each change is signed by an admin's key and chained to the one before it.", "This page rebuilds the list from those signatures, on this computer. A server cannot add, alter or drop a line without it showing."))];
+}
+
+function serversView() {
+  const look = (s) => (!s.working ? "bad" : s.state === "active" ? "on" : s.state.startsWith("standby") ? "on" : "wait");
+  return [head("Servers", "Servers pass messages between your devices. They cannot read the traffic, add a device or change a rule."),
+    cols([h("section", { className: "card flush" }, table(["Address", "State"], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1))]))),
+      h("p", { className: "banner note" }, state.advice),
+      card("Add or replace a server", steps([["Start knock-server on another machine", "It prints a claim link."], ["On this computer, run", "It asks for the claim link.", command("knock server add -")]]),
+        h("p", {}, "To take one out for good:"), command("knock server remove ADDRESS"),
+        h("p", { className: "quiet" }, "These stay commands on purpose: a claim link is a secret that should not pass through a browser."))],
+    help("How many do I need?", "One is enough to start. If it fails, devices that are connected stay connected, but nothing can be changed until it is back.",
+      "Three, on different machines, let any one of them fail without anyone noticing."))];
+}
+
+function settingsView() {
+  const row = (k, v, note) => [h("dt", {}, k), h("dd", {}, v, note && h("small", {}, note))];
+  const key = (v) => [h("code", { title: v }, short(v)), " ", copy(v)];
+  return [head("Settings", "Facts about this network, and how people sign in."),
+    cols([card("This network",
+      h("dl", { className: "facts wide" }, row("Name", state.network, `Devices are reachable as name.${state.network}.internal`), row("Addresses", h("span", { className: "num" }, state.range)),
+        row("Network ID", key(state.id), "The hash of the first signed entry. Devices accept only a history that starts there."),
+        row("Latest entry", key(state.head), `${plural(state.entries, "signed change")} so far.`),
+        row("You sign as", `${state.me.name}, ${roleOf(state.me).toLowerCase()}`), row("Your admin key", key(state.admin), "The public half. The private half is in a file on this computer: back it up, because losing it means losing control of the network."))),
+    card("Signing in",
+      state.sign_in ? h("p", {}, "People sign in with ", h("strong", {}, new URL(state.sign_in).host), " when they add a device, and you see their verified email address before you let it in.")
+        : h("p", {}, "Off. New devices show a code that you type here. With an OpenID Connect provider, such as Google or Microsoft, you approve a verified email address instead."),
+      command(state.sign_in ? "knock sign-in off" : "knock sign-in set https://accounts.example.com CLIENT_ID"),
+      h("p", { className: "quiet" }, "After changing this, make new join links. Signing in never lets a device in by itself: you still approve each one.")),
+    card("The join command", h("p", {}, "This command is safe to share. A device that runs it waits here until you let it in."), command("sudo knock join " + state.join_link))],
+    help("Keep the admin key safe", "Whoever holds the file with your admin key controls the network. Keep a copy somewhere safe and offline.", "Under Admins you can give other people keys of their own, with limits.",
+      h("a", { href: "#admins", className: "button" }, "Go to admins")))];
+}
+
+const roles = { owner: "Owner", manager: "Manager", enroller: "Enroller" };
+const roleHelp = { owner: "everything, including who the admins are", manager: "devices, groups, rules and networks", enroller: "lets devices in, only into the groups you name" };
+const kindHelp = { rules: "Replacing the access rules", groups: "Changing a device's groups", networks: "Adding or removing a network, an exit or DNS servers", devices: "Removing a device or changing when it expires", admins: "Adding, changing or removing admins, and this setting itself" };
+const roleOf = (a) => roles[a.role] + (a.role === "enroller" ? ` for ${showGroups(a.groups)}` : "");
+const roleField = (now) => choose("Role", "role", Object.keys(roles).map((r) => [r, `${roles[r]}: ${roleHelp[r]}`]), now);
+
+async function signDialog(p) {
+  let v;
+  try { v = await api("proposal-check", { id: p.id }); } catch (e) { return say(e.message, true); }
+  const act = (b) => run(b, "proposal-sign", { id: p.id, confirmed: v.id }, (c) => { showChanges("Signed and made", c); return `Signed. ${v.text}.`; });
+  const content = [h("p", {}, h("strong", {}, v.by), ` proposed this ${when(p.at)}. `, p.can_sign ? "Your signature makes it happen. Every device checks that two different admins signed." : p.mine ? "It waits for another admin. You cannot be the second to sign your own proposal." : "Your role cannot sign this kind of change."),
+    v.rules !== undefined && v.rules !== "" && [h("h3", {}, "The rules would be")], v.rules ? h("pre", { className: "secret" }, v.rules) : null,
+    h("h3", {}, "What it changes"), changes(v.changes)];
+  if (p.can_sign) sure(v.text, "Sign as second admin", "main", act, ...content);
+  else ask(v.text, ...content, actions(cancel("Close")));
+  $("dialog").classList.add("wide");
+}
+function adminDialog(a) {
+  ask(`Role of ${a.name}`, form("role", (v, b) => run(b, "admin-set", { key: a.key, name: a.name, role: v.role, groups: groups(v.groups) }, `${a.name} has a new role.`),
+    roleField(a.role), field("Groups, for an enroller", "groups", { value: (a.groups ?? []).join(", ") }, "The only groups an enroller may put devices in."), problem(),
+    actions(h("button", { className: "main" }, "Set role"), cancel())));
+}
+function adminAddDialog() {
+  ask("Add an admin", lede("An admin is a person who may sign changes. Each has a key of their own, made on their own computer, so the secret half never travels."),
+    steps([["They run this on their computer", "It makes their key and prints the public half.", command("knock admin new " + state.join_link)],
+      ["They tell you the key", "Check by voice or in person that it is really theirs. A chat program could swap it."],
+      ["You add it here", null, form("admin", (v, b) => run(b, "admin-set", { key: v.key, name: v.name, role: v.role, groups: groups(v.groups) }, `Added ${v.name}.`),
+        field("Their key", "key", { required: true, className: "code" }), h("div", { className: "row" }, field("Name", "name", { required: true, placeholder: "sam" }), roleField("manager")),
+        field("Groups, for an enroller", "groups", { placeholder: "guests" }), problem(), actions(h("button", { className: "main" }, "Add admin"), cancel()))]]));
+  $("dialog").classList.add("wide");
+}
+function adminsView() {
+  const owner = state.me.role === "owner";
+  const ending = (p) => sure(p.mine ? "Withdraw your proposal?" : "Reject this proposal?", p.mine ? "Withdraw" : "Reject", "remove", (b) => run(b, "proposal-reject", { id: p.id }, "Ended the proposal."), h("p", {}, p.text + "."), h("p", {}, "Nothing changes. It can be proposed again."));
+  const boxes = state.kinds.map((k) => h("label", { className: "check" }, h("input", { type: "checkbox", value: k, checked: state.two_person.includes(k), disabled: !owner }), h("span", {}, kindHelp[k])));
+  const saveTwo = (b) => run(b, "two-person", { kinds: boxes.map((l) => l.firstElementChild).filter((c) => c.checked).map((c) => c.value) }, "Saved which changes need two admins.");
+  return [head("Admins", "The people who may change this network. You are one of them.", owner && add("Add an admin", adminAddDialog)),
+    cols([state.proposals.length ? h("section", { className: "card flush attn" }, h("h2", {}, icon("bell"), "Waiting for a second admin"),
+      table(["Change", "Proposed by", "Lapses", ""], state.proposals.map((p) => [p.text, [p.by, p.mine && h("span", { className: "quiet" }, " (you)")], until(p.lapses),
+        [h("button", { className: p.can_sign ? "small main" : "small", onclick: () => signDialog(p) }, p.can_sign ? "Look and sign" : "Look"), (p.mine || p.can_sign) && h("button", { className: "small remove", onclick: () => ending(p) }, p.mine ? "Withdraw" : "Reject")]]))) : null,
+    h("section", { className: "card flush" }, h("h2", {}, "Who can sign changes"),
+      table(["Name", "Role", "Key", ""], state.admins.map((a) => [[h("strong", {}, a.name), a.me && h("span", { className: "chip" }, "you")], [roleOf(a), a.founding && h("small", { className: "quiet" }, " (may change the servers)")], [h("code", { title: a.key }, short(a.key)), " ", copy(a.key)],
+        owner ? [h("button", { className: "small", onclick: () => adminDialog(a) }, "Change role"), h("button", { className: "small remove", onclick: () => sure(`Remove ${a.name}?`, `Remove ${a.name}`, "remove", (b) => run(b, "admin-remove", { key: a.key }, `Removed ${a.name}.`),
+          h("p", {}, "Their key can never be an admin again, and what they proposed is dropped."), a.founding && h("p", {}, "This key was named when the network was created. Only such a key can change the list of servers, because servers check that list before they have anything else to go by.")) }, "Remove")] : ""]))),
+    card([icon("kit"), "If this computer is lost or stolen"],
+      lede("This computer holds your admin key. A recovery kit is a second owner key on paper or a USB stick: with it, another computer takes over and removes this one's key."),
+      state.kit.file ? h("p", { className: "banner warn" }, "Your recovery kit is still on this computer, where it protects nothing. Print it or move it to a USB stick, keep that somewhere safe, then delete the file: ", h("code", {}, state.kit.file))
+        : state.kit.admin ? h("p", { className: "fact yes" }, icon("ok"), h("span", {}, "A recovery kit was made here and is no longer on this computer. Its key is the admin ", h("strong", {}, state.kit.admin), "."))
+        : h("p", { className: "fact no" }, icon("bad"), h("span", {}, "No recovery kit was made on this computer. If its key is lost and no other owner exists, nobody can ever change the network again.")),
+      h("p", { className: "fact " + (state.kit.locked ? "yes" : "no") }, icon(state.kit.locked ? "lock" : "key"), h("span", {}, state.kit.locked ? "The admin key on this computer needs a passphrase, so a copy of its file is not a copy of the key." : ["The admin key on this computer has no passphrase: anyone who can read its file, or a backup of it, has the key. To give it one, run ", h("code", {}, "knock admin lock"), " in a terminal."])),
+      owner && !state.kit.file && actions(h("button", { onclick: () => sure("Make a recovery kit?", "Make the kit", "main", async (b) => {
+        let made;
+        await run(b, "kit-make", {}, (x) => { made = x; });
+        if (made) next("Your recovery kit", lede(made.waiting ? "The kit is written. Its key works once a second admin has signed it, under Waiting for a second admin." : "It is a text file with a new owner key and the steps to use it."),
+          h("code", { className: "secret" }, made.file),
+          steps([["Print it, or move it to a USB stick", "Keep that somewhere safe, away from this computer."], ["Delete the file from this computer", "Next to the admin key it protects nothing. This page reminds you until it is gone."], ["If this computer is ever lost", "On another one, run the command below and paste the long line from the kit.", command("knock recover -")]]),
+          actions(cancel("Done")));
+      }, h("p", {}, "This adds a new owner key to the network and writes it to a file on this computer. The key is never shown on this page."), state.kit.admin && h("p", {}, `The earlier kit's key, ${state.kit.admin}, keeps working. Remove it in the list above if that kit is lost.`)) }, state.kit.admin ? "Make another kit" : "Make a recovery kit"))),
+    card("Changes that need two admins",
+      lede("For these, one admin proposes and a different one signs. One stolen or careless key is then not enough."),
+      h("div", { className: "checks" }, boxes), owner ? actions(h("button", { className: "main", onclick: (e) => saveTwo(e.target) }, "Save")) : h("p", { className: "quiet" }, "Only an owner can change this."))],
+    help("Roles in plain words", h("dl", { className: "facts" }, Object.keys(roles).flatMap((r) => [h("dt", {}, roles[r]), h("dd", {}, roleHelp[r])])),
+      "Every device checks what a key's role allows. A server cannot let a key do more.", "Add a second owner, so that one lost key does not lose the network."))];
 }
 
 function warning() {
@@ -302,29 +941,101 @@ function warning() {
   return "";
 }
 
-function servers() {
-  const active = state.servers.find((s) => s.state === "active");
-  if (state.servers.length === 1) return `Server ${state.servers[0].addr}.`;
-  return `${plural(state.servers.length, "server")}${active ? `, ${active.addr} is active` : ""}.`;
+// What can be added, from anywhere.
+const adds = () => [
+  ["devices", "Device", "A laptop, a phone or a server", addDevice],
+  ["rules", "Rule", "Let one thing open another", () => writeRule()],
+  ["share", "Guest", "Share one device with someone outside", () => shareDialog()],
+  ["networks", "Network behind a device", "A printer or an office network", networkDialog],
+  ["exit", "Exit", "Internet traffic through one device", exitDialog],
+  ["dns", "DNS servers", "Who answers for which names", dnsDialog],
+  state.me.role === "owner" && ["admins", "Admin", "Someone else who may sign changes", adminAddDialog],
+].filter(Boolean);
+function menu(open) {
+  const m = $("addmenu");
+  m.hidden = !open;
+  $("add").setAttribute("aria-expanded", String(open));
+  if (open) m.replaceChildren(...adds().map(([ic, title, text, act]) => h("button", { type: "button", onclick: () => { menu(false); act(); } }, icon(ic), h("span", {}, h("strong", {}, title), h("small", {}, text)))));
 }
+$("add").prepend(icon("plus"));
+$("add").onclick = () => state && menu($("addmenu").hidden);
+addEventListener("click", (e) => { if (!e.target.closest(".menu")) menu(false); });
+addEventListener("keydown", (e) => { if (e.key === "Escape") menu(false); });
 
-const views = { access: accessView, devices: devicesView, networks: networksView, invites: invitesView, rules: rulesView };
-const section = () => (location.hash.slice(1) in views ? location.hash.slice(1) : "access");
+// Find anything: sections, devices and the things people do most.
+function palette() {
+  const d = $("palette");
+  const go = (hash) => () => { location.hash = hash; };
+  const items = [
+    ...[...document.querySelectorAll("nav a")].map((a) => ({ text: a.querySelector("span").textContent, hint: "Go to", act: go(a.hash) })),
+    ...adds().map(([, title, text, act]) => ({ text: "Add: " + title, hint: text, act })),
+    { text: "Send an invite link", hint: "Do", act: inviteDialog },
+    { text: "Test a connection", hint: "Do", act: () => { accessMode = "test"; location.hash = "access"; render(true); } },
+    { text: "Switch between light and dark", hint: "Do", act: () => $("theme").click() },
+    ...state.devices.map((x) => ({ text: x.name, hint: `Device, ${x.ip}${x.owner ? ", " + x.owner : ""}`, act: () => deviceDrawer(x.name) })),
+    ...state.routes.map((r) => ({ text: r.name, hint: r.exit ? "Exit" : `Network ${r.prefix}`, act: go("networks") })),
+  ];
+  let at = 0, found = items;
+  const list = h("ul", { role: "listbox", id: "found" });
+  const pick = (i) => { d.close(); found[i]?.act(); };
+  const draw = () => list.replaceChildren(...found.slice(0, 12).map((it, i) => h("li", { role: "option", id: "found" + i, "aria-selected": String(i === at), onclick: () => pick(i), onmousemove: () => { if (at !== i) { at = i; draw(); } } }, h("span", {}, it.text), h("small", {}, it.hint))),
+    ...(found.length ? [] : [h("li", { className: "quiet" }, "Nothing matches.")]));
+  const input = h("input", { type: "text", placeholder: "A device, a page or something to do", "aria-label": "Find anything", "aria-controls": "found", autocomplete: "off", spellcheck: false,
+    oninput: () => { const q = input.value.trim().toLowerCase(); found = items.filter((it) => (it.text + " " + it.hint).toLowerCase().includes(q)); at = 0; draw(); },
+    onkeydown: (e) => {
+      const n = Math.min(found.length, 12);
+      if (e.key === "ArrowDown" && n) { at = (at + 1) % n; draw(); e.preventDefault(); }
+      if (e.key === "ArrowUp" && n) { at = (at + n - 1) % n; draw(); e.preventDefault(); }
+      if (e.key === "Enter") { pick(at); e.preventDefault(); }
+    } });
+  draw();
+  d.replaceChildren(input, list);
+  d.showModal();
+}
+$("find").prepend(icon("search"));
+$("find").onclick = () => state && palette();
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $("find").querySelector("kbd").textContent = "⌘K";
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && state && !$("dialog").open) { e.preventDefault(); if ($("palette").open) $("palette").close(); else palette(); }
+});
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d && (d.id === "palette" || d.className === "drawer")) d.close(); });
+for (const a of document.querySelectorAll("nav a")) a.prepend(icon(a.dataset.icon));
+
+// The page is dark until someone chooses otherwise.
+function theme(set) {
+  if (set) localStorage.setItem("theme", set);
+  const now = localStorage.getItem("theme") ?? "dark";
+  document.documentElement.dataset.theme = now;
+  $("theme").replaceChildren(icon(now === "dark" ? "sun" : "moon"));
+  $("theme").title = now === "dark" ? "Light colours" : "Dark colours";
+  $("theme").setAttribute("aria-label", `Switch to ${now === "dark" ? "light" : "dark"} colours`);
+  return now;
+}
+theme();
+$("theme").onclick = () => theme(theme() === "dark" ? "light" : "dark");
+
+const views = { overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
+const section = () => (location.hash.slice(1) in views ? location.hash.slice(1) : "overview");
 function render(force = false) {
   if (!state) return;
   const online = state.devices.filter((d) => d.online).length, at = section();
   document.title = `${state.waiting.length ? `(${state.waiting.length}) ` : ""}${state.network}, knock-knock`;
   $("network").textContent = state.network;
-  $("summary").textContent = `${plural(state.devices.length, "device")}, ${online} online. ${servers()}`;
+  $("summary").textContent = `${online} of ${plural(state.devices.length, "device")} online`;
+  $("me").replaceChildren(h("span", { className: "avatar me" }, state.me.name.slice(0, 1).toUpperCase()), h("span", {}, h("strong", {}, state.me.name), h("small", {}, roles[state.me.role] + ", on this computer")));
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
+  const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length };
+  for (const c of document.querySelectorAll("[data-count]")) c.textContent = counts[c.dataset.count] || "";
   for (const a of document.querySelectorAll("nav a")) {
     if (a.hash === "#" + at) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  $("waiting").hidden = !state.waiting.length;
+  // While a dialog walks someone through adding a device, the knock shows there.
+  $("waiting").hidden = !state.waiting.length || !!liveDialog;
   redraw($("waiting"), JSON.stringify([state.waiting, state.sign_in]), drawWaiting, force);
-  redraw($("view"), at + JSON.stringify(at === "rules" ? state.policy : { ...state, waiting: null }), views[at], force);
+  liveDialog?.();
+  redraw($("view"), [at, accessMode, only, events.head].join() + JSON.stringify(at === "rules" ? state.policy : { ...state, waiting: state.waiting.length }), views[at], force);
 }
-addEventListener("hashchange", () => { say(""); render(true); });
+addEventListener("hashchange", () => { render(true); $("page").scrollTo?.(0, 0); });
 await refresh();
 setInterval(() => { if (!busy) refresh(); }, 5000);

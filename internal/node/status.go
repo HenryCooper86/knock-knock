@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"knock-knock/internal/trust"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -19,18 +20,25 @@ import (
 
 // Status is what `knock status` shows.
 type Status struct {
-	Network     string       `json:"network"`
-	Name        string       `json:"name"`
-	IP          netip.Addr   `json:"ip"`
-	Connected   bool         `json:"connected"`
-	Server      string       `json:"server"` // address of the one in use
-	ServerError string       `json:"server_error,omitempty"`
-	Entries     int          `json:"entries"`
-	Peers       []PeerStatus `json:"peers"`
+	Network     string     `json:"network"`
+	Name        string     `json:"name"`
+	IP          netip.Addr `json:"ip"`
+	Connected   bool       `json:"connected"`
+	Server      string     `json:"server"` // address of the one in use
+	ServerError string     `json:"server_error,omitempty"`
+	Entries     int        `json:"entries"`
+	// Expires is when this device stops being a member unless it is renewed.
+	Expires time.Time    `json:"expires,omitzero"`
+	Peers   []PeerStatus `json:"peers"`
 	// Policy is false until an admin has set one, when nothing is allowed.
-	Policy  bool           `json:"policy"`
-	Routes  []RouteStatus  `json:"routes"`
-	Blocked []filter.Block `json:"blocked"`
+	Policy bool          `json:"policy"`
+	Routes []RouteStatus `json:"routes"`
+	// Exit is where this device's internet traffic goes, if it asked for one.
+	Exit *RouteStatus `json:"exit,omitempty"`
+	// DNS lists the signed DNS servers in use here, by domain.
+	DNS        []DNSStatus    `json:"dns,omitempty"`
+	DNSProblem string         `json:"dns_problem,omitempty"`
+	Blocked    []filter.Block `json:"blocked"`
 }
 
 // RouteStatus describes a route this device may use or serves.
@@ -42,6 +50,12 @@ type RouteStatus struct {
 	Allow  string       `json:"allow,omitempty"` // what this device may open there
 	// Problem says why the route is not in use, if so.
 	Problem string `json:"problem,omitempty"`
+}
+
+// DNSStatus is a domain and the servers this device asks about it.
+type DNSStatus struct {
+	Domain  string       `json:"domain"`
+	Servers []netip.Addr `json:"servers"`
 }
 
 // PeerStatus describes one peer.
@@ -80,6 +94,7 @@ func (a *Agent) Status() (Status, error) {
 	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
+	s.Expires = self.Expires
 	for id, p := range a.peers {
 		st := stats[p.device.WireGuard]
 		ps := PeerStatus{
@@ -105,6 +120,17 @@ func (a *Agent) Status() (Status, error) {
 		}
 		s.Routes = append(s.Routes, rs)
 	}
+	if a.opt.Exit != "" {
+		s.Exit = &RouteStatus{Name: a.opt.Exit, Prefix: trust.Internet, Problem: a.exitProblem}
+		if x := r.exit; x != nil {
+			via, _ := a.log.Device(x.Via)
+			s.Exit.Via, s.Exit.Allow = via.Name, policy.To(a.log.Policy(), self, policy.RouteTarget(*x, a.log.Routes())).String()
+		}
+	}
+	for _, z := range a.dnsZones {
+		s.DNS = append(s.DNS, DNSStatus{z.Domain, z.Servers})
+	}
+	s.DNSProblem = a.dnsProblem
 	slices.SortFunc(s.Peers, func(x, y PeerStatus) int { return x.IP.Compare(y.IP) })
 	return s, nil
 }

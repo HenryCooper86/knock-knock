@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"knock-knock/internal/trust"
 )
@@ -177,6 +178,11 @@ type Target struct {
 func RouteTarget(r trust.Route, all []trust.Route) Target {
 	t := Target{Route: r}
 	for _, o := range all {
+		// An exit contains every address, but a rule for it must not open the
+		// private networks: it stands for what is left over.
+		if o.Exit() || r.Exit() {
+			continue
+		}
 		if o.Name != r.Name && o.Prefix.Bits() <= r.Prefix.Bits() && o.Prefix.Overlaps(r.Prefix) {
 			t.within = append(t.within, o.Name)
 		}
@@ -201,24 +207,48 @@ func (t Target) in(ss []trust.Subject) bool {
 	})
 }
 
-// Targets lists every possible destination.
+// Targets lists every possible destination. A route through an expired device
+// leads nowhere, so it is left out.
 func Targets(devices []trust.Device, routes []trust.Route) (out []Target) {
+	gone := map[trust.Key]bool{}
 	for _, d := range devices {
 		out = append(out, Target{Device: d})
+		gone[d.Identity] = d.Expired(now())
 	}
 	for _, r := range routes {
-		out = append(out, RouteTarget(r, routes))
+		if !gone[r.Via] {
+			out = append(out, RouteTarget(r, routes))
+		}
 	}
 	return
 }
+
+// now is the clock that decides whether a device has expired or a rule has
+// ended. Every device asks its own.
+var now = time.Now
 
 // Between returns what one device may open on another.
 func Between(p *trust.Policy, from, to trust.Device) Set { return To(p, from, Target{Device: to}) }
 
 // To returns what from may open on a target.
 func To(p *trust.Policy, from trust.Device, to Target) (s Set) {
+	t := now()
+	if from.Expired(t) || to.Device.Expired(t) {
+		return
+	}
+	if g := from.Guest; g != nil {
+		// A guest has what its invite named, on that one device, whatever
+		// the rules say. Nothing here depends on the policy. A guest that
+		// would stay longer than any may was dated by a clock that lied.
+		if to.Route.Name == "" && to.Identity == g.To && to.Device.Guest == nil && !from.Expires.IsZero() && from.Expires.Sub(t) <= trust.MaxGuestLife+24*time.Hour {
+			for _, a := range g.Allow {
+				s.add(a)
+			}
+		}
+		return
+	}
 	for _, r := range rules(p) {
-		if matches(r.From, from) && to.in(r.To) {
+		if !r.Ended(t) && matches(r.From, from) && to.in(r.To) {
 			for _, a := range r.Allow {
 				s.add(a)
 			}
@@ -243,8 +273,12 @@ type Reason struct {
 // Explain returns the rules that let from open some or all of a on to. With a nil access it
 // returns every rule connecting them in that direction.
 func Explain(p *trust.Policy, from trust.Device, to Target, a *trust.Access) (allowed bool, why []Reason) {
+	t := now()
+	if from.Expired(t) || to.Device.Expired(t) {
+		return false, nil
+	}
 	for i, r := range rules(p) {
-		if !matches(r.From, from) || !to.in(r.To) {
+		if r.Ended(t) || !matches(r.From, from) || !to.in(r.To) {
 			continue
 		}
 		var s Set

@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -18,16 +17,21 @@ const usage = `knock connects your devices in a private, encrypted network.
 Admin commands (run as yourself; the admin key stays on this computer):
   knock create - [--name home] [--range 100.80.0.0/16]
                                              create a network; asks for the claim link
-  knock invite [--uses 1] [--expires 24h] [--groups servers,web]
+  knock invite [--uses 1] [--expires 24h] [--groups servers,web] [--devices-expire 90d]
                                              make a secret link that enrolls a device
   knock link                                 show the public link for requesting approval
   knock pending                              list devices waiting for approval
-  knock approve <code> [--groups servers]    approve the device showing this code
+  knock approve <code> [--groups servers] [--expires 90d]
+                                             approve the device showing this code
   knock sign-in set <provider> <client ID>   let people sign in to show whose device is waiting
   knock sign-in show | off
   knock devices                              list devices and their groups
   knock group <device> <groups>              set a device's groups: servers,web or none
+  knock expire <device> <when>               set when a device stops being a member, or renew it:
+                                             90d, 12h, 2027-01-10 or never
   knock revoke <name>                        remove a device permanently
+  knock share <device> <services> [--for 7d] let one device from outside open tcp/22 or such on one device
+                                             here, and nothing else, until it expires by itself
   knock invites                              list usable invites
   knock revoke-invite <id>                   cancel an invite
 
@@ -38,8 +42,31 @@ Admin commands (run as yourself; the admin key stays on this computer):
 
   knock dashboard [--port N] [--no-open]     manage all of this in your browser
 
+When the admin computer is lost or stolen:
+  knock recovery-kit                         make a second owner key to keep offline; 'knock create'
+                                             makes the first one
+  knock recover -                            on another computer: take over with the kit's key, then
+                                             remove the lost one with 'knock admin remove'
+
+More than one admin (each has a key of their own, on their own computer):
+  knock admin list
+  knock admin new <join link>                on the new admin's computer: make a key and print it
+  knock admin add <key> <name> [--role manager] [--groups guests]
+                                             owner: full control; manager: devices and access;
+                                             enroller: lets devices in, only into --groups
+  knock admin role <name> <role> [--groups guests]
+  knock admin remove <name>
+  knock admin lock | unlock                  put this computer's admin key behind a passphrase, so that
+                                             a copy of the file is not a copy of the key
+  knock two-person <kinds | off>             need two admins to change: rules,groups,networks,devices,admins
+  knock changes                              list changes that wait for a second admin
+  knock sign <id> [--yes]                    show one and approve it as the second admin
+  knock reject <id>                          end one, or withdraw your own
+
 Access commands (nothing is allowed until a policy allows it):
   knock policy show                          print the current policy as a file
+  knock policy template [home|office|servers]
+                                             print rules to start from, with checks that keep them true
   knock policy check <file>                  show what would change, without changing it
   knock policy apply <file> [--yes]          show what would change, confirm, then apply
   knock explain <from> <to> [service]        say what is allowed and which rule allows it
@@ -50,13 +77,26 @@ Networks behind a device, such as an office or a printer:
   knock route remove <name>
   knock route list
 
+Internet through a device, and DNS servers that no server can swap:
+  knock exit add <name> <device> [--yes]     let devices that a rule allows leave through it
+  knock exit remove <name>
+  knock dns set <domain> <server>...         ask these servers about names under a domain;
+                                             the domain . is every other name, on devices that use an exit
+  knock dns remove <domain>
+  knock dns list
+
 Device commands:
   sudo knock join <link> [--name laptop] [--no-sign-in]
                                              enroll this device; use "-" to paste a secret link
-  sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--no-names]
+  sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--exit-node] [--use-exit NAME] [--no-names] [--no-dns]
                                              --router lets this device forward for routes (Linux)
+                                             --exit-node lets it be an exit for others (Linux)
+                                             --use-exit sends this device's internet traffic through an exit (Linux)
                                              --no-names leaves /etc/hosts alone
+                                             --no-dns ignores the DNS servers the admins signed
   knock status [--json]
+  knock doctor [device]                      say what keeps this device from the others, or from one
+                                             of them, and what to do about it
 `
 
 type command struct {
@@ -66,10 +106,11 @@ type command struct {
 
 var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
-	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke},
+	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke}, "expire": {2, expire},
+	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
-	"join": {1, join}, "up": {0, up}, "status": {0, status},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
+	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor},
 }
 
 func main() {
@@ -85,6 +126,10 @@ func main() {
 	defer stop()
 	err := dispatch(ctx, os.Args[1], os.Args[2:])
 	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if w := new(waiting); errors.As(err, &w) {
+		fmt.Println(w)
 		return
 	}
 	if err != nil {
@@ -126,7 +171,7 @@ func readSecret(arg string) (string, error) {
 	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
 		fmt.Fprint(os.Stderr, "Paste the link: ")
 	}
-	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	s, err := stdin.ReadString('\n')
 	if s = strings.TrimSpace(s); s == "" {
 		return "", errors.Join(errors.New("no link on standard input"), err)
 	}

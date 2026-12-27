@@ -16,6 +16,13 @@ type Route struct {
 	Via    Key          `json:"via"`
 }
 
+// Internet is the prefix of an exit: a route for everything that no other
+// route and no device covers.
+var Internet = netip.MustParsePrefix("0.0.0.0/0")
+
+// Exit reports whether r sends internet traffic through its device.
+func (r Route) Exit() bool { return r.Prefix == Internet }
+
 const maxRoutes = 200
 
 func (l *Log) checkRoute(r Route) error {
@@ -23,15 +30,19 @@ func (l *Log) checkRoute(r Route) error {
 	switch {
 	case !ValidName(r.Name):
 		return errors.New("invalid route name")
+	case r.Exit():
+		// Checked below like any other route, except for its range.
 	case !p.IsValid() || !a.Is4() || p != p.Masked() || p.Bits() < 8:
-		return errors.New("a route must be an IPv4 address or network of /8 or smaller")
+		return errors.New("a route must be an IPv4 address or network of /8 or smaller, or 0.0.0.0/0 for an exit")
 	case a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() || a.IsUnspecified() || a.As4()[0] == 0 || a.As4()[0] >= 240:
 		return errors.New("that address range cannot be routed")
 	case p.Overlaps(l.genesis.Prefix):
 		return errors.New("a route cannot overlap the network's own addresses")
 	}
-	if _, ok := l.devices[r.Via]; !ok {
+	if d, ok := l.devices[r.Via]; !ok {
 		return errors.New("the route's device does not exist")
+	} else if d.Guest != nil {
+		return errors.New("a guest cannot lead to a network")
 	}
 	for _, d := range l.devices {
 		if d.Name == r.Name {
@@ -45,8 +56,9 @@ func (l *Log) checkRoute(r Route) error {
 		return errors.New("too many routes")
 	}
 	for _, o := range l.routes {
-		// WireGuard sends each address to exactly one peer.
-		if o.Via != r.Via && o.Prefix.Overlaps(p) {
+		// WireGuard sends each address to exactly one peer. An exit takes only
+		// what is left over, and a device uses at most one.
+		if o.Via != r.Via && o.Prefix.Overlaps(p) && !o.Exit() && !r.Exit() {
 			return fmt.Errorf("overlaps route %q, which uses another device", o.Name)
 		}
 	}

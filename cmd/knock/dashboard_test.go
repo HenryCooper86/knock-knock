@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,7 +34,8 @@ type testNet struct {
 	dash *dash
 }
 
-func newTestNet(t *testing.T) *testNet {
+// newTestNet creates a network. More arguments go to 'knock create'.
+func newTestNet(t *testing.T, flags ...string) *testNet {
 	t.Setenv("KNOCK_ADMIN_DIR", t.TempDir())
 	s, err := server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond})
 	n := &testNet{T: t, dash: &dash{host: "127.0.0.1:1", token: "TOKEN"}}
@@ -48,7 +50,7 @@ func newTestNet(t *testing.T) *testNet {
 	t.Cleanup(h.Close)
 	code, _ := s.ClaimCode()
 	addr := h.Listener.Addr().String()
-	n.ok(dispatch(t.Context(), "create", []string{link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: addr, Key: trust.PublicKey(key)}}, Secret: code}.String()}))
+	n.ok(dispatch(t.Context(), "create", append(flags, link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: addr, Key: trust.PublicKey(key)}}, Secret: code}.String())))
 	n.relink()
 	return n
 }
@@ -458,7 +460,7 @@ func TestSavedLogNeverShrinks(t *testing.T) {
 	n.ok(err)
 	b, err := open(t.Context())
 	n.ok(err)
-	_, _, err = b.invite(t.Context(), 1, time.Hour, nil)
+	_, _, err = b.invite(t.Context(), 1, time.Hour, time.Time{}, nil)
 	n.ok(err)
 	n.ok(a.merge()) // a is behind
 	saved, err := b.dir.LoadLog(b.Network)
@@ -497,7 +499,7 @@ func TestLogLock(t *testing.T) {
 	n.ok(err)
 	for name, f := range map[string]func() error{
 		"update": func() error { return s.update(t.Context()) },
-		"submit": func() error { _, _, err := s.invite(t.Context(), 1, time.Hour, nil); return err },
+		"submit": func() error { _, _, err := s.invite(t.Context(), 1, time.Hour, time.Time{}, nil); return err },
 	} {
 		unlock, err := s.dir.LockLog(t.Context())
 		n.ok(err)
@@ -527,7 +529,7 @@ func TestNothingIsSignedOnAnOldLog(t *testing.T) {
 	n.ok(err)
 	n.ok(b.log.Append(hidden))
 	n.ok(b.merge())
-	if _, _, err := a.invite(t.Context(), 1, time.Hour, nil); err == nil {
+	if _, _, err := a.invite(t.Context(), 1, time.Hour, time.Time{}, nil); err == nil {
 		t.Error("signed on top of an outdated log")
 	}
 	if l, err := node.Update(t.Context(), a.client, a.Network, nil); err != nil || l.Len() != 1 {
@@ -579,7 +581,7 @@ func TestChangesAtOnce(t *testing.T) {
 		go func() {
 			s, err := open(t.Context())
 			if err == nil {
-				_, _, err = s.invite(t.Context(), 1, time.Hour, nil)
+				_, _, err = s.invite(t.Context(), 1, time.Hour, time.Time{}, nil)
 			}
 			errs <- err
 		}()
@@ -659,5 +661,491 @@ func TestServerListIsMadeSafe(t *testing.T) {
 	}
 	if a := advice(4, 3, 2); strings.Contains(a, "can fail without") {
 		t.Errorf("four servers, one voter down: %s", a)
+	}
+}
+
+// The activity list is the signed log in words, newest first.
+func TestDashboardActivity(t *testing.T) {
+	n := newTestNet(t)
+	n.enroll("laptop", "family")
+	n.enroll("nas")
+	var s struct {
+		stateView
+		Entries int
+		Head    string
+	}
+	n.must("state", m{}, &s)
+	n.must("revoke", m{"id": s.Devices[1].ID}, nil)
+	var list []webEvent
+	n.must("activity", m{}, &list)
+	n.must("state", m{}, &s)
+	if len(list) != s.Entries || list[0].Hash != s.Head || list[len(list)-1].Kind != "genesis" {
+		t.Fatalf("%+v", list)
+	}
+	if list[0].Text != "Removed nas" || list[0].By != "founder" {
+		t.Errorf("removal: %+v", list[0])
+	}
+	if e := list[1]; e.About != "nas" || !strings.HasPrefix(e.By, "invite ") || !strings.Contains(list[3].Text, "Added laptop") || !strings.Contains(list[3].Text, "@family") {
+		t.Errorf("enrolling: %+v, %+v", e, list[3])
+	}
+
+	// A question about one service is answered for that service alone.
+	n.must("policy-check", m{"text": "allow laptop -> laptop: tcp/22"}, nil)
+	var a struct{ Allowed bool }
+	n.must("explain", m{"from": "laptop", "to": "laptop", "service": "tcp/22"}, &a)
+	if a.Allowed {
+		t.Error("allowed without a rule")
+	}
+	if n.call("explain", m{"from": "laptop", "to": "laptop", "service": "tcp/x"}, nil) == "" {
+		t.Error("accepted a service that does not exist")
+	}
+}
+
+func TestDashboardExpiry(t *testing.T) {
+	n := newTestNet(t)
+	n.enroll("laptop")
+	var v struct{ Link string }
+	n.must("invite", m{"uses": 1, "hours": 1, "groups": []string{}, "devices": "30d"}, &v)
+	l, err := link.Parse(v.Link)
+	n.ok(err)
+	_, err = node.Join(n.Context(), node.Dir(n.TempDir()), l, "guest", -1, nil, nil)
+	n.ok(err)
+	var p policyPreview
+	n.must("policy-check", m{"text": "allow * -> *: any"}, &p)
+	n.must("policy-apply", m{"text": "allow * -> *: any", "id": p.ID}, nil)
+
+	var s stateView
+	n.must("state", m{}, &s)
+	guest := s.Devices[1]
+	if left := time.Until(guest.Expires); guest.Expired || left < 29*24*time.Hour || left > 31*24*time.Hour || !s.Devices[0].Expires.IsZero() || len(s.Access) != 2 {
+		t.Fatalf("%+v", s.Devices)
+	}
+	for _, when := range []string{"yesterday", "2020-01-01", "-5h"} {
+		if n.call("expiry", m{"id": guest.ID, "when": when}, nil) == "" {
+			t.Errorf("accepted %q", when)
+		}
+	}
+	if e := n.call("invite", m{"uses": 1, "hours": 48, "groups": []string{}, "devices": "24h"}, nil); !strings.Contains(e, "after the link") {
+		t.Errorf("devices that expire before their invite: %q", e)
+	}
+	n.must("expiry", m{"id": guest.ID, "when": "never"}, nil)
+	var after stateView // a fresh one, because a field that is left out keeps its old value
+	n.must("state", m{}, &after)
+	if !after.Devices[1].Expires.IsZero() {
+		t.Fatalf("still expires: %+v", after.Devices[1])
+	}
+}
+
+// A second admin has a key of their own. With the two-person rule, neither of
+// them can replace the rules alone, through the dashboard or otherwise.
+func TestSecondAdminAndTwoPersonRule(t *testing.T) {
+	// Without a recovery kit, whose key would count as a second owner.
+	n := newTestNet(t, "--no-recovery-kit")
+	n.enroll("laptop")
+	n.enroll("nas")
+	first, second := os.Getenv("KNOCK_ADMIN_DIR"), t.TempDir()
+	as := func(dir string) { t.Setenv("KNOCK_ADMIN_DIR", dir) }
+
+	as(second)
+	n.ok(dispatch(t.Context(), "admin", []string{"new", n.link.String()}))
+	if err := dispatch(t.Context(), "admin", []string{"new", n.link.String()}); err == nil {
+		t.Fatal("replaced an admin key")
+	}
+	var made adminState
+	n.ok(node.Dir(second).Load(adminFile, &made))
+	key := trust.PublicKey(ed25519.NewKeyFromSeed(made.Seed)).String()
+	if e := n.call("state", m{}, nil); !strings.Contains(e, "knock admin add "+key) {
+		t.Fatalf("a key nobody added: %q", e)
+	}
+
+	as(first)
+	n.must("admin-set", m{"key": key, "name": "sam", "role": "manager", "groups": []string{}}, nil)
+	if e := n.call("two-person", m{"kinds": []string{"admins"}}, nil); !strings.Contains(e, "fewer than two") {
+		t.Errorf("a rule nobody could satisfy: %q", e)
+	}
+	n.must("two-person", m{"kinds": []string{"rules"}}, nil)
+
+	// Applying rules now only proposes them.
+	text := "allow laptop -> nas: tcp/22\n"
+	var p policyPreview
+	n.must("policy-check", m{"text": text}, &p)
+	n.must("policy-apply", m{"text": text, "id": p.ID}, nil)
+	var s struct {
+		Rules     int
+		Me        webAdmin
+		Admins    []webAdmin
+		Proposals []webProposal
+		Access    []webAccess
+	}
+	n.must("state", m{}, &s)
+	if s.Rules != 0 || len(s.Access) != 0 || len(s.Proposals) != 1 || !s.Proposals[0].Mine || s.Proposals[0].CanSign || s.Me.Name != "founder" || len(s.Admins) != 2 {
+		t.Fatalf("%+v", s)
+	}
+	id := s.Proposals[0].ID
+	var v proposalPreview
+	n.must("proposal-check", m{"id": id}, &v)
+	if e := n.call("proposal-sign", m{"id": id, "confirmed": v.ID}, nil); !strings.Contains(e, "second admin") {
+		t.Errorf("signed twice by one admin: %q", e)
+	}
+
+	as(second)
+	n.must("state", m{}, &s)
+	if s.Me.Name != "sam" || s.Me.Role != "manager" || !s.Proposals[0].CanSign || s.Proposals[0].Mine || s.Proposals[0].By != "founder" {
+		t.Fatalf("%+v", s)
+	}
+	if e := n.call("admin-set", m{"key": key, "name": "sam", "role": "owner", "groups": []string{}}, nil); !strings.Contains(e, "takes an owner") {
+		t.Errorf("a manager made itself owner: %q", e)
+	}
+	n.must("proposal-check", m{"id": id}, &v)
+	if len(v.Changes) != 1 || v.Changes[0].Gains != "tcp/22" || v.By != "founder" || v.Rules != text {
+		t.Fatalf("%+v", v)
+	}
+	if e := n.call("proposal-sign", m{"id": id, "confirmed": "something else"}, nil); !strings.Contains(e, "look again") {
+		t.Errorf("signed what was not shown: %q", e)
+	}
+	n.must("proposal-sign", m{"id": id, "confirmed": v.ID}, nil)
+	n.must("state", m{}, &s)
+	if s.Rules != 1 || len(s.Access) != 1 || len(s.Proposals) != 0 {
+		t.Fatalf("after the second signature: %+v", s)
+	}
+
+	// A removed admin's key stops working, and its proposals go with it.
+	n.must("policy-check", m{"text": ""}, &p)
+	n.must("policy-apply", m{"text": "", "id": p.ID}, nil)
+	as(first)
+	n.must("two-person", m{"kinds": []string{}}, nil)
+	n.must("admin-remove", m{"key": key}, nil)
+	n.must("state", m{}, &s)
+	if len(s.Admins) != 1 || len(s.Proposals) != 0 || s.Rules != 1 {
+		t.Fatalf("%+v", s)
+	}
+	as(second)
+	if e := n.call("state", m{}, nil); !strings.Contains(e, "removed") {
+		t.Errorf("a removed admin: %q", e)
+	}
+}
+
+func TestDashboardExitAndDNS(t *testing.T) {
+	n := newTestNet(t)
+	n.enroll("laptop")
+	n.enroll("gw")
+	n.must("route-add", m{"name": "office", "prefix": "192.168.1.0/24", "via": "gw"}, nil)
+	n.must("route-add", m{"name": "internet", "prefix": "internet", "via": "gw"}, nil)
+	if e := n.call("dns-set", m{"domain": "corp.example", "servers": "not-an-address"}, nil); !strings.Contains(e, "not an address") {
+		t.Errorf("%q", e)
+	}
+	if e := n.call("dns-set", m{"domain": "../x", "servers": "10.0.0.53"}, nil); !strings.Contains(e, "domain") {
+		t.Errorf("%q", e)
+	}
+	var advice struct{ Advice string }
+	n.must("dns-set", m{"domain": "Corp.Example.", "servers": "192.168.1.53, 192.168.1.54"}, &advice)
+	if !strings.Contains(advice.Advice, "allow * -> office: udp/53, tcp/53") {
+		t.Errorf("advice: %q", advice.Advice)
+	}
+	n.must("dns-set", m{"domain": ".", "servers": "9.9.9.9"}, nil)
+	var s struct {
+		Routes []webRoute
+		DNS    []webDNS
+	}
+	n.must("state", m{}, &s)
+	if len(s.Routes) != 2 || !s.Routes[0].Exit || s.Routes[0].Prefix != "the internet" || s.Routes[1].Exit {
+		t.Fatalf("%+v", s.Routes)
+	}
+	if len(s.DNS) != 2 || s.DNS[0].Domain != "." || s.DNS[1].Domain != "corp.example" || len(s.DNS[1].Servers) != 2 {
+		t.Fatalf("%+v", s.DNS)
+	}
+	// A rule for the exit gives no access to the office behind the same device.
+	text := "allow laptop -> internet: any\n"
+	var p policyPreview
+	n.must("policy-check", m{"text": text}, &p)
+	if len(p.Changes) != 1 || p.Changes[0].To != "internet" {
+		t.Fatalf("the rule for the exit changes %+v", p.Changes)
+	}
+	n.must("dns-remove", m{"domain": "corp.example"}, nil)
+	n.must("state", m{}, &s)
+	if len(s.DNS) != 1 {
+		t.Fatalf("%+v", s.DNS)
+	}
+	var list []webEvent
+	n.must("activity", m{}, &list)
+	if list[0].Kind != "remove_dns" || list[0].By != "founder" {
+		t.Errorf("%+v", list[0])
+	}
+}
+
+// A check in the rules stops every change that would break it, whoever makes
+// it and however: new rules, a group, a network.
+func TestChecksStopChanges(t *testing.T) {
+	n := newTestNet(t)
+	n.enroll("laptop", "admins")
+	n.enroll("nas", "servers")
+	n.enroll("tv", "guests")
+	apply := func(text string) string {
+		n.Helper()
+		var p policyPreview
+		if e := n.call("policy-check", m{"text": text}, &p); e != "" {
+			return e
+		}
+		return n.call("policy-apply", m{"text": text, "id": p.ID}, nil)
+	}
+	rules := "allow @admins -> @servers: tcp/22\ncheck laptop -> nas: tcp/22\ncheck not @guests -> @servers\n"
+	if e := apply(rules); e != "" {
+		t.Fatal(e)
+	}
+	var s struct {
+		Policy  string
+		Checks  []webCheck
+		Devices []webDevice
+	}
+	n.must("state", m{}, &s)
+	if s.Policy != rules || len(s.Checks) != 2 || !s.Checks[0].OK || !s.Checks[1].OK {
+		t.Fatalf("%+v", s)
+	}
+	// The preview shows the check that would break, and applying is refused.
+	bad := rules + "allow * -> nas: tcp/443\n"
+	var p policyPreview
+	n.must("policy-check", m{"text": bad}, &p)
+	if len(p.Checks) != 2 || p.Checks[1].OK || p.Checks[1].Why != "tv can open tcp/443 on nas" {
+		t.Errorf("%+v", p.Checks)
+	}
+	if e := n.call("policy-apply", m{"text": bad, "id": p.ID}, nil); !strings.Contains(e, "tv can open tcp/443 on nas") {
+		t.Errorf("applied rules that break a check: %q", e)
+	}
+	// Other changes are stopped too.
+	id := map[string]string{}
+	for _, d := range s.Devices {
+		id[d.Name] = d.ID
+	}
+	if e := n.call("groups", m{"id": id["tv"], "groups": []string{"guests", "admins"}}, nil); !strings.Contains(e, "tv can open tcp/22 on nas") {
+		t.Errorf("a group change broke a check: %q", e)
+	}
+	if e := n.call("groups", m{"id": id["laptop"], "groups": []string{}}, nil); !strings.Contains(e, "laptop cannot open tcp/22 on nas") {
+		t.Errorf("a group change broke a check: %q", e)
+	}
+	n.must("groups", m{"id": id["tv"], "groups": []string{"guests", "media"}}, nil)
+	// A device that joins with an invite is signed in by nobody, so the
+	// invite itself is held to the checks.
+	if e := n.call("invite", m{"uses": 1, "hours": 1, "groups": []string{"guests", "admins"}}, nil); !strings.Contains(e, "can open tcp/22 on nas") {
+		t.Errorf("an invite broke a check: %q", e)
+	}
+	n.must("invite", m{"uses": 1, "hours": 1, "groups": []string{"guests"}}, nil)
+	if e := apply(rules + "allow @guests -> nas: icmp\n"); !strings.Contains(e, "tv can open icmp on nas, and 1 more like it") {
+		t.Errorf("rules that a device and an invite's device would break: %q", e)
+	}
+	// Removing the device a check is about is not a broken check.
+	n.must("revoke", m{"id": id["laptop"]}, nil)
+	n.must("state", m{}, &s)
+	if len(s.Checks) != 1 || !s.Checks[0].OK {
+		t.Errorf("%+v", s.Checks)
+	}
+}
+
+// The recovery kit holds a second owner key. With it another computer takes
+// over and removes the key of the one that was lost.
+func TestRecoveryKit(t *testing.T) {
+	n := newTestNet(t)
+	lost, err := adminDir()
+	n.ok(err)
+	type state struct{ Kit webKit }
+	var s state
+	n.must("state", m{}, &s)
+	if s.Kit.Admin != "founder-2" || s.Kit.File == "" {
+		t.Fatalf("no kit after create: %+v", s.Kit)
+	}
+	fi, err := os.Stat(s.Kit.File)
+	n.ok(err)
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("the kit can be read by others: %v", fi.Mode())
+	}
+	b, err := os.ReadFile(s.Kit.File)
+	n.ok(err)
+	i := strings.LastIndex(string(b), "knock://")
+	if i < 0 {
+		t.Fatal("no key in the kit")
+	}
+	kit := strings.TrimSpace(string(b[i:]))
+	// A second kit never replaces the first.
+	if e := n.call("kit-make", m{}, nil); !strings.Contains(e, "already a recovery kit") {
+		t.Errorf("replaced a kit: %q", e)
+	}
+	if err := dispatch(t.Context(), "recover", []string{kit}); err == nil {
+		t.Error("recovered over an admin key")
+	}
+
+	// Another computer, with nothing but the kit.
+	t.Setenv("KNOCK_ADMIN_DIR", t.TempDir())
+	if err := dispatch(t.Context(), "recover", []string{n.link.String()}); err == nil {
+		t.Error("recovered with a link that is not a kit")
+	}
+	// The first server the kit knows is gone. Another one will do.
+	k, err := link.Parse(kit)
+	n.ok(err)
+	k.Servers = append([]trust.Server{{Addr: "127.0.0.1:1", Key: trust.PublicKey(trust.NewSigningKey())}}, k.Servers...)
+	n.ok(dispatch(t.Context(), "recover", []string{k.String()}))
+	n.ok(dispatch(t.Context(), "admin", []string{"remove", "founder", "--yes"}))
+	s = state{}
+	n.must("state", m{}, &s)
+	if s.Kit != (webKit{}) {
+		t.Errorf("%+v", s.Kit)
+	}
+	// It keeps a kit of its own from now on, with a key that is an owner.
+	var made struct{ File string }
+	n.must("kit-make", m{}, &made)
+	n.must("state", m{}, &s)
+	if s.Kit.Admin != "recovery" || s.Kit.File != made.File {
+		t.Errorf("%+v", s.Kit)
+	}
+	st, err := open(t.Context())
+	n.ok(err)
+	if a, _ := findAdmin(st.log, "recovery"); a.Role != trust.Owner {
+		t.Errorf("%+v", a)
+	}
+
+	// The lost computer's key no longer works.
+	t.Setenv("KNOCK_ADMIN_DIR", string(lost))
+	if _, err := open(t.Context()); err == nil || !strings.Contains(err.Error(), "may have removed it") {
+		t.Errorf("the lost key still works: %v", err)
+	}
+}
+
+// A shared device has a guest, which can open what it was given there and
+// nothing else, whatever the rules are, and which leaves by itself.
+func TestShareDevice(t *testing.T) {
+	n := newTestNet(t)
+	n.enroll("laptop")
+	n.enroll("nas")
+	type state struct {
+		Devices []webDevice
+		Invites []webInvite
+		Access  []webAccess
+	}
+	var s state
+	n.must("state", m{}, &s)
+	nas := s.Devices[1].ID
+	apply := func(text string) {
+		n.Helper()
+		var p policyPreview
+		n.must("policy-check", m{"text": text}, &p)
+		n.must("policy-apply", m{"text": text, "id": p.ID}, nil)
+	}
+	apply("allow * -> *: tcp/1-444, udp, icmp\ncheck not * -> nas: tcp/445\n")
+	for want, in := range map[string]m{
+		"stay for ever":  {"id": nas, "services": []string{"tcp/22"}, "until": "never"},
+		"no such device": {"id": "x", "services": []string{"tcp/22"}, "until": "7d"},
+		"within a year":  {"id": nas, "services": []string{"tcp/22"}, "until": "800d"},
+		"break a check":  {"id": nas, "services": []string{"tcp"}, "until": "7d"},
+	} {
+		if e := n.call("share", in, nil); !strings.Contains(e, want) {
+			t.Errorf("%v: %q, want %q", in, e, want)
+		}
+	}
+	var v struct{ Link string }
+	n.must("share", m{"id": nas, "services": []string{"tcp/22", "icmp"}, "until": "7d"}, &v)
+	s = state{}
+	n.must("state", m{}, &s)
+	if len(s.Invites) != 1 || s.Invites[0].Guest != "tcp/22, icmp on nas" {
+		t.Fatalf("%+v", s.Invites)
+	}
+	l, err := link.Parse(v.Link)
+	n.ok(err)
+	_, err = node.Join(n.Context(), node.Dir(n.TempDir()), l, "visitor", -1, nil, nil)
+	n.ok(err)
+	s = state{}
+	n.must("state", m{}, &s)
+	g := s.Devices[len(s.Devices)-1]
+	if g.Name != "visitor" || g.Guest != "tcp/22, icmp on nas" || g.Expires.IsZero() || len(s.Invites) != 0 {
+		t.Fatalf("%+v %+v", g, s.Invites)
+	}
+	// The widest rule gives it nothing more and opens nothing on it.
+	for _, a := range s.Access {
+		if a.From == "visitor" && a != (webAccess{"visitor", "nas", "tcp/22, icmp"}) || a.To == "visitor" {
+			t.Errorf("%+v", a)
+		}
+	}
+	if e := n.call("policy-check", m{"text": "allow visitor -> laptop: any"}, nil); !strings.Contains(e, "is a guest") {
+		t.Errorf("a rule for a guest: %q", e)
+	}
+	if e := n.call("groups", m{"id": g.ID, "groups": []string{"admins"}}, nil); !strings.Contains(e, "cannot be in a group") {
+		t.Errorf("a guest in a group: %q", e)
+	}
+	if e := n.call("expiry", m{"id": g.ID, "when": "never"}, nil); !strings.Contains(e, "must expire") {
+		t.Errorf("a guest for ever: %q", e)
+	}
+	n.must("revoke", m{"id": g.ID}, nil)
+}
+
+// A locked admin key file does not hold the key, and the right passphrase
+// still signs.
+func TestAdminKeyPassphrase(t *testing.T) {
+	n := newTestNet(t)
+	dir, err := adminDir()
+	n.ok(err)
+	var plain adminState
+	n.ok(dir.Load(adminFile, &plain))
+	answers := []string{}
+	asked := 0
+	old := askPassphrase
+	askPassphrase = func(string) (string, error) {
+		asked++
+		if len(answers) == 0 {
+			return "", errors.New("asked once too often")
+		}
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}
+	t.Cleanup(func() { askPassphrase = old })
+
+	answers = []string{"short", "short"}
+	if err := dispatch(t.Context(), "admin", []string{"lock"}); err == nil || !strings.Contains(err.Error(), "at least") {
+		t.Fatalf("a short passphrase: %v", err)
+	}
+	answers = []string{"correct horse battery", "correct horse batterx"}
+	if err := dispatch(t.Context(), "admin", []string{"lock"}); err == nil || !strings.Contains(err.Error(), "not the same") {
+		t.Fatalf("a mistyped passphrase: %v", err)
+	}
+	answers = []string{"correct horse battery", "correct horse battery"}
+	n.ok(dispatch(t.Context(), "admin", []string{"lock"}))
+	raw, err := os.ReadFile(filepath.Join(string(dir), adminFile))
+	n.ok(err)
+	var locked adminState
+	n.ok(json.Unmarshal(raw, &locked))
+	seed, _ := json.Marshal(plain.Seed)
+	if locked.Seed != nil || locked.Sealed == nil || strings.Contains(string(raw), strings.Trim(string(seed), `"`)) {
+		t.Fatalf("the key is still in the file: %s", raw)
+	}
+	if err := dispatch(t.Context(), "admin", []string{"lock"}); err == nil {
+		t.Error("locked twice")
+	}
+	// A command that read the file before it was locked must not write the
+	// key back when it records something else.
+	early := &session{adminState: plain, dir: dir}
+	n.ok(early.remember(plain.Recovery))
+	n.ok(dir.Load(adminFile, &locked))
+	if locked.Seed != nil || locked.Sealed == nil {
+		t.Fatal("recording the kit took the passphrase away")
+	}
+
+	// Wrong three times is refused. Right once is enough for the process.
+	answers = []string{"a", "b", "c"}
+	if e := n.call("state", m{}, nil); !strings.Contains(e, "not the passphrase") {
+		t.Fatalf("opened with a wrong passphrase: %q", e)
+	}
+	answers, asked = []string{"wrong", "correct horse battery"}, 0
+	var s struct{ Kit webKit }
+	n.must("state", m{}, &s)
+	n.must("invite", m{"uses": 1, "hours": 1, "groups": []string{}}, nil)
+	if asked != 2 || !s.Kit.Locked {
+		t.Errorf("asked %d times, locked %v", asked, s.Kit.Locked)
+	}
+	// A sealed key does not open as the key of another network.
+	if _, err := locked.Sealed.open("correct horse battery", trust.Hash{1}); err == nil {
+		t.Error("a key moved to another network")
+	}
+	n.ok(dispatch(t.Context(), "admin", []string{"unlock"}))
+	var back adminState
+	n.ok(dir.Load(adminFile, &back))
+	if !bytes.Equal(back.Seed, plain.Seed) || back.Sealed != nil || back.Recovery != plain.Recovery {
+		t.Errorf("unlocking changed the key")
 	}
 }

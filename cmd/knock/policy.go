@@ -103,8 +103,22 @@ func policyCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 			return showPolicy(ctx)
 		case len(args) == 2 && (args[0] == "check" || args[0] == "apply"):
 			return changePolicy(ctx, args[1], args[0] == "apply", *yes)
+		case len(args) >= 1 && len(args) <= 2 && args[0] == "template":
+			for _, t := range policy.Templates {
+				if len(args) == 1 {
+					fmt.Printf("%-9s %s. %s\n", t.ID, t.Name, t.About)
+				} else if t.ID == args[1] {
+					fmt.Print(t.Text)
+					return nil
+				}
+			}
+			if len(args) == 2 {
+				return fmt.Errorf("no template is named %q; see 'knock policy template'", args[1])
+			}
+			fmt.Fprintln(os.Stderr, "\nSave one to a file with 'knock policy template home > rules.txt', put your devices in its groups\nwith 'knock group', then run 'knock policy apply rules.txt'.")
+			return nil
 		}
-		return errors.New("use 'knock policy show', 'knock policy check <file>' or 'knock policy apply <file>'")
+		return errors.New("use 'knock policy show', 'knock policy template', 'knock policy check <file>' or 'knock policy apply <file>'")
 	}
 }
 
@@ -113,7 +127,7 @@ func showPolicy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if p := s.log.Policy(); p != nil && len(p.Rules) > 0 {
+	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks) > 0 {
 		fmt.Print(policy.Format(p, s.log.Devices(), s.log.Routes()))
 		return nil
 	}
@@ -129,7 +143,7 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 		if apply && !yes {
 			return errors.New("add --yes to apply a policy from standard input")
 		}
-		text, err = io.ReadAll(os.Stdin)
+		text, err = io.ReadAll(stdin)
 	} else {
 		text, err = os.ReadFile(file)
 	}
@@ -151,8 +165,20 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	after := before
 	after.Policy = &p
 	printChanges(policy.Diff(before, after))
+	failed := 0
+	for _, r := range policy.Checks(withInvites(after, s.log)) {
+		if r.OK {
+			fmt.Println("Holds: ", r.Text)
+		} else {
+			failed++
+			fmt.Printf("BROKEN: %s\n        %s\n", r.Text, r.Why)
+		}
+	}
 	if !apply {
 		return nil
+	}
+	if failed > 0 {
+		return errors.New("a check does not hold, so this policy cannot be applied; change the rules or the check")
 	}
 	if !yes {
 		if err := confirm("\nApply this policy?"); err != nil {

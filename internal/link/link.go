@@ -15,14 +15,17 @@ const (
 	Claim  = "claim"  // secret: takes ownership of a new server
 	Invite = "invite" // secret: enrolls a device without approval
 	Join   = "join"   // public: requests approval
+	// Recover is secret and the most powerful of them: it holds an owner's
+	// key, for a computer that takes over when the admin's own is lost.
+	Recover = "recover"
 )
 
 // Link locates the servers and pins their keys.
 type Link struct {
 	Kind    string
 	Servers []trust.Server // any of them will do
-	Network trust.Hash     // Invite and Join
-	Secret  trust.Key      // claim code, or Ed25519 seed of the invite key
+	Network trust.Hash     // all but Claim
+	Secret  trust.Key      // claim code, or Ed25519 seed of the invite or owner key
 	// SignIn is the log entry that says how people sign in, for Join. A new
 	// device cannot tell whether the server gives it an outdated one.
 	SignIn trust.Hash
@@ -54,7 +57,7 @@ func Parse(s string) (l Link, err error) {
 		return l, bad
 	}
 	l.Kind = p[1]
-	want := map[string]int{Claim: 4, Join: 4, Invite: 5}[l.Kind]
+	want := map[string]int{Claim: 4, Join: 4, Invite: 5, Recover: 5}[l.Kind]
 	if l.Kind == Join && len(p) == 5 {
 		want = 5
 	}
