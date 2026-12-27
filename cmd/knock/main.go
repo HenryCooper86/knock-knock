@@ -41,6 +41,8 @@ Admin commands (run as yourself; the admin key stays on this computer):
   knock server remove <address>
 
   knock dashboard [--port N] [--no-open]     manage all of this in your browser
+  knock canvas [--port N] [--no-open]        draw the network, also before one exists: devices, groups
+                                             and who may open what; then build it step by step
 
 When the admin computer is lost or stolen:
   knock recovery-kit                         make a second owner key to keep offline; 'knock create'
@@ -109,7 +111,7 @@ var commands = map[string]command{
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke}, "expire": {2, expire},
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor},
 }
 

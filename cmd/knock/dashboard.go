@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,10 +34,27 @@ var webFiles embed.FS
 // The dashboard runs on the admin's computer rather than the server. A page
 // served by the server could be changed to steal the admin key.
 func dashboard(ctx context.Context, fset *flag.FlagSet) func([]string) error {
+	return dashboardAt(ctx, fset, "overview")
+}
+
+// canvas is the dashboard, opened where a network is drawn.
+func canvas(ctx context.Context, fset *flag.FlagSet) func([]string) error {
+	return dashboardAt(ctx, fset, "canvas")
+}
+
+// notYet reports whether err only says that no network was made here so far.
+// Then there is nothing to manage, but a network can be planned.
+func notYet(err error) bool {
+	return errors.As(err, new(noNetwork)) || errors.Is(err, errUnfinished)
+}
+
+func dashboardAt(ctx context.Context, fset *flag.FlagSet, start string) func([]string) error {
 	port := fset.Int("port", 0, "local port (default: any free one)")
 	noOpen := fset.Bool("no-open", false, "print the address instead of opening a browser")
 	return func([]string) error {
-		if s, err := open(ctx); err != nil {
+		if s, err := open(ctx); notYet(err) {
+			fmt.Print("No network was created on this computer yet. The page opens on the canvas, where you can\ndraw one first and then build it step by step.\n\n")
+		} else if err != nil {
 			return err
 		} else {
 			s.client.Close()
@@ -45,7 +63,7 @@ func dashboard(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		d := &dash{host: ln.Addr().String(), token: rand.Text()}
+		d := &dash{host: ln.Addr().String(), token: rand.Text(), start: start}
 		srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		stop := context.AfterFunc(ctx, func() { srv.Close() })
 		defer stop()
@@ -72,8 +90,9 @@ func dashboard(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 type dash struct {
 	host  string // the only address requests may be for
 	token string
+	start string // the section a new page opens on
 
-	mu       sync.Mutex
+	mu       sync.Mutex     // also held to read or write the plan
 	verifier *oidc.Verifier // keeps the provider's keys
 }
 
@@ -101,8 +120,11 @@ func (d *dash) handler() http.Handler {
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
 		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
+		"groups-check": checkGroupChange, "plan": d.planGet, "plan-save": d.planSave, "plan-try": planTry,
 	} {
-		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, a) })
+		// What the canvas needs works before there is a network.
+		planning := slices.Contains([]string{"state", "plan", "plan-save", "plan-try"}, path)
+		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, a, planning) })
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Checking Host stops other websites from reaching the dashboard by
@@ -122,7 +144,9 @@ func (d *dash) handler() http.Handler {
 	})
 }
 
-func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action) {
+// serve runs a for the page. With planning, a also runs while no network was
+// made on this computer, and then gets no session.
+func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action, planning bool) {
 	reply := func(status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -141,8 +165,13 @@ func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action) {
 		return
 	}
 	s, err := open(r.Context())
+	if planning && notYet(err) {
+		s, err = nil, nil
+	}
 	if err == nil {
-		defer s.client.Close()
+		if s != nil {
+			defer s.client.Close()
+		}
 		var out any
 		if out, err = a(r.Context(), s, body); err == nil {
 			reply(http.StatusOK, out)
@@ -175,8 +204,10 @@ type (
 		Owner  string    `json:"owner,omitempty"`
 		Groups []string  `json:"groups"`
 		Added  time.Time `json:"added"`
-		// Guest says all a device from outside may do, such as "tcp/22 on nas".
-		Guest string `json:"guest,omitempty"`
+		// Guest says all a device from outside may do, such as "tcp/22 on nas",
+		// and GuestOf names the device it may do it on.
+		Guest   string `json:"guest,omitempty"`
+		GuestOf string `json:"guest_of,omitempty"`
 		// Key is the WireGuard key, and Endpoints are the addresses the device
 		// last said it can be reached at.
 		Key       string   `json:"key"`
@@ -216,6 +247,7 @@ type (
 		Expires time.Time `json:"expires"`
 		Groups  []string  `json:"groups"`
 		Guest   string    `json:"guest,omitempty"` // what the guest it admits may do
+		GuestOf string    `json:"guest_of,omitempty"`
 		// DevicesExpire is when the devices it admits expire.
 		DevicesExpire time.Time `json:"devices_expire,omitzero"`
 	}
@@ -397,36 +429,67 @@ const onlineFor = 150 * time.Second
 // gridMax is the most devices for which all access is listed at once.
 const gridMax = 30
 
+// webState is everything the page shows.
+type webState struct {
+	// Planning says that no network was made on this computer yet. Only the
+	// canvas works then, and Problem says what stands in the way, if anything.
+	Planning bool   `json:"planning"`
+	Problem  string `json:"problem,omitempty"`
+	Start    string `json:"start"` // the section a new page opens on
+
+	Network   string            `json:"network"`
+	ID        string            `json:"id"`      // of the network: the hash of its first entry
+	Entries   int               `json:"entries"` // signed changes so far
+	Head      string            `json:"head"`
+	Admin     string            `json:"admin"`  // this computer's admin key, public half
+	Advice    string            `json:"advice"` // what the servers can survive
+	Me        webAdmin          `json:"me"`
+	Admins    []webAdmin        `json:"admins"`
+	TwoPerson []string          `json:"two_person"` // kinds of change that need two admins
+	Kinds     []string          `json:"kinds"`      // every kind there is
+	Proposals []webProposal     `json:"proposals"`
+	Range     string            `json:"range"`
+	Servers   []webServer       `json:"servers"`
+	JoinLink  string            `json:"join_link"`
+	Devices   []webDevice       `json:"devices"`
+	Routes    []webRoute        `json:"routes"`
+	DNS       []webDNS          `json:"dns"`
+	Invites   []webInvite       `json:"invites"`
+	Waiting   []webWaiting      `json:"waiting"`
+	SignIn    string            `json:"sign_in,omitempty"`
+	Policy    string            `json:"policy"`
+	Rules     int               `json:"rules"`
+	Checks    []webCheck        `json:"checks"`
+	Kit       webKit            `json:"kit"`
+	Templates []policy.Template `json:"templates"`
+	Access    []webAccess       `json:"access"` // null if there are too many devices
+}
+
+// planning is the state of a network that exists only as a drawing.
+func (d *dash) planning() (any, error) {
+	out := webState{Planning: true, Start: "canvas", Me: webAdmin{Name: "you", Role: "owner", Groups: []string{}}, Admins: []webAdmin{}, TwoPerson: []string{}, Kinds: trust.Kinds, Proposals: []webProposal{},
+		Servers: []webServer{}, Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example, Checks: []webCheck{}, Templates: policy.Templates, Access: []webAccess{}}
+	dir, err := adminDir()
+	if err != nil {
+		return nil, err
+	}
+	// A key without a network: 'knock create' was interrupted.
+	if dir.Load(adminFile, new(adminState)) == nil {
+		out.Problem = errUnfinished.Error()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, err := loadPlan(dir)
+	out.Network = p.Name
+	return out, err
+}
+
 func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
-	out := struct {
-		Network   string            `json:"network"`
-		ID        string            `json:"id"`      // of the network: the hash of its first entry
-		Entries   int               `json:"entries"` // signed changes so far
-		Head      string            `json:"head"`
-		Admin     string            `json:"admin"`  // this computer's admin key, public half
-		Advice    string            `json:"advice"` // what the servers can survive
-		Me        webAdmin          `json:"me"`
-		Admins    []webAdmin        `json:"admins"`
-		TwoPerson []string          `json:"two_person"` // kinds of change that need two admins
-		Kinds     []string          `json:"kinds"`      // every kind there is
-		Proposals []webProposal     `json:"proposals"`
-		Range     string            `json:"range"`
-		Servers   []webServer       `json:"servers"`
-		JoinLink  string            `json:"join_link"`
-		Devices   []webDevice       `json:"devices"`
-		Routes    []webRoute        `json:"routes"`
-		DNS       []webDNS          `json:"dns"`
-		Invites   []webInvite       `json:"invites"`
-		Waiting   []webWaiting      `json:"waiting"`
-		SignIn    string            `json:"sign_in,omitempty"`
-		Policy    string            `json:"policy"`
-		Rules     int               `json:"rules"`
-		Checks    []webCheck        `json:"checks"`
-		Kit       webKit            `json:"kit"`
-		Templates []policy.Template `json:"templates"`
-		Access    []webAccess       `json:"access"` // null if there are too many devices
-	}{
-		Network: s.log.Name(), ID: s.Network.String(), Admin: trust.PublicKey(s.key).String(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
+	if s == nil {
+		return d.planning()
+	}
+	out := webState{
+		Start: d.start, Network: s.log.Name(), ID: s.Network.String(), Admin: trust.PublicKey(s.key).String(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
 		Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
 	if c, _ := s.log.SignIn(); c.Issuer != "" {
@@ -488,7 +551,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		}
 	}
 	for _, x := range s.log.Devices() {
-		w := webDevice{ID: x.Identity.String(), Name: x.Name, IP: x.IP.String(), Owner: x.Owner, Groups: x.Groups, Added: x.Added, Key: x.WireGuard.String(), Endpoints: []string{}, Expires: x.Expires, Expired: x.Expired(time.Now()), Guest: guestText(s.log, x.Guest)}
+		w := webDevice{ID: x.Identity.String(), Name: x.Name, IP: x.IP.String(), Owner: x.Owner, Groups: x.Groups, Added: x.Added, Key: x.WireGuard.String(), Endpoints: []string{}, Expires: x.Expires, Expired: x.Expired(time.Now()), Guest: guestText(s.log, x.Guest), GuestOf: guestOf(s.log, x.Guest)}
 		if a, ok := seen[x.Identity]; ok {
 			for _, e := range a.Endpoints {
 				w.Endpoints = append(w.Endpoints, e.String())
@@ -517,7 +580,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	}
 	for _, i := range s.log.Invites() {
 		if i.Live(time.Now()) {
-			w := webInvite{ID: inviteID(i.Key), Used: i.Used, Uses: i.Uses, Expires: time.Unix(i.Expires, 0), Groups: i.Groups, Guest: guestText(s.log, i.Guest)}
+			w := webInvite{ID: inviteID(i.Key), Used: i.Used, Uses: i.Uses, Expires: time.Unix(i.Expires, 0), Groups: i.Groups, Guest: guestText(s.log, i.Guest), GuestOf: guestOf(s.log, i.Guest)}
 			if i.DevicesExpire != 0 {
 				w.DevicesExpire = time.Unix(i.DevicesExpire, 0)
 			}
@@ -726,12 +789,29 @@ func changeGroups(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
 		ID     trust.Key
 		Groups []string
+		// Confirmed is the preview that was shown, if one was: then exactly
+		// that is signed, or nothing.
+		Confirmed string
 	}](body)
 	if err != nil {
 		return nil, err
 	}
+	changed := errors.New("the network changed since you looked at this; look again")
+	head := s.log.Head()
+	if in.Confirmed != "" {
+		if now, err := previewGroups(s, in.ID, in.Groups); err != nil {
+			return nil, err
+		} else if now.ID != in.Confirmed {
+			return nil, changed
+		}
+	}
 	before := policy.ViewOf(s.log)
-	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetGroups(s.key, in.ID, in.Groups) }); err != nil {
+	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		if in.Confirmed != "" && l.Head() != head {
+			return trust.Signed{}, changed
+		}
+		return l.SignSetGroups(s.key, in.ID, in.Groups)
+	}); err != nil {
 		return nil, err
 	}
 	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
@@ -774,7 +854,9 @@ func newInvite(ctx context.Context, s *session, body []byte) (any, error) {
 		return nil, errors.New("an invite can last from 1 hour to 1 year")
 	}
 	l, until, err := s.invite(ctx, in.Uses, time.Duration(in.Hours)*time.Hour, end, in.Groups)
-	return map[string]any{"link": l.String(), "until": until}, err
+	// The id is how the list of invites names this one. It is not a secret.
+	id := inviteID(trust.PublicKey(ed25519.NewKeyFromSeed(l.Secret[:])))
+	return map[string]any{"link": l.String(), "until": until, "id": id}, err
 }
 
 // shareDevice makes the link for a guest of one device.

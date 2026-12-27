@@ -8,14 +8,25 @@ type Template struct {
 	About  string   `json:"about"`
 	Groups []string `json:"groups"` // the groups to put devices in afterwards
 	Text   string   `json:"text"`
+	// Devices are what such a network usually has. They give a drawing
+	// something to start from, and are no part of the rules.
+	Devices []Sample `json:"devices"`
+}
+
+// Sample is a device as a drawing shows it: a name, a group and a picture.
+type Sample struct {
+	Name  string `json:"name"`
+	Group string `json:"group"`
+	Look  string `json:"look"`
 }
 
 // Templates are the starting points offered to a new network.
 var Templates = []Template{
 	{
 		ID: "home", Name: "A family at home",
-		About:  "Family devices reach each other and the shared things. A visitor's device reaches the shared things only.",
-		Groups: []string{"family", "shared", "guests"},
+		About:   "Family devices reach each other and the shared things. A visitor's device reaches the shared things only.",
+		Groups:  []string{"family", "shared", "guests"},
+		Devices: []Sample{{"laptop", "family", "laptop"}, {"phone", "family", "phone"}, {"nas", "shared", "storage"}, {"tv", "shared", "tv"}},
 		Text: `# A family at home. Put each device in one group:
 #   family   the family's own laptops and phones
 #   shared   the printer, the NAS, the TV
@@ -31,8 +42,9 @@ check not @shared -> @family
 	},
 	{
 		ID: "office", Name: "An office with guests",
-		About:  "Staff use the servers and printers, the IT people look after every device, and guests can print.",
-		Groups: []string{"staff", "it", "servers", "printers", "guests"},
+		About:   "Staff use the servers and printers, the IT people look after every device, and guests can print.",
+		Groups:  []string{"staff", "it", "servers", "printers", "guests"},
+		Devices: []Sample{{"desk-1", "staff", "computer"}, {"desk-2", "staff", "laptop"}, {"it-laptop", "it", "laptop"}, {"files", "servers", "storage"}, {"intranet", "servers", "server"}, {"print-server", "printers", "printer"}},
 		Text: `# An office with guests. Put each device in a group:
 #   staff     people's laptops and phones
 #   it        the laptops of the people who look after the rest
@@ -51,8 +63,9 @@ check not @printers -> @servers
 	},
 	{
 		ID: "servers", Name: "Servers only",
-		About:  "Admins log in to the servers, the servers reach the database, and nothing reaches an admin's laptop.",
-		Groups: []string{"admins", "servers", "db", "monitoring"},
+		About:   "Admins log in to the servers, the servers reach the database, and nothing reaches an admin's laptop.",
+		Groups:  []string{"admins", "servers", "db", "monitoring"},
+		Devices: []Sample{{"admin-laptop", "admins", "laptop"}, {"app-1", "servers", "server"}, {"app-2", "servers", "server"}, {"db-1", "db", "storage"}, {"metrics", "monitoring", "server"}},
 		Text: `# Servers only. Put each device in a group:
 #   admins       the laptops of the people who run the servers
 #   servers      application servers

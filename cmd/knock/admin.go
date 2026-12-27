@@ -60,6 +60,14 @@ func adminDir() (node.Dir, error) {
 	return node.Dir(filepath.Join(d, "knock-knock")), err
 }
 
+// noNetwork means that this computer holds no admin key: no network was
+// created here, and none was recovered.
+type noNetwork struct{ dir node.Dir }
+
+func (e noNetwork) Error() string {
+	return fmt.Sprintf("no admin key in %s; run this on the computer where you ran 'knock create'", e.dir)
+}
+
 // open loads the admin key and brings the log up to date.
 func open(ctx context.Context) (*session, error) {
 	dir, err := adminDir()
@@ -68,7 +76,7 @@ func open(ctx context.Context) (*session, error) {
 	}
 	s := &session{dir: dir}
 	if err := dir.Load(adminFile, &s.adminState); errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no admin key in %s; run this on the computer where you ran 'knock create'", dir)
+		return nil, noNetwork{dir}
 	} else if err != nil {
 		return nil, err
 	}
@@ -496,6 +504,15 @@ func shareCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		fmt.Printf("On their device they run 'sudo knock join <link>' and 'sudo knock up'.\nIt can open %s on %s until %s and nothing else. Nothing here can open anything on it.\nIt does see the names and addresses of the devices in this network.\n", args[1], to.Name, until.Format("2 Jan 2006 15:04"))
 		return nil
 	}
+}
+
+// guestOf names the device that a guest may open something on, or returns "".
+func guestOf(l *trust.Log, g *trust.Guest) string {
+	if g == nil {
+		return ""
+	}
+	to, _ := l.Device(g.To)
+	return to.Name
 }
 
 // guestText says what a guest may do, such as "tcp/22 on nas", or returns "".
