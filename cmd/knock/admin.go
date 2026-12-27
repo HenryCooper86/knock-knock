@@ -12,6 +12,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -34,7 +37,11 @@ type adminState struct {
 	Server    string     `json:"server"`
 	ServerKey trust.Key  `json:"server_key"`
 	Network   trust.Hash `json:"network"`
-	Seed      []byte     `json:"seed"`
+	// Seed is the key itself, or Sealed is: the key behind a passphrase.
+	Seed   []byte  `json:"seed,omitempty"`
+	Sealed *sealed `json:"sealed,omitempty"`
+	// Recovery is the public half of the key in the recovery kit made here.
+	Recovery trust.Key `json:"recovery,omitzero"`
 }
 
 type session struct {
@@ -65,10 +72,11 @@ func open(ctx context.Context) (*session, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if len(s.Seed) != ed25519.SeedSize {
-		return nil, errors.New("admin key file is damaged")
+	seed, err := s.adminState.seed()
+	if err != nil {
+		return nil, err
 	}
-	s.key = ed25519.NewKeyFromSeed(s.Seed)
+	s.key = ed25519.NewKeyFromSeed(seed)
 	var saved []trust.Signed
 	if err := dir.Load(adminLog, &saved); err == nil {
 		if s.log, err = trust.Load(s.Network, saved); err != nil {
@@ -87,7 +95,16 @@ func open(ctx context.Context) (*session, error) {
 		if s.log == nil && api.IsStatus(err, 404) {
 			return nil, errUnfinished
 		}
+		if s.log != nil && api.IsStatus(err, 403) {
+			return nil, errors.New("the servers no longer accept this computer's admin key; an owner may have removed it")
+		}
+		if s.log == nil && api.IsStatus(err, 403) {
+			return nil, fmt.Errorf("the network does not know this computer's admin key yet. Ask an owner to run:\n\n    knock admin add %s <your name>", trust.PublicKey(s.key))
+		}
 		return nil, err
+	}
+	if !s.log.IsAdmin(trust.PublicKey(s.key)) {
+		return nil, errors.New("this computer's admin key was removed from the network by an owner")
 	}
 	return s, nil
 }
@@ -147,10 +164,77 @@ func (s *session) submit(ctx context.Context, sign func(*trust.Log) (trust.Signe
 	if err := s.merge(); err != nil {
 		return err
 	}
-	if err := node.Submit(ctx, s.client, s.Network, s.log, sign); err != nil {
+	var proposed *trust.Hash
+	if err := node.Submit(ctx, s.client, s.Network, s.log, func(l *trust.Log) (trust.Signed, error) {
+		e, err := sign(l)
+		if err == nil {
+			err = keepsChecks(l, e)
+		}
+		if proposed = nil; err == nil && trust.Proposed(e) {
+			h := trust.EntryHash(e)
+			proposed = &h
+		}
+		return e, err
+	}); err != nil {
 		return err
 	}
-	return s.merge()
+	if err := s.merge(); err != nil {
+		return err
+	}
+	// Callers go on to say that the change was made. It was not.
+	if proposed != nil {
+		return &waiting{*proposed}
+	}
+	return nil
+}
+
+// keepsChecks refuses to send an entry that would break a check in the rules.
+// Every change an admin signs passes here, also a proposal and the second
+// signature that makes one happen.
+func keepsChecks(l *trust.Log, e trust.Signed) error {
+	next, err := trust.Load(l.ID(), l.Since(0))
+	if err != nil {
+		return err
+	}
+	if next.Append(e) != nil {
+		return nil // the servers will say what is wrong with it
+	}
+	if p, ok := next.Proposal(trust.EntryHash(e)); ok {
+		if next, err = next.After(p); err != nil {
+			return err
+		}
+	}
+	broken := policy.Broken(withInvites(policy.ViewOf(l), l), withInvites(policy.ViewOf(next), next))
+	if len(broken) == 0 {
+		return nil
+	}
+	var why []string
+	for _, r := range broken {
+		why = append(why, fmt.Sprintf("%s (%s)", r.Why, r.Text))
+	}
+	what := "a check"
+	if len(broken) > 1 {
+		what = "checks"
+	}
+	return fmt.Errorf("this would break %s in the rules: %s. Change the rules or the check first", what, strings.Join(why, "; "))
+}
+
+// withInvites adds to v the devices that the usable invites of l could still
+// let in. They join with an invite's signature, which no admin sees, so the
+// checks have to count them when the invite is made and for as long as it
+// works.
+func withInvites(v policy.View, l *trust.Log) policy.View {
+	v.Devices = slices.Clone(v.Devices)
+	for _, i := range l.Invites() {
+		if i.Live(time.Now()) {
+			d := trust.Device{Name: "a device from invite " + inviteID(i.Key), Identity: i.Key, Groups: i.Groups, Guest: i.Guest}
+			if i.DevicesExpire != 0 {
+				d.Expires = time.Unix(i.DevicesExpire, 0)
+			}
+			v.Devices = append(v.Devices, d)
+		}
+	}
+	return v
 }
 
 func (s *session) link(kind string, secret trust.Key) link.Link {
@@ -164,6 +248,7 @@ func (s *session) link(kind string, secret trust.Key) link.Link {
 func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 	name := fset.String("name", "home", "network name")
 	cidr := fset.String("range", "100.80.0.0/16", "IPv4 range for device addresses; must not overlap your other networks")
+	noKit := fset.Bool("no-recovery-kit", false, "do not make a second owner key to keep offline")
 	return func(args []string) error {
 		raw, err := readSecret(args[0])
 		if err != nil {
@@ -193,12 +278,17 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		// from an interrupted create only if the server says it is unclaimed.
 		var old adminState
 		if err := dir.Load(adminFile, &old); err == nil {
-			if len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Servers[0].Key {
+			if old.Sealed != nil || len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Servers[0].Key {
 				return fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to manage another network", dir)
 			}
 			if _, err := open(ctx); err == nil {
 				return errors.New("you have already created this network")
 			} else if !errors.Is(err, errUnfinished) {
+				return err
+			}
+			// The server says that nobody claimed it, so a kit from the
+			// earlier try belongs to a network that was never made.
+			if err := os.Remove(filepath.Join(string(dir), kitFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -208,11 +298,28 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if old.Seed != nil {
 			key = ed25519.NewKeyFromSeed(old.Seed)
 		}
-		log, err := trust.Create(key, *name, prefix.Masked())
+		// The second key is an owner from the first entry on, so it can do
+		// everything the first can, also change the servers.
+		var spare ed25519.PrivateKey
+		var more []trust.Key
+		if !*noKit {
+			spare = trust.NewSigningKey()
+			more = []trust.Key{trust.PublicKey(spare)}
+		}
+		log, err := trust.Create(key, *name, prefix.Masked(), more...)
 		if err != nil {
 			return err
 		}
-		s := &session{adminState: adminState{l.Servers[0].Addr, l.Servers[0].Key, log.ID(), key.Seed()}, dir: dir, key: key, log: log}
+		s := &session{adminState: adminState{Server: l.Servers[0].Addr, ServerKey: l.Servers[0].Key, Network: log.ID(), Seed: key.Seed()}, dir: dir, key: key, log: log}
+		kit := ""
+		if spare != nil {
+			s.Recovery = more[0]
+			// Before the claim: a network whose spare key was never written
+			// down would have an owner nobody holds.
+			if kit, err = writeKit(dir, link.Link{Kind: link.Recover, Servers: l.Servers, Network: log.ID(), Secret: trust.Key(spare.Seed())}, log.Name(), "founder-2", true); err != nil {
+				return err
+			}
+		}
 		if s.client, err = api.NewClient(key, l.Servers...); err != nil {
 			return err
 		}
@@ -226,8 +333,13 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if err := dir.Save(adminLog, log.Since(0)); err != nil {
 			return err
 		}
-		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\nBack it up somewhere safe. Without it, nobody can add or remove devices.\n\nNext: run 'knock invite' and use the link on a device. Devices cannot reach\neach other until you apply a policy; see 'knock policy show'.\n",
-			log.Name(), log.Prefix(), filepath.Join(string(dir), adminFile))
+		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\n", log.Name(), log.Prefix(), filepath.Join(string(dir), adminFile))
+		if kit != "" {
+			fmt.Printf("\nYour recovery kit is in %s\nIt holds a second owner key, for the day this computer is lost or stolen.\nPrint it or move it to a USB stick, keep that somewhere safe, and delete the\nfile from this computer. Anyone who has it controls the network.\n", kit)
+		} else {
+			fmt.Println("Back it up somewhere safe. Without it, nobody can add or remove devices.")
+		}
+		fmt.Print("\nNext: run 'knock invite' and use the link on a device. Devices cannot reach\neach other until you apply a policy; see 'knock policy show'.\n")
 		return nil
 	}
 }
@@ -236,8 +348,13 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	uses := fs.Int("uses", 1, "how many devices can use the link")
 	expires := fs.Duration("expires", 24*time.Hour, "how long the link works")
 	groupList := fs.String("groups", "none", "groups for devices that use the link")
+	devices := fs.String("devices-expire", "never", "when its devices expire: 90d, 2027-01-10 or never")
 	return func([]string) error {
 		groups, err := parseGroups(*groupList)
+		if err != nil {
+			return err
+		}
+		end, err := parseWhen(*devices)
 		if err != nil {
 			return err
 		}
@@ -245,24 +362,156 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		l, until, err := s.invite(ctx, *uses, *expires, groups)
+		l, until, err := s.invite(ctx, *uses, *expires, end, groups)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "On the device, run 'sudo knock join -' and paste this link:\n\n")
 		fmt.Println(l)
 		fmt.Fprintf(os.Stderr, "\nKeep it private. It enrolls %d device(s) without approval until %s.\n", *uses, until.Format("2 Jan 15:04"))
+		if !end.IsZero() {
+			fmt.Fprintf(os.Stderr, "They expire on %s unless you renew them with 'knock expire'.\n", end.Format("2 Jan 2006 15:04"))
+		}
 		return nil
 	}
 }
 
-func (s *session) invite(ctx context.Context, uses int, last time.Duration, groups []string) (link.Link, time.Time, error) {
+// parseWhen reads when a device expires: never, a time from now such as 90d or
+// 12h, a day (the last one it works, in UTC) or an exact time.
+func parseWhen(s string) (time.Time, error) {
+	if s == "never" || s == "" {
+		return time.Time{}, nil
+	}
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		if days, err := strconv.Atoi(n); err == nil && days > 0 && days <= 3650 {
+			return time.Now().AddDate(0, 0, days), nil
+		}
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return time.Now().Add(d), nil
+	}
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t.AddDate(0, 0, 1), nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("%q is not a time; write 90d, 12h, 2027-01-10, 2027-01-10T15:00:00Z or never", s)
+}
+
+// expire sets when a device stops being a member, which also renews one.
+func expire(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+	return func(args []string) error {
+		when, err := parseWhen(args[1])
+		if err != nil {
+			return err
+		}
+		s, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		d, err := findDevice(s.log, args[0])
+		if err != nil {
+			return err
+		}
+		if err := s.setExpiry(ctx, d.Identity, when); err != nil {
+			return err
+		}
+		if when.IsZero() {
+			fmt.Printf("%s no longer expires.\n", d.Name)
+		} else {
+			fmt.Printf("%s expires on %s. Each device goes by its own clock.\n", d.Name, when.Format("2 Jan 2006 15:04"))
+		}
+		return nil
+	}
+}
+
+func (s *session) setExpiry(ctx context.Context, id trust.Key, when time.Time) error {
+	if !when.IsZero() && !when.After(time.Now()) {
+		return errors.New("that time has passed; to cut a device off now, remove it")
+	}
+	return s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetExpiry(s.key, id, when) })
+}
+
+func (s *session) invite(ctx context.Context, uses int, last time.Duration, devicesExpire time.Time, groups []string) (link.Link, time.Time, error) {
 	key := trust.NewSigningKey()
 	until := time.Now().Add(last)
-	err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
-		return l.SignInvite(s.key, trust.Invite{Key: trust.PublicKey(key), Uses: uses, Expires: until.Unix(), Groups: groups})
-	})
+	i := trust.Invite{Key: trust.PublicKey(key), Uses: uses, Expires: until.Unix(), Groups: groups}
+	if !devicesExpire.IsZero() {
+		if !devicesExpire.After(until) {
+			return link.Link{}, until, errors.New("devices must expire after the link itself stops working")
+		}
+		i.DevicesExpire = devicesExpire.Unix()
+	}
+	err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignInvite(s.key, i) })
 	return s.link(link.Invite, trust.Key(key.Seed())), until, err
+}
+
+// share makes a link that lets one device from outside open some services on
+// one device here, until a day that the link fixes.
+func (s *session) share(ctx context.Context, to trust.Device, allow []trust.Access, until time.Time) (link.Link, time.Time, error) {
+	key := trust.NewSigningKey()
+	use := time.Now().Add(24 * time.Hour)
+	if !until.After(use) {
+		use = time.Now().Add(until.Sub(time.Now()) / 2)
+	}
+	g := &trust.Guest{To: to.Identity, Allow: allow}
+	i := trust.Invite{Key: trust.PublicKey(key), Uses: 1, Expires: use.Unix(), DevicesExpire: until.Unix(), Guest: g}
+	// The checks in the rules are tried in submit, on the guest that could come.
+	err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignInvite(s.key, i) })
+	return s.link(link.Invite, trust.Key(key.Seed())), use, err
+}
+
+func shareCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	life := fs.String("for", "7d", "how long the guest may stay: 12h, 7d or a day such as 2027-01-10")
+	return func(args []string) error {
+		s, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		to, err := findDevice(s.log, args[0])
+		if err != nil {
+			return err
+		}
+		var allow []trust.Access
+		for _, w := range strings.Split(args[1], ",") {
+			a, err := trust.ParseAccess(strings.TrimSpace(w))
+			if err != nil {
+				return err
+			}
+			allow = append(allow, a)
+		}
+		until, err := parseWhen(*life)
+		if err != nil {
+			return err
+		}
+		if until.IsZero() {
+			return errors.New("a guest cannot stay for ever; say how long with --for")
+		}
+		l, use, err := s.share(ctx, to, allow, until)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Send this link to the person you are sharing %s with. It is a secret and works once, until %s:\n\n%s\n\n", to.Name, use.Format("2 Jan 15:04"), l)
+		fmt.Printf("On their device they run 'sudo knock join <link>' and 'sudo knock up'.\nIt can open %s on %s until %s and nothing else. Nothing here can open anything on it.\nIt does see the names and addresses of the devices in this network.\n", args[1], to.Name, until.Format("2 Jan 2006 15:04"))
+		return nil
+	}
+}
+
+// guestText says what a guest may do, such as "tcp/22 on nas", or returns "".
+func guestText(l *trust.Log, g *trust.Guest) string {
+	if g == nil {
+		return ""
+	}
+	var allow []string
+	for _, a := range g.Allow {
+		allow = append(allow, a.String())
+	}
+	to, ok := l.Device(g.To)
+	if !ok {
+		return "nothing: the device it was a guest of is gone"
+	}
+	return strings.Join(allow, ", ") + " on " + to.Name
 }
 
 func joinLink(ctx context.Context, _ *flag.FlagSet) func([]string) error {
@@ -317,8 +566,13 @@ func pending(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 
 func approve(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	groupList := fs.String("groups", "none", "groups for the device")
+	expires := fs.String("expires", "never", "when the device expires: 90d, 2027-01-10 or never")
 	return func(args []string) error {
 		groups, err := parseGroups(*groupList)
+		if err != nil {
+			return err
+		}
+		end, err := parseWhen(*expires)
 		if err != nil {
 			return err
 		}
@@ -326,7 +580,7 @@ func approve(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		d, note, err := s.approve(ctx, args[0], groups)
+		d, note, err := s.approve(ctx, args[0], groups, end)
 		if err != nil {
 			return err
 		}
@@ -340,7 +594,7 @@ func approve(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 
 // approve admits the waiting device that shows this code. The code is enough;
 // note says why a sign-in was not recorded.
-func (s *session) approve(ctx context.Context, code string, groups []string) (d trust.Device, note string, err error) {
+func (s *session) approve(ctx context.Context, code string, groups []string, expires time.Time) (d trust.Device, note string, err error) {
 	var none trust.Device
 	want := trust.NormalizeFingerprint(code)
 	if want == "" {
@@ -358,18 +612,23 @@ func (s *session) approve(ctx context.Context, code string, groups []string) (d 
 		if err != nil {
 			owner, note = "", fmt.Sprintf("Its owner is not recorded, because the sign-in could not be verified: %v.", err)
 		}
-		d, err := s.admit(ctx, r.Entry, owner, groups)
+		d, err := s.admit(ctx, r.Entry, owner, groups, expires)
 		return d, note, err
 	}
 	return none, "", errors.New("no waiting device shows that code; check it, and that the device is still waiting")
 }
 
-func (s *session) admit(ctx context.Context, r trust.Signed, owner string, groups []string) (trust.Device, error) {
+func (s *session) admit(ctx context.Context, r trust.Signed, owner string, groups []string, expires time.Time) (trust.Device, error) {
+	if !expires.IsZero() && !expires.After(time.Now()) {
+		return trust.Device{}, errors.New("the device would expire at once; choose a later time")
+	}
 	j, err := trust.OpenJoin(r, s.Network)
 	if err != nil {
 		return trust.Device{}, err
 	}
-	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignOwnedDevice(s.key, r, owner, groups...) }); err != nil {
+	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		return l.SignOwnedDevice(s.key, r, owner, expires, groups...)
+	}); err != nil {
 		return trust.Device{}, err
 	}
 	d, _ := s.log.Device(j.Identity)
@@ -383,9 +642,19 @@ func devices(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			return err
 		}
 		w := table()
-		fmt.Fprintln(w, "NAME\tADDRESS\tOWNER\tGROUPS\tADDED")
+		fmt.Fprintln(w, "NAME\tADDRESS\tOWNER\tGROUPS\tADDED\tEXPIRES")
 		for _, d := range s.log.Devices() {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.IP, cmp.Or(d.Owner, "-"), formatGroups(d.Groups), d.Added.Format("2006-01-02 15:04"))
+			expires := "never"
+			if d.Expired(time.Now()) {
+				expires = "EXPIRED " + d.Expires.Format("2006-01-02 15:04")
+			} else if !d.Expires.IsZero() {
+				expires = d.Expires.Format("2006-01-02 15:04")
+			}
+			groups := formatGroups(d.Groups)
+			if d.Guest != nil {
+				groups = "guest: " + guestText(s.log, d.Guest)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.Name, d.IP, cmp.Or(d.Owner, "-"), groups, d.Added.Format("2006-01-02 15:04"), expires)
 		}
 		return w.Flush()
 	}

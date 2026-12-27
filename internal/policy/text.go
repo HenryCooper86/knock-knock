@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"knock-knock/internal/trust"
 )
@@ -18,9 +19,18 @@ const Example = `# Nothing is allowed unless a line here allows it.
 #              where can also be a route name; * does not include routes
 # services     any, icmp, tcp, udp, tcp/22, udp/8000-8999
 # Separate several with commas. Text after # is a note.
+# A rule can end by itself:  ... : tcp/5432 until 2027-01-10
+# The day named is the last one it works, in UTC. A time works too: 2027-01-10T15:00Z
+#
+#
+# A check says what must stay true. No change that breaks one can be signed:
+#
+#   check <who> -> <where>: <services>     must be able to open them
+#   check not <who> -> <where>             must not be able to open anything
 #
 # allow @admins -> @servers: tcp/22, icmp   # administration
 # allow * -> dns: udp/53, tcp/53
+# check not @guests -> @servers
 `
 
 // Parse reads a policy file. Device names are resolved to keys.
@@ -28,7 +38,11 @@ const Example = `# Nothing is allowed unless a line here allows it.
 func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.Policy, warnings []string, err error) {
 	byName := map[string]trust.Key{}
 	groups := map[string]bool{}
+	guest := map[string]bool{}
 	for _, d := range devices {
+		if guest[d.Name] = d.Guest != nil; d.Guest != nil {
+			continue
+		}
 		byName[d.Name] = d.Identity
 		for _, g := range d.Groups {
 			groups[g] = true
@@ -49,14 +63,7 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 		bad := func(format string, a ...any) {
 			errs = append(errs, fmt.Errorf("line %d: %s", n, fmt.Sprintf(format, a...)))
 		}
-		body, ok := strings.CutPrefix(line, "allow ")
-		who, rest, ok2 := strings.Cut(body, "->")
-		where, services, ok3 := strings.Cut(rest, ":")
-		if !ok || !ok2 || !ok3 {
-			bad("expected 'allow <who> -> <where>: <services>'")
-			continue
-		}
-		r := trust.Rule{Note: strings.TrimSpace(note)}
+		var warned []string
 		subjects := func(s string, dest bool) (out []trust.Subject) {
 			for _, w := range strings.Split(s, ",") {
 				w = strings.TrimSpace(w)
@@ -67,7 +74,7 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 						continue
 					}
 					if x.Group != "" && !groups[x.Group] {
-						warnings = append(warnings, fmt.Sprintf("line %d: no device is in group %s yet", n, w))
+						warned = append(warned, fmt.Sprintf("line %d: no device is in group %s yet", n, w))
 					}
 				} else if k, ok := byName[w]; ok {
 					x.Device = k
@@ -79,6 +86,9 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 				} else if w == "" {
 					bad("a name is missing")
 					continue
+				} else if guest[w] {
+					bad("%q is a guest, and no rule applies to a guest; it has what it was given when it was let in", w)
+					continue
 				} else {
 					bad("there is no device or route named %q (write @%s for a group)", w, w)
 					continue
@@ -87,7 +97,66 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 			}
 			return
 		}
+		if body, ok := strings.CutPrefix(line, "check "); ok {
+			c := trust.Check{Note: strings.TrimSpace(note)}
+			body, c.Not = strings.CutPrefix(strings.TrimSpace(body), "not ")
+			who, rest, ok := strings.Cut(body, "->")
+			where, services, some := strings.Cut(rest, ":")
+			from, to := subjects(who, false), subjects(where, true)
+			switch {
+			case !ok:
+				bad("expected 'check [not] <who> -> <where>: <services>'")
+				continue
+			case len(from) != 1 || len(to) != 1:
+				if strings.Contains(who+where, ",") {
+					bad("a check names one device or group on each side; write one check for each")
+				}
+				continue
+			}
+			c.From, c.To = from[0], to[0]
+			for _, w := range strings.Split(services, ",") {
+				if !some {
+					break
+				}
+				a, err := trust.ParseAccess(strings.TrimSpace(w))
+				if err != nil {
+					bad("%v", err)
+					continue
+				}
+				c.Allow = append(c.Allow, a)
+			}
+			if !c.Not && len(c.Allow) == 0 {
+				bad("say what must be open, for example 'check %s -> %s: tcp/22'", strings.TrimSpace(who), strings.TrimSpace(where))
+				continue
+			}
+			// A mistyped group would make the check say nothing.
+			warnings = append(warnings, warned...)
+			p.Checks = append(p.Checks, c)
+			continue
+		}
+		warnings = append(warnings, warned...)
+		body, ok := strings.CutPrefix(line, "allow ")
+		who, rest, ok2 := strings.Cut(body, "->")
+		where, services, ok3 := strings.Cut(rest, ":")
+		if !ok || !ok2 || !ok3 {
+			bad("expected 'allow <who> -> <where>: <services>'")
+			continue
+		}
+		r := trust.Rule{Note: strings.TrimSpace(note)}
+		if s, end, ok := strings.Cut(services, " until "); ok {
+			services = s
+			if r.Until, err = parseUntil(strings.TrimSpace(end)); err != nil {
+				bad("%v", err)
+				err = nil
+				continue
+			}
+			if r.Ended(now()) {
+				warnings = append(warnings, fmt.Sprintf("line %d: this rule has already ended, so it allows nothing", n))
+			}
+		}
 		r.From, r.To = subjects(who, false), subjects(where, true)
+		warnings = append(warnings, warned...)
+		warned = nil
 		for _, w := range strings.Split(services, ",") {
 			a, err := trust.ParseAccess(strings.TrimSpace(w))
 			if err != nil {
@@ -106,34 +175,81 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 
 // FormatRule writes a rule as it would appear in a file.
 func FormatRule(r trust.Rule, devices []trust.Device) string {
-	subjects := func(ss []trust.Subject) string {
-		var out []string
-		for _, s := range ss {
-			t := s.String()
-			if s.Route != "" {
-				t = s.Route
-			}
-			if !s.Device.IsZero() {
-				t = "removed-device"
-				for _, d := range devices {
-					if d.Identity == s.Device {
-						t = d.Name
-					}
-				}
-			}
-			out = append(out, t)
-		}
-		return strings.Join(out, ", ")
-	}
+	subjects := func(ss []trust.Subject) string { return names(ss, devices) }
 	var allow []string
 	for _, a := range r.Allow {
 		allow = append(allow, a.String())
 	}
 	s := fmt.Sprintf("allow %s -> %s: %s", subjects(r.From), subjects(r.To), strings.Join(allow, ", "))
+	if r.Until != 0 {
+		s += " until " + formatUntil(r.Until)
+	}
 	if r.Note != "" {
 		s += "   # " + r.Note
 	}
 	return s
+}
+
+// FormatCheck writes a check as it would appear in a file.
+func FormatCheck(c trust.Check, devices []trust.Device) string {
+	s := "check "
+	if c.Not {
+		s += "not "
+	}
+	s += names([]trust.Subject{c.From}, devices) + " -> " + names([]trust.Subject{c.To}, devices)
+	var allow []string
+	for _, a := range c.Allow {
+		allow = append(allow, a.String())
+	}
+	if len(allow) > 0 {
+		s += ": " + strings.Join(allow, ", ")
+	}
+	if c.Note != "" {
+		s += "   # " + c.Note
+	}
+	return s
+}
+
+// names writes subjects as a file would: devices by the name they have now.
+func names(ss []trust.Subject, devices []trust.Device) string {
+	var out []string
+	for _, s := range ss {
+		t := s.String()
+		if s.Route != "" {
+			t = s.Route
+		}
+		if !s.Device.IsZero() {
+			t = "removed-device"
+			for _, d := range devices {
+				if d.Identity == s.Device {
+					t = d.Name
+				}
+			}
+		}
+		out = append(out, t)
+	}
+	return strings.Join(out, ", ")
+}
+
+// parseUntil reads a day, which is the last one a rule works, or an exact time.
+func parseUntil(s string) (int64, error) {
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		return t.AddDate(0, 0, 1).Unix(), nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04Z07:00"} {
+		if t, err := time.Parse(layout, s); err == nil && t.Unix() > 0 {
+			return t.Unix(), nil
+		}
+	}
+	return 0, fmt.Errorf("%q is not a date; write until 2027-01-10 or until 2027-01-10T15:00Z", s)
+}
+
+func formatUntil(unix int64) string {
+	t := time.Unix(unix, 0).UTC()
+	if t.Equal(t.Truncate(24 * time.Hour)) {
+		return t.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	return t.Format(time.RFC3339)
 }
 
 // Format writes a policy as a file that Parse accepts. Removed devices can never
@@ -158,6 +274,11 @@ func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) strin
 		if len(from) == 0 {
 			continue
 		}
+		if len(to) > 0 && r.Ended(now()) {
+			r.From, r.To = from, to
+			b.WriteString("# ended, delete this line: " + FormatRule(r, devices) + "\n")
+			continue
+		}
 		if len(to) > 0 {
 			r.From, r.To = from, to
 			b.WriteString(FormatRule(r, devices) + "\n")
@@ -165,6 +286,18 @@ func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) strin
 		if len(later) > 0 {
 			r.From, r.To = from, later
 			b.WriteString("# applies again if a route gets this name: " + FormatRule(r, devices) + "\n")
+		}
+	}
+	known := func(x trust.Subject) bool {
+		return x.Device.IsZero() || slices.ContainsFunc(devices, func(d trust.Device) bool { return d.Identity == x.Device })
+	}
+	for _, c := range checks(p) {
+		switch {
+		case !known(c.From) || !known(c.To):
+		case c.To.Route != "" && !slices.ContainsFunc(routes, func(r trust.Route) bool { return r.Name == c.To.Route }):
+			b.WriteString("# applies again if a route gets this name: " + FormatCheck(c, devices) + "\n")
+		default:
+			b.WriteString(FormatCheck(c, devices) + "\n")
 		}
 	}
 	return b.String()

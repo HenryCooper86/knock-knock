@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"knock-knock/internal/dns"
 	"knock-knock/internal/filter"
 	"knock-knock/internal/netif"
 	"knock-knock/internal/policy"
@@ -29,6 +30,12 @@ type System interface {
 	RemoveRoute(netip.Prefix) error
 	Forward([]netip.Prefix) error // none turns it off
 	SetNames([]netif.Name) error  // none removes them all
+	// UseExit sends what has no other route into the overlay, or stops that.
+	UseExit(bool) error
+	// SetDNS makes the system ask the forwarder at an address, or the zones'
+	// servers themselves, depending on the system. An invalid address and no
+	// zones undo it. It returns the servers the system used before.
+	SetDNS(netip.Addr, []netif.Zone) ([]netip.Addr, error)
 }
 
 // routing is where addresses lead, for keeping the tunnel out of itself.
@@ -54,6 +61,7 @@ func longest(ps []netip.Prefix, ip netip.Addr) int {
 type routeAccess struct {
 	rules []filter.Route
 	use   []trust.Route
+	exit  *trust.Route // the exit this device uses, if it may
 	serve []trust.Route
 	nets  map[trust.Key][]netip.Prefix // by the device that serves them
 	peers map[trust.Key]bool           // devices involved in any of these
@@ -61,21 +69,34 @@ type routeAccess struct {
 
 func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAccess {
 	r := routeAccess{nets: map[trust.Key][]netip.Prefix{}, peers: map[trust.Key]bool{}}
+	if self.Expired(time.Now()) {
+		return r
+	}
 	all, devices, p := a.log.Routes(), a.log.Devices(), a.log.Policy()
+	var never []filter.Route
 	for _, x := range all {
 		to := policy.RouteTarget(x, all)
 		if x.Via != self.Identity {
+			// Which exit this device uses, if any, is for whoever runs it to
+			// say. An admin's rule only permits it.
+			if x.Exit() && x.Name != a.opt.Exit {
+				continue
+			}
 			via, ok := a.log.Device(x.Via)
-			if may := policy.To(p, self, to); ok && !may.Empty() && !skip[via.IP] {
+			if may := policy.To(p, self, to); ok && !via.Expired(time.Now()) && !may.Empty() && !skip[via.IP] {
 				r.rules = append(r.rules, filter.Route{Name: x.Name, Prefix: x.Prefix, Peer: via.IP, Allow: may})
-				r.use = append(r.use, x)
+				if x.Exit() {
+					r.exit = &x
+				} else {
+					r.use = append(r.use, x)
+				}
 				r.nets[x.Via] = append(r.nets[x.Via], x.Prefix)
 				r.peers[x.Via] = true
 			}
 			continue
 		}
 		r.serve = append(r.serve, x)
-		if !a.opt.Router {
+		if !a.serves(x) {
 			continue // an admin cannot turn this device into a router
 		}
 		for _, d := range devices {
@@ -88,9 +109,62 @@ func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAc
 			if !may.Empty() {
 				r.peers[d.Identity] = true
 			}
+			if x.Exit() {
+				for _, n := range a.notInternet() {
+					never = append(never, filter.Route{Name: x.Name + " (not the internet)", Prefix: n, Peer: d.IP, Serve: true})
+				}
+			}
 		}
 	}
+	// Last, so that a real route to the same addresses decides instead.
+	r.rules = append(r.rules, never...)
 	return r
+}
+
+// serves reports whether this device agreed to forward for a route like x.
+func (a *Agent) serves(x trust.Route) bool {
+	if x.Exit() {
+		return a.opt.ExitNode
+	}
+	return a.opt.Router
+}
+
+// notInternet is what a rule for an exit does not open on the device that is
+// the exit: private addresses, the overlay, and the device itself.
+func (a *Agent) notInternet() []netip.Prefix {
+	out := append([]netip.Prefix{a.log.Prefix()}, netif.Private...)
+	for _, p := range localPrefixes() {
+		if p.Addr().Is4() {
+			out = append(out, netip.PrefixFrom(p.Addr(), 32))
+		}
+	}
+	return out
+}
+
+// exitWhyNot explains why the exit this device asked for is not in use.
+func (a *Agent) exitWhyNot(self trust.Device, r routeAccess) string {
+	if a.opt.Exit == "" || r.exit != nil {
+		return ""
+	}
+	blocked := "; until then nothing here reaches the internet, or start this device without --use-exit"
+	for _, x := range a.log.Routes() {
+		if x.Name != a.opt.Exit {
+			continue
+		}
+		via, _ := a.log.Device(x.Via)
+		switch {
+		case !x.Exit():
+			return fmt.Sprintf("%s is a network behind a device, not an exit%s", x.Name, blocked)
+		case x.Via == self.Identity:
+			return fmt.Sprintf("this device is %s itself%s", x.Name, blocked)
+		case via.Expired(time.Now()):
+			return fmt.Sprintf("%s, the device behind %s, has expired%s", via.Name, x.Name, blocked)
+		case self.Expired(time.Now()):
+			return "this device has expired" + blocked
+		}
+		return fmt.Sprintf("no rule lets this device use %s%s", x.Name, blocked)
+	}
+	return fmt.Sprintf("there is no exit named %s%s", a.opt.Exit, blocked)
 }
 
 // systemLoop keeps the operating system's routes, names and forwarding in line
@@ -100,7 +174,10 @@ func (a *Agent) systemLoop(ctx context.Context) error {
 	if a.opt.System == nil {
 		return nil
 	}
+	var s systemState
 	defer func() {
+		s.report("leaving the exit", a.opt.System.UseExit(false))
+		s.report("restoring DNS servers", s.setDNS(a, netip.Addr{}, nil, nil))
 		// Routes disappear with the interface.
 		if err := a.opt.System.Forward(nil); err != nil {
 			slog.Warn("turning off forwarding", "err", err)
@@ -109,7 +186,6 @@ func (a *Agent) systemLoop(ctx context.Context) error {
 			slog.Warn("removing names", "err", err)
 		}
 	}()
-	var s systemState
 	for {
 		a.updateSystem(ctx, &s)
 		select {
@@ -127,6 +203,36 @@ type systemState struct {
 	dns    []netip.Addr            // needed to find one that has a name
 	failed map[netip.Prefix]failure
 	said   map[string]string // problems already logged
+	fwd    *dns.Forwarder    // answers this device's DNS questions, if any zone is in use
+}
+
+// setDNS makes names under each zone's domain go to its servers. Without zones
+// it undoes that.
+func (s *systemState) setDNS(a *Agent, self netip.Addr, zones []netif.Zone, servers map[string]bool) error {
+	if len(zones) == 0 {
+		_, err := a.opt.System.SetDNS(netip.Addr{}, nil)
+		if s.fwd != nil {
+			s.fwd.Close()
+			s.fwd = nil
+		}
+		return err
+	}
+	var to netip.Addr
+	if netif.NeedsForwarder && !a.opt.noForwarder {
+		if s.fwd == nil {
+			f, err := dns.Listen(self)
+			if err != nil {
+				return fmt.Errorf("not applied: cannot answer DNS questions at %s: %w", self, err)
+			}
+			s.fwd = f
+		}
+		to = self
+	}
+	was, err := a.opt.System.SetDNS(to, zones)
+	if s.fwd != nil {
+		s.fwd.Set(zones, was, servers)
+	}
+	return err
 }
 
 // failure is a route the system refused. Each attempt interrupts direct paths
@@ -159,6 +265,18 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 		return
 	}
 	r := a.routeAccess(self, nil)
+	exitWhy := a.exitWhyNot(self, r)
+	var zones []netif.Zone
+	everything := false
+	for _, d := range a.log.DNS() {
+		// The servers for every name are for devices that use an exit. Others
+		// keep the ones their own network gave them.
+		// A guest could not reach them, and has no business with the names.
+		if a.opt.DNS && self.Guest == nil && (d.Domain != trust.AllNames || a.opt.Exit != "") {
+			zones = append(zones, netif.Zone{Domain: d.Domain, Servers: d.Servers})
+			everything = everything || d.Domain == trust.AllNames
+		}
+	}
 	domain := "." + a.log.Name() + ".internal"
 	var names []netif.Name
 	servers := map[string]bool{}
@@ -270,15 +388,17 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	}
 
 	var forward []netip.Prefix
-	if a.opt.Router {
-		for _, x := range r.serve {
+	for _, x := range r.serve {
+		if a.serves(x) {
 			forward = append(forward, x.Prefix)
 		}
 	}
 	err := a.opt.System.Forward(forward)
 	s.report("forwarding", err)
 	for _, x := range r.serve {
-		if !a.opt.Router {
+		if x.Exit() && !a.opt.ExitNode {
+			states[x.Name] = "not forwarding; start this device with 'sudo knock up --exit-node' to let others reach the internet through it"
+		} else if !a.serves(x) {
 			states[x.Name] = "not forwarding; start this device with 'sudo knock up --router' to allow it"
 		} else if err != nil {
 			states[x.Name] = err.Error()
@@ -288,8 +408,24 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 		names = nil
 	}
 	s.report("setting names", a.opt.System.SetNames(names))
+	err = a.opt.System.UseExit(a.opt.Exit != "")
+	s.report("using the exit", err)
+	if err != nil && a.opt.Exit != "" {
+		exitWhy = err.Error()
+	}
+	dnsErr := s.setDNS(a, self.IP, zones, servers)
+	s.report("setting DNS servers", dnsErr)
+	dnsWhy := ""
+	if dnsErr != nil {
+		dnsWhy, zones = dnsErr.Error(), nil
+	} else if a.opt.Exit != "" && !everything {
+		dnsWhy = "DNS questions still go to this device's usual DNS server, which sees them if it is on the local network. An admin can name servers for devices that use an exit with 'knock dns set . <address>'"
+		if !a.opt.DNS {
+			dnsWhy = "DNS questions still go to this device's usual DNS server, which sees them if it is on the local network, because it was started with --no-dns"
+		}
+	}
 	a.mu.Lock()
-	a.routeProblems = states
+	a.routeProblems, a.exitProblem, a.dnsProblem, a.dnsZones = states, exitWhy, dnsWhy, zones
 	a.mu.Unlock()
 }
 

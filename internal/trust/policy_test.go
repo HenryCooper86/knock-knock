@@ -22,8 +22,8 @@ func TestOnlyAdminsSetPolicyAndGroups(t *testing.T) {
 	}
 	_, req2 := join(t, l, "b", 2)
 	refuse(t, l, must[Signed](t)(l.SignDevice(inv, req2, "admins")), "cannot choose groups")
-	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(inv, req2, "boss@example.com")), "owner")
-	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(admin, req2, "boss@example.com\n")), "owner")
+	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(inv, req2, "boss@example.com", time.Time{})), "owner")
+	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(admin, req2, "boss@example.com\n", time.Time{})), "owner")
 	refuse(t, l, must[Signed](t)(l.SignSignIn(inv, SignIn{Issuer: "https://id.example.com", ClientID: "x"})), "not an admin")
 	if l.Policy() != nil {
 		t.Fatal("policy exists")
@@ -90,7 +90,7 @@ func TestRoutes(t *testing.T) {
 		return must[Signed](t)(l.SignSetRoute(admin, Route{Name: name, Prefix: netip.MustParsePrefix(prefix), Via: via}))
 	}
 	for _, c := range []struct{ name, prefix, want string }{
-		{"x", "0.0.0.0/0", "/8 or smaller"}, {"x", "10.0.0.1/24", "/8 or smaller"}, {"x", "2001:db8::/64", "IPv4"},
+		{"x", "0.0.0.0/1", "/8 or smaller"}, {"x", "64.0.0.0/2", "/8 or smaller"}, {"x", "10.0.0.1/24", "/8 or smaller"}, {"x", "2001:db8::/64", "IPv4"},
 		{"x", "127.0.0.0/8", "cannot be routed"}, {"x", "169.254.169.254/32", "cannot be routed"}, {"x", "224.0.0.0/8", "cannot be routed"},
 		{"x", "100.64.0.0/10", "own addresses"}, {"x", "100.80.0.9/32", "own addresses"},
 		{"nas", "10.0.0.0/24", "taken by a device"}, {"Bad", "10.0.0.0/24", "invalid route name"},

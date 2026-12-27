@@ -42,6 +42,27 @@ func (s *System) Forward(to []netip.Prefix) error {
 	return errors.New("only Linux devices can forward")
 }
 
+// UseExit is not supported on macOS.
+func (s *System) UseExit(on bool) error {
+	if !on {
+		return nil
+	}
+	return errors.New("only Linux devices can send their internet traffic through an exit")
+}
+
+// MarkDialer does nothing on macOS, where no exit can be used.
+func MarkDialer(*net.Dialer) {}
+
+// NeedsForwarder says whether SetDNS expects this program to answer at the
+// address it is given. macOS asks the signed servers itself.
+const NeedsForwarder = false
+
+// SetDNS makes macOS ask the servers of each domain for names under it. The
+// entry for every other name is not used here.
+func (s *System) SetDNS(_ netip.Addr, zones []Zone) ([]netip.Addr, error) {
+	return nil, setResolvers(ResolverDir, zones)
+}
+
 // RouteOwner reports whether the system has a route to exactly p.
 func (s *System) RouteOwner(p netip.Prefix) (Owner, error) {
 	link, err := net.InterfaceByName(s.Interface)

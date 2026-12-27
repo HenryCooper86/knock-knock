@@ -60,7 +60,10 @@ manageable when one fails.
    Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
 
 7. **Use the dashboard** for any of this: `./bin/knock dashboard` opens it in your browser. It runs on
-   your computer, not on the server, because it uses your admin key.
+   your computer, not on the server, because it uses your admin key. It shows what needs attention, a map
+   of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
+   It walks you through adding a device, a network, an exit or an admin, and you can build a rule by
+   choosing who may open what instead of typing it. Press Ctrl K (⌘K on a Mac) to find anything.
 
 8. **Let people sign in** when they add a device, so you see whose it is:
 
@@ -87,6 +90,75 @@ manageable when one fails.
    If two of three are lost for good, stop the last one, run `knock-server --take-over` with its usual
    `--data`, start it again, and remove the lost ones. Never do this while the others might still be running: there would be two networks.
 
+10. **Give access that ends by itself.** A rule can stop on a date, and a device can expire:
+
+        allow laptop -> db: tcp/5432 until 2027-01-10    # in the rules file
+        ./bin/knock invite --devices-expire 30d          # guests and contractors
+        ./bin/knock expire contractor-pc 2027-03-01      # or 90d, or never; also renews
+
+    Each device checks this with its own clock, so it works with the server down and the server cannot
+    stretch it. An expired device stays enrolled but reaches nothing until you renew it. Update knock on
+    every device before you use this.
+
+11. **Share the work, and require two people for what matters.** Each admin has a key of their own:
+
+        ./bin/knock admin new 'LINK'                 # on the new admin's computer; LINK is from 'knock link'
+        ./bin/knock admin add KEY sam --role manager # on yours; check the key with them by voice
+        ./bin/knock two-person rules,admins          # one proposes, a different one approves
+        ./bin/knock changes                          # what waits for a second admin
+        ./bin/knock sign ID                          # shows what it changes, then signs
+
+    An owner can do everything, a manager runs devices and access, and an enroller only lets devices in,
+    into groups you name. Devices check this themselves, so a stolen key or a hostile server cannot do
+    more than the key's role, and with the two-person rule not even that alone. Add a second owner so that
+    one lost key does not lose the network. Update knock on every device before you use this.
+
+12. **Send a device's internet traffic through another one,** for example from a café through home:
+
+        ./bin/knock exit add home-internet nas          # on your computer
+        sudo ./bin/knock up --exit-node                 # on nas (Linux)
+        sudo ./bin/knock up --use-exit home-internet    # on the laptop (Linux)
+
+    and allow it in the policy: `allow laptop -> home-internet: any`. All three must agree. The rule opens
+    the internet only, not private networks behind `nas`. If the exit cannot be used, the laptop's internet
+    traffic stops instead of going out directly, and `knock status` says why.
+
+13. **Choose DNS servers that no server can swap.** They are signed like everything else:
+
+        ./bin/knock dns set corp.example 192.168.1.53   # names under corp.example, on every device
+        ./bin/knock dns set . 9.9.9.9                   # every other name, on devices that use an exit
+
+    The second line keeps the questions of a device that uses an exit away from the network it sits in.
+    Devices that use systemd-resolved do not apply these yet.
+
+14. **Say what must stay true.** A check is a line in the policy that no later change may break:
+
+        check not @guests -> @servers       # must stay impossible
+        check laptop -> nas: tcp/22         # must stay possible
+
+    `knock policy template` prints three sets of rules to start from, each with checks. A check stops
+    mistakes: your own program refuses to sign a change that breaks one. It does not stop someone who
+    stole a key; the two-person rule does.
+
+15. **Share one device with someone outside.**
+
+        ./bin/knock share nas tcp/22 --for 7d
+
+    The link lets one device of theirs open SSH on `nas` and nothing else for a week. No rule applies
+    to a guest and nothing on your network can open anything on it. It does see your devices' names.
+
+16. **Prepare for losing the admin computer.** `knock create` wrote a recovery kit next to the admin
+    key: a second owner key with instructions. Print it or move it to a USB stick and delete the file.
+
+        ./bin/knock recover -              # on another computer, with the line from the kit
+        ./bin/knock admin remove founder   # the lost computer's key signs nothing from now on
+        ./bin/knock recovery-kit           # a new kit, since the old one is now in use
+        ./bin/knock admin lock             # any time: put the admin key behind a passphrase
+
+When two devices do not talk, run `knock doctor <name>` on one of them. It says which of these is the
+reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
+off, or traffic the rules refused.
+
 `knock status` shows connections and what was recently blocked. `knock revoke <name>` removes a device permanently.
 To enroll by approval instead of a secret link, use `knock link`, then `knock approve` or the dashboard.
 
@@ -98,5 +170,6 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/route.sh      # names and networks behind a device; needs Docker
     test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
+    test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
 
 GitHub runs all of these on every pull request and on `main`.

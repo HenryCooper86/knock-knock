@@ -898,3 +898,49 @@ func TestDeviceFollowsTheListOfServers(t *testing.T) {
 	_, err := Join(t.Context(), Dir(t.TempDir()), l, "c", -1, nil, nil)
 	n.ok(err)
 }
+
+// Expiry needs no server: each device goes by its own clock. Renewal is an
+// admin's signature, and the expired device still hears of it.
+func TestExpiredDeviceIsCutOffUntilRenewed(t *testing.T) {
+	clockCheck = 100 * time.Millisecond
+	n := newNetwork(t)
+	dirA, dirB := n.join("a"), n.join("b")
+	a, b := n.up(dirA), n.up(dirB)
+	if !ping(a, b, 20*time.Second) {
+		t.Fatal("no tunnel")
+	}
+	end := time.Now().Add(3 * time.Second)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignSetExpiry(n.admin, b.id.ID(), end) })
+	eventually(t, "both to hear of the expiry", func() bool {
+		x, _ := a.Status()
+		y, _ := b.Status()
+		return x.Entries == n.log.Len() && !y.Expires.IsZero()
+	})
+	if !ping(a, b, 5*time.Second) {
+		t.Fatal("cut off before it expired")
+	}
+	n.front.Close() // from here on, no server can help or hinder
+	time.Sleep(time.Until(end) + time.Second)
+	linked := func(r *running) bool { s, _ := r.Status(); return len(s.Peers) > 0 && s.Peers[0].Linked }
+	eventually(t, "both to cut the tunnel", func() bool { return !linked(a) && !linked(b) })
+	if ping(a, b, 2*time.Second) || ping(b, a, 2*time.Second) {
+		t.Fatal("an expired device still gets through")
+	}
+}
+
+func TestRenewedDeviceReturns(t *testing.T) {
+	clockCheck = 100 * time.Millisecond
+	n := newNetwork(t)
+	a, b := n.up(n.join("a")), n.up(n.join("b"))
+	if !ping(a, b, 20*time.Second) {
+		t.Fatal("no tunnel")
+	}
+	end := time.Now().Add(2 * time.Second)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignSetExpiry(n.admin, b.id.ID(), end) })
+	time.Sleep(time.Until(end) + time.Second)
+	eventually(t, "b to be cut off", func() bool { s, _ := a.Status(); return !s.Peers[0].Linked })
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignSetExpiry(n.admin, b.id.ID(), time.Time{}) })
+	if !ping(a, b, 20*time.Second) {
+		t.Fatal("a renewed device stays cut off")
+	}
+}

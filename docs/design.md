@@ -27,8 +27,19 @@ hash and an Ed25519 signature. Devices replay the log to derive the state.
 | `policy` | admin | Replaces the access policy. |
 | `set_route` | admin | Names an address or network that is reached through a device. |
 | `remove_route` | admin | Removes it. Revoking the device does too. |
+| `set_dns` | admin | Names the DNS servers for a domain, or for every other name on devices that use an exit. |
+| `remove_dns` | admin | Removes them. |
 | `sign_in` | admin | Sets the identity provider people can sign in with, or none. |
 | `servers` | admin | Replaces the list of control servers: addresses and keys. |
+| `set_expiry` | admin | Sets when a device stops being a member, or that it never does. |
+| `set_admin` | owner | Adds an admin key with a name and a role, or changes its role. |
+| `remove_admin` | owner | Removes an admin key. It can never return. |
+| `two_person` | owner | Lists the kinds of change that need two admins. |
+| `propose` | admin | Holds one change that waits for a second admin. It has no effect yet. |
+| `approve` | another admin | Makes the proposed change. |
+| `reject` | admin | Ends a proposal. Its author can always withdraw it. |
+
+"Admin" means a key whose role allows that change; see Several admins below.
 
 Verifiers fail closed: an unknown entry type or field stops the log advancing.
 Signed bytes are transmitted verbatim, so there is no canonicalization step, and
@@ -83,8 +94,21 @@ could be changed to steal the admin key, which would undo the whole design.
 - The dashboard and other commands can run at once. The saved log only ever grows, so a server
   cannot use one of them to make this computer forget a removed device.
 
+- Activity is the log in words. It is rebuilt from entries whose signatures this computer checked, so
+  it is evidence of what changed and when, not a server's account of it. It names the key that signed
+  each change: an admin key, or the invite a device used. With one admin key it cannot say which
+  person acted.
+- The page chooses light or dark colours and remembers that choice in the browser. Nothing else is
+  stored there.
+
 Someone who can run programs as the admin's user can read the admin key anyway; the dashboard does
 not protect against that.
+
+[comparison.md](comparison.md) sets the features next to NetBird's and orders what to build next.
+
+The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship inside the binary as
+plain shapes in `icons.js`, with the license next to them, so the page still loads nothing from
+anywhere else.
 
 ## Signing in
 
@@ -266,6 +290,123 @@ Rules are one-way. Replies are recognized as follows:
 
 Every device receives the whole log, so it can see all device names, groups and rules.
 
+### Checks
+
+A policy can say what must stay true:
+
+    check not @guests -> @servers        # must not be able to open anything
+    check laptop -> nas: tcp/22          # must be able to open this
+
+- **A check is a promise against mistakes.** The admin's program works out the network as it would
+  be after a change and refuses to sign one that breaks a check: new rules, a device's groups, a
+  network behind a device, a second signature on a proposal, a shared device. The preview shows each
+  check and what would break it.
+- **A check is not a defence against a stolen key.** Checks travel in the signed policy, but devices
+  enforce the rules, not the checks. Whoever holds a key that may replace the rules can replace the
+  checks with them. The two-person rule is the answer to that.
+- A check about a group covers every device in it, and a device is not checked against itself.
+  `check not * -> x` also covers guests. A check about a device or network that is gone says
+  nothing, and so does one about an expired device.
+- **Invites count.** A device that joins with an invite is signed in by the invite, which no admin
+  sees. So every usable invite stands in the checks as a device that could still come, from the
+  moment it is made.
+- A check that time has broken, for example because a rule ended, is shown as broken. Other changes
+  go through as long as they do not break it for one more device. New rules cannot be applied until
+  it holds or is deleted.
+- `knock policy template` and the dashboard offer three sets of rules to start from, each with
+  checks. Their groups are empty until devices are put in them, so applying one opens nothing.
+
+### Guests
+
+`knock share nas tcp/22 --for 7d` makes a link for one device from outside:
+
+- **A guest is under no rule.** Its signed invite names one device and some services. That is all
+  the guest can open, whatever the rules say, and nothing can open anything on the guest. A rule
+  cannot name it, `*` does not include it, and it cannot be put in a group or lead to a network.
+- **It always ends.** The invite fixes when the guest expires, within a year. The day can be changed
+  but not lifted. Devices also refuse a guest whose end is more than a year away by their own
+  clocks, because the time in an entry is the signer's word.
+- **Sharing is opening a door,** so it takes a manager or an owner, and so does letting a guest
+  stay longer. Where two admins are needed to change the rules, one admin cannot share and must
+  propose a rule instead, a guest's link from before stops working, and a longer stay needs the
+  second signature.
+- The guest joins later, with the invite's signature, so the checks are tried when the link is made.
+- A guest receives the whole log like every device, so it sees the names and addresses of the
+  others. It does not use the network's DNS servers.
+
+## Several admins
+
+The key that created the network is an owner. An owner can add more admin keys, each with a name and a role:
+
+| Role | May sign |
+|---|---|
+| owner | Everything, including admins, sign-in and the two-person rule |
+| manager | Devices, invites, groups, rules, networks behind devices |
+| enroller | Invites and approvals, only into the groups it was given; renewing and removing devices |
+
+- **Devices check roles.** A role is part of a signed entry, and every device checks every entry against
+  the signer's role at that point in the log. A server that accepts more from a key gains nothing.
+- **A key is made where it is used.** `knock admin new` makes a key on the new admin's computer and prints
+  the public half; an owner adds that. The private half never travels. The owner must be sure whose key
+  it is: compare it by voice or in person, because a server or a chat program could swap it.
+- **A removed key never returns,** and neither a device key nor an invite key can become an admin key.
+  Removing or demoting an admin also drops what that admin proposed.
+- **One owner always remains.** The last owner cannot be removed or demoted.
+- **Only a key from the first entry can change the servers.** Servers check a list of servers before they
+  have the log, with nothing but the first entry to go by. If every such key is removed, the list of
+  servers can no longer change. `knock admin remove` warns about this.
+- **Activity names the signer.** Each entry is shown with the name the signing key had at that time.
+- An enroller chooses device names and can remove any device, so it can disturb but not widen access:
+  rules name keys and groups, and it cannot change either beyond its own groups.
+- Every device can read the admins' names and keys.
+
+### Two-person rule
+
+An owner can require two admins for chosen kinds of change: `rules`, `groups`, `networks`, `devices`
+(removing one or changing its expiry) and `admins` (which includes this setting).
+
+- **One proposes, a different one approves.** The proposal is an entry of its own and changes nothing.
+  The approval names it by hash. Devices apply the change only at the approval, and refuse a direct
+  change of that kind however it is signed. Nothing here depends on a server.
+- **Both must hold the right at the end.** The proposer's and the approver's roles are checked when the
+  approval is made, not only when the proposal was.
+- **The approver sees the effect now.** `knock sign` and the dashboard show what the change does to the
+  network as it is at that moment, and sign only if nothing changed while the admin was reading.
+- **A proposal lapses after 7 days,** so an old one cannot be approved once everyone forgot its reason.
+- **The rule cannot lock itself.** It can cover a kind only while two admins could sign that kind, and an
+  admin cannot be removed or demoted if that would leave fewer.
+- Enrolling devices is never two-person: invites and approvals are how devices get in at all. Changing
+  the servers and sign-in is not either, because other parts check those entries by themselves.
+- Two keys on one computer, or one person holding two keys, defeat the purpose. The log cannot tell.
+
+## Things that end by themselves
+
+A device can have an expiry time, and a rule can have an end:
+
+    allow laptop -> db: tcp/5432 until 2027-01-10   # incident 4211
+
+- **Both are in signed entries.** A device's expiry comes from the admin who approved it, from a later
+  `set_expiry`, or from its invite, which fixes it for every device that uses the link. The holder of an
+  invite cannot choose it.
+- **Every device goes by its own clock.** The log holds no clock, so each device asks whether a peer has
+  expired or a rule has ended whenever it works out what to enforce, and again every 10 seconds. No server
+  is needed, and no server can stretch the time. A device whose clock is wrong is wrong only about what
+  it accepts itself, and both ends check.
+- **An expired device is a stranger, not a removed one.** Nothing opens it and it opens nothing, its peers
+  drop it from WireGuard, and routes through it stop. It stays enrolled and keeps following the log, so it
+  learns when an admin renews it with `knock expire <device> <when>`. Its name, address and keys stay
+  taken. To cut a device off for good, remove it.
+- **A rule's last day is the day named, in UTC.** An exact time such as `2027-01-10T15:00Z` works too. An
+  ended rule stays in the log; `knock policy show` lists it as a comment so that applying the file again
+  drops it.
+- **An expiry cannot be set in the past.** Otherwise a signed entry could claim that a device was already
+  a stranger before anyone decided so.
+- The servers still relay for an expired device and let it read the log. That costs nothing: every
+  receiver refuses its packets.
+- Versions of knock from before this feature reject a log that uses it, so update every device first.
+  A network that never sets an expiry or an end stays readable by older versions.
+- The preview of a rule change compares what is allowed now. It does not show what will end later.
+
 ## Names
 
 Each device writes the names of the peers it is connected to into `/etc/hosts`, as
@@ -318,6 +459,95 @@ own network uses the same range as a route cannot use that route, which is commo
 allow it. A policy for a device does not restrict its address inside a routed network, so allowing a
 whole network also allows the devices on it. The same applies to the router's own address there.
 
+## Exits
+
+An exit is a route for `0.0.0.0/0`: everything that no device and no other route covers. A device that
+uses one sends its internet traffic through another device, for example from a café through the one at
+home.
+
+- **Three must agree.** An admin signs the exit and a rule that names it. The device that forwards
+  starts with `--exit-node`; `--router` alone is not consent to carry internet traffic. The device whose
+  traffic it is starts with `--use-exit <name>`. A rule only permits: an admin, and so a server, cannot
+  move a device's traffic somewhere.
+- **An exit is the internet and nothing else.** A rule for it does not open private address ranges, the
+  overlay, the exit device's own addresses, or any network behind a device, including one behind the
+  same device. Those need routes and rules of their own. The exit's filter enforces this, not only its
+  firewall. In rules, a route inside a network is covered by a rule for that network; an exit is the
+  one exception, in both directions.
+- **Asking for an exit that cannot be used cuts the internet off.** If the exit is missing, expired or
+  no rule allows it, the device's internet traffic is dropped instead of going out directly, and
+  `knock status` says why. The same holds while the exit is unreachable. The device's own network
+  stays reachable.
+- **The tunnel stays outside.** This program's own packets carry a mark and skip the exit's routing
+  table, so WireGuard, the control connection and the relay keep using the device's own network. With a
+  strict reverse path check (`rp_filter=1`), answers to them are marked through connection tracking,
+  which needs iptables.
+- **IPv6 is refused** while an exit is in use, because the overlay carries IPv4 only and IPv6 would go
+  around it.
+- **Stopping restores everything.** After `knock` stops, traffic goes out directly again: there is no
+  block that outlasts the program. After a crash, the routing rules stay until the next start, with
+  nothing behind them, so traffic also goes out directly.
+- Hosts on the internet see the exit's address. The exit sees where its users connect, as any internet
+  provider would.
+
+Limits: only Linux devices can be an exit or use one. Several exits may exist; a device uses one, chosen
+when it starts.
+
+## DNS servers
+
+An admin can sign which DNS servers answer for a domain. Devices then ask those servers about names
+under it, and their usual servers about everything else. Because the list is in the log, a server
+cannot point a device at a resolver of its own.
+
+    knock dns set corp.example 192.168.1.53     # split DNS: only names under corp.example
+    knock dns set . 9.9.9.9                     # every other name, only on devices that use an exit
+
+- **The entry for every other name is for devices that use an exit.** Without it, such a device keeps
+  asking its usual DNS server, which is often on the local network and sees every name; `knock status`
+  warns about this. Other devices never take it, so signing it cannot break their names.
+- **The filter still decides.** Questions travel like any other traffic. A server that is a device, or
+  behind one, needs a rule for `udp/53` and `tcp/53`; one on the internet is reached through the exit
+  on devices that use one.
+- **On Linux each device answers its own questions.** `knock up` listens on the device's own overlay
+  address, port 53, and passes each question to the servers for its domain. It answers only the device
+  itself, so another device cannot use it to reach what it may not. `/etc/resolv.conf` points there;
+  the servers it listed stay in the file as comments, so it can be put back by hand.
+- **The network's own servers are always looked up the usual way.** The device has to find them
+  whatever state the overlay is in.
+- **On macOS** there is one file per domain in `/etc/resolver`, and the system asks the signed servers
+  itself. Files that something else put there are left alone.
+- `--no-dns` makes a device ignore all of this.
+
+This gives up some of what the hosts file promises under Names: after a crash, a Linux device that used
+signed DNS servers cannot resolve names until `knock up` runs again or the lines are removed. Networks
+with no `dns` entry are not affected, and device names stay in the hosts file either way.
+
+Limits: devices that use systemd-resolved do not apply signed DNS servers yet and say so in
+`knock status`. A program that rewrites `/etc/resolv.conf`, such as NetworkManager, is corrected within
+30 seconds, and questions asked in between go to the servers it wrote. Servers are IPv4 addresses. There
+are no custom records.
+
+## Losing the admin computer
+
+- **Recovery kit.** `knock create` names a second owner key in the network's first entry and writes
+  it to a text file with the steps to use it. `knock recover -` on another computer takes over with
+  that key, and `knock admin remove` then takes the lost key away: from that entry on no device
+  accepts what it signs. What it signed before stays, so the kit tells its reader to look at the
+  latest changes. `knock recovery-kit` makes another one later; that key is an owner but, not being
+  from the first entry, cannot change the servers.
+- A kit knows the servers of the day it was made, and any one of them will do. After replacing
+  servers, make a new kit.
+- The kit is written next to the admin key, where it protects nothing. The dashboard says so on
+  every page until the file is gone. A kit is never replaced, since it may be the only copy of a key
+  the network trusts, and its key never reaches the browser.
+- A second owner key counts as a second admin. Someone who holds both the admin key and the kit
+  can satisfy the two-person rule alone.
+- **Passphrase.** `knock admin lock` seals the admin key file with a passphrase (Argon2id, then
+  XChaCha20-Poly1305, bound to the network), so that a copy of the file or a backup is not a copy
+  of the key. Commands ask for it; the dashboard asks once when it starts and keeps the key in
+  memory. It does not protect against a program running as the admin while the key is unlocked.
+  A key on a security key or in a TPM would, and is not built.
+
 ## Local security
 
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
@@ -329,11 +559,10 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 1. Signed enrollment and direct connections (done)
 2. NAT traversal, encrypted relay (done)
 3. Signed policies, deny by default, reachability explanations (done)
-4. Private names, networks behind devices (done)
+4. Private names, networks behind devices, exits, signed DNS servers (done)
 5. Dashboard, OIDC sign-in (done)
 6. Three-server clusters (done)
 
 Also needed before production use: never signing two entries for one log position when a
-command gives up or is interrupted, restoring a server from the admin's copy of the log, passphrase or hardware protection for the admin key,
-adding and removing admin keys, WireGuard key rotation,
+command gives up or is interrupted, restoring a server from the admin's copy of the log, hardware protection for the admin key, WireGuard key rotation,
 relay bandwidth limits per device, and an independent security review.

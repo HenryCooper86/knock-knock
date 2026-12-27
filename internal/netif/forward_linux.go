@@ -23,9 +23,10 @@ const (
 )
 
 type forwarder struct {
-	applied []netip.Prefix // what the firewall lets through; nil if unsure
-	active  bool           // there is something to undo
-	started bool           // leftovers of a crash have been looked for
+	exit, exitKnown bool           // this device's own traffic leaves through an exit
+	applied         []netip.Prefix // what the firewall lets through; nil if unsure
+	active          bool           // there is something to undo
+	started         bool           // leftovers of a crash have been looked for
 }
 
 func iptables(args ...string) (string, error) {
@@ -76,7 +77,16 @@ func (s *System) Forward(to []netip.Prefix) error {
 	rule := func(chain, format string, args ...any) {
 		in += "-A " + chain + " " + fmt.Sprintf(format, args...) + "\n"
 	}
-	for _, p := range to {
+	// The most specific first, so that being an exit does not open a network
+	// that is not also a route of its own.
+	sorted := slices.Clone(to)
+	slices.SortStableFunc(sorted, func(a, b netip.Prefix) int { return b.Bits() - a.Bits() })
+	for _, p := range sorted {
+		if p.Bits() == 0 {
+			for _, x := range append([]netip.Prefix{s.Overlay}, Private...) {
+				rule(forwardChain, "-i %s -d %s -j DROP", s.Interface, x)
+			}
+		}
 		rule(forwardChain, "-i %s -s %s -d %s -j ACCEPT", s.Interface, s.Overlay, p)
 	}
 	rule(forwardChain, "-o %s -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", s.Interface)

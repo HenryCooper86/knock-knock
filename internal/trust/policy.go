@@ -7,12 +7,27 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Policy lists what is allowed. Anything else is denied. Each policy entry
 // replaces the previous policy completely.
 type Policy struct {
 	Rules []Rule `json:"rules"`
+	// Checks say what the rules must and must not allow. An admin's program
+	// refuses to sign a change that breaks one. Devices carry them and do not
+	// enforce them: they enforce the rules.
+	Checks []Check `json:"checks,omitempty"`
+}
+
+// Check says that From must be able to open Allow on To, or with Not that it
+// must not. With Not and no Allow it must not be able to open anything.
+type Check struct {
+	From  Subject  `json:"from"`
+	To    Subject  `json:"to"`
+	Allow []Access `json:"allow,omitempty"`
+	Not   bool     `json:"not,omitempty"`
+	Note  string   `json:"note,omitempty"`
 }
 
 // Rule lets every From device open connections to every To device.
@@ -21,7 +36,13 @@ type Rule struct {
 	To    []Subject `json:"to"`
 	Allow []Access  `json:"allow"`
 	Note  string    `json:"note,omitempty"`
+	// Until is when the rule stops allowing anything, in Unix seconds, or 0
+	// for never. Each device goes by its own clock.
+	Until int64 `json:"until,omitempty"`
 }
+
+// Ended reports whether the rule no longer allows anything at time t.
+func (r Rule) Ended(t time.Time) bool { return r.Until != 0 && t.Unix() >= r.Until }
 
 // Subject selects devices: everyone, a group, or one device. As a destination
 // it can also be a route, which is never included in "everyone". A device is
@@ -80,6 +101,9 @@ func (s *Subject) UnmarshalText(b []byte) (err error) {
 // Matches reports whether the device d is selected.
 func (s Subject) Matches(d Device) bool {
 	switch {
+	case d.Guest != nil:
+		// Not even by its own key: a guest has what its invite gave it.
+		return false
 	case s.Group != "":
 		return slices.Contains(d.Groups, s.Group)
 	case !s.Device.IsZero():
@@ -155,6 +179,7 @@ const (
 	maxPerRule  = 200
 	maxGroups   = 32
 	maxNoteSize = 200
+	maxChecks   = 200
 	maxPolicy   = 256 << 10
 )
 
@@ -168,17 +193,38 @@ func (p *Policy) Check() error {
 	if len(p.Rules) > maxRules {
 		return fmt.Errorf("policy has more than %d rules", maxRules)
 	}
+	plain := func(note string) bool {
+		// Notes are printed on terminals, so no control characters.
+		return len(note) <= maxNoteSize && !strings.ContainsFunc(note, func(c rune) bool { return c < ' ' || c == 0x7f || c >= 0x80 && c < 0xa0 })
+	}
+	if len(p.Checks) > maxChecks {
+		return fmt.Errorf("policy has more than %d checks", maxChecks)
+	}
+	for i, c := range p.Checks {
+		switch {
+		case c.From.Route != "":
+			return fmt.Errorf("check %d: a route can only be a destination", i+1)
+		case !c.Not && len(c.Allow) == 0:
+			return fmt.Errorf("check %d must say what has to be open, for example tcp/22", i+1)
+		case len(c.Allow) > maxPerRule:
+			return fmt.Errorf("check %d names more than %d services", i+1, maxPerRule)
+		case !plain(c.Note):
+			return fmt.Errorf("check %d has an invalid note; use up to %d bytes of plain text", i+1, maxNoteSize)
+		}
+	}
 	for i, r := range p.Rules {
 		for _, n := range []int{len(r.From), len(r.To), len(r.Allow)} {
 			if n < 1 || n > maxPerRule {
 				return fmt.Errorf("rule %d needs 1 to %d sources, destinations and services", i+1, maxPerRule)
 			}
 		}
+		if r.Until < 0 {
+			return fmt.Errorf("rule %d ends at an invalid time", i+1)
+		}
 		if slices.ContainsFunc(r.From, func(s Subject) bool { return s.Route != "" }) {
 			return fmt.Errorf("rule %d: a route can only be a destination", i+1)
 		}
-		// Notes are printed on terminals, so no control characters.
-		if len(r.Note) > maxNoteSize || strings.ContainsFunc(r.Note, func(c rune) bool { return c < ' ' || c == 0x7f || c >= 0x80 && c < 0xa0 }) {
+		if !plain(r.Note) {
 			return fmt.Errorf("rule %d has an invalid note; use up to %d bytes of plain text", i+1, maxNoteSize)
 		}
 	}

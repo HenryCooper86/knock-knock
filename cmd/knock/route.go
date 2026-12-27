@@ -42,6 +42,9 @@ func listRoutes(ctx context.Context) error {
 }
 
 func formatPrefix(p netip.Prefix) string {
+	if p == trust.Internet {
+		return "the internet"
+	}
 	if p.IsSingleIP() {
 		return p.Addr().String()
 	}
@@ -49,6 +52,9 @@ func formatPrefix(p netip.Prefix) string {
 }
 
 func parsePrefix(s string) (netip.Prefix, error) {
+	if s == "internet" || s == trust.Internet.String() {
+		return trust.Internet, nil
+	}
 	if ip, err := netip.ParseAddr(s); err == nil {
 		return netip.PrefixFrom(ip, ip.BitLen()), nil
 	}
@@ -95,6 +101,16 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 	}
 	if err := s.addRoute(ctx, r); err != nil {
 		return err
+	}
+	if r.Exit() {
+		fmt.Printf("%s is now an exit: devices that a rule allows can send their internet traffic through %s.\n", name, d.Name)
+		fmt.Printf("On %s, start knock with:           sudo knock up --exit-node\n", d.Name)
+		fmt.Printf("On a device that should use it:    sudo knock up --use-exit %s\n", name)
+		fmt.Printf("A rule for it does not open private addresses or other networks behind devices.\n")
+		if len(cs) == 0 && len(rules) == 0 {
+			fmt.Printf("Nothing may use it until a policy names it, for example: allow laptop -> %s: any\n", name)
+		}
+		return nil
 	}
 	fmt.Printf("%s now stands for %s, reached through %s.\nOn %s, start knock with: sudo knock up --router\n", name, formatPrefix(p), d.Name, d.Name)
 	if len(cs) == 0 && len(rules) == 0 {
