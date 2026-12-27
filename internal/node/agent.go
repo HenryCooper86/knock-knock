@@ -31,6 +31,7 @@ const (
 	announceEvery   = time.Minute
 	defaultPort     = 41820
 	maxRetryBackoff = 30 * time.Second
+	changeServer    = 5 * time.Minute    // see api.Client.Next
 	rememberAccess  = 7 * 24 * time.Hour // how long withdrawn access affects unknown connections
 )
 
@@ -78,6 +79,7 @@ type Agent struct {
 	system chan struct{}
 
 	routing atomic.Pointer[routing]
+	servers atomic.Pointer[[]trust.Server] // listed by an admin, or from the link
 
 	mu        sync.Mutex
 	log       *trust.Log
@@ -121,15 +123,16 @@ func NewAgent(opt Options) (*Agent, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if a.client, err = api.NewClient(id.Server, id.ServerKey, id.Key()); err != nil {
+	if a.client, err = api.NewClient(id.Key(), id.servers()...); err != nil {
 		return nil, err
 	}
-	if a.bind, err = path.New(path.Config{
-		Identity: id.Key(), Server: id.Server, Key: id.ServerKey, Allowed: a.dialable(l.Prefix()),
+	if err := a.useServers(); err != nil {
+		return nil, err
+	}
+	a.bind = path.New(path.Config{
+		Identity: id.Key(), Servers: func() []trust.Server { return *a.servers.Load() }, Allowed: a.dialable(l.Prefix()),
 		OnChange: a.announceSoon, OnPath: func() { signal(a.kick) },
-	}); err != nil {
-		return nil, err
-	}
+	})
 	a.bind.DisableUDP(opt.noUDP)
 	// The filter refuses everything until reconcile gives it the rules.
 	a.filter = filter.New(opt.Tun, self.IP)
@@ -208,7 +211,12 @@ func (a *Agent) syncLoop(ctx context.Context) error {
 	var epoch string
 	var cursor uint64
 	backoff := time.Second
+	since := time.Now()
 	for ctx.Err() == nil {
+		if time.Since(since) > changeServer {
+			a.client.Next()
+			since = time.Now()
+		}
 		a.mu.Lock()
 		n := a.log.Len()
 		a.mu.Unlock()
@@ -228,6 +236,7 @@ func (a *Agent) syncLoop(ctx context.Context) error {
 		}
 		a.setServerError(err)
 		if err != nil {
+			a.client.Next()
 			// Jitter keeps devices from all returning at once after an outage.
 			if !sleep(ctx, backoff/2+rand.N(backoff/2)) {
 				return nil
@@ -261,6 +270,19 @@ func (a *Agent) setServerError(err error) {
 		slog.Info("sync restored")
 	}
 	a.lastErr = msg
+}
+
+// useServers follows the admin's list of servers. Callers hold a.mu, except
+// before the agent runs.
+func (a *Agent) useServers() error {
+	list := a.log.Servers()
+	if len(list) == 0 {
+		list = a.id.servers()
+	}
+	if old := a.servers.Swap(&list); old != nil && slices.Equal(*old, list) {
+		return nil
+	}
+	return a.client.SetServers(list)
 }
 
 // apply verifies what the server sent. Valid entries before a bad one are kept.
@@ -305,7 +327,7 @@ func (a *Agent) flush() error {
 		return nil
 	}
 	// Enforce first: a full disk must not delay a revocation.
-	err := a.reconcile()
+	err := errors.Join(a.reconcile(), a.useServers())
 	if serr := a.opt.Dir.SaveLog(a.log); serr != nil {
 		err = errors.Join(err, fmt.Errorf("cannot save network changes on this device: %w", serr))
 	}

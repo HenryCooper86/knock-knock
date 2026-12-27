@@ -18,10 +18,7 @@ func TestCannotFloodThirdParty(t *testing.T) {
 	}
 	defer victim.Close()
 	me, evil := trust.NewSigningKey(), trust.NewSigningKey()
-	b, err := New(Config{Identity: me, Server: "127.0.0.1:1", Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(Config{Identity: me, Servers: func() []trust.Server { return []trust.Server{{Addr: "127.0.0.1:1"}} }, Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
 	if _, _, err := b.Open(0); err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +58,7 @@ func TestCannotFloodThirdParty(t *testing.T) {
 
 func TestReplayedCallIsIgnored(t *testing.T) {
 	me, peerKey := trust.NewSigningKey(), trust.NewSigningKey()
-	b, err := New(Config{Identity: me, Server: "127.0.0.1:1", Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(Config{Identity: me, Servers: func() []trust.Server { return []trust.Server{{Addr: "127.0.0.1:1"}} }, Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
 	id := trust.PublicKey(peerKey)
 	b.AddPeer(id, netip.MustParseAddr("100.80.0.2"))
 	b.SetCandidates(id, PublicProbeKey(ProbeKey(peerKey)), nil)
@@ -109,10 +103,7 @@ func TestReplayedPingsAreBounded(t *testing.T) {
 }
 
 func TestNetworkChangeClearsBans(t *testing.T) {
-	b, err := New(Config{Identity: trust.NewSigningKey(), Server: "127.0.0.1:1", Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(Config{Identity: trust.NewSigningKey(), Servers: func() []trust.Server { return []trust.Server{{Addr: "127.0.0.1:1"}} }, Allowed: func(netip.AddrPort) bool { return true }, OnChange: func() {}, OnPath: func() {}})
 	id := trust.Key{5}
 	b.AddPeer(id, netip.MustParseAddr("100.80.0.2"))
 	c := &candidate{banned: time.Now().Add(time.Hour), bans: 5}

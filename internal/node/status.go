@@ -23,6 +23,7 @@ type Status struct {
 	Name        string       `json:"name"`
 	IP          netip.Addr   `json:"ip"`
 	Connected   bool         `json:"connected"`
+	Server      string       `json:"server"` // address of the one in use
 	ServerError string       `json:"server_error,omitempty"`
 	Entries     int          `json:"entries"`
 	Peers       []PeerStatus `json:"peers"`
@@ -76,7 +77,7 @@ func (a *Agent) Status() (Status, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
+	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
 	for id, p := range a.peers {

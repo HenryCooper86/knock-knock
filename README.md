@@ -5,9 +5,11 @@ Admins sign every membership change and each device checks the signatures, so a 
 server cannot add a device or redirect an address. See [docs/design.md](docs/design.md) for
 the design, its limits and the roadmap.
 
-**Status: step 5 of 6. Not ready for production.** Devices connect directly through most NATs and
+**Status: all 6 planned steps are done, but not ready for production;** see the end of the design
+document for what is missing. Devices connect directly through most NATs and
 use an encrypted relay when they cannot. Nothing is allowed until an admin-signed policy allows it.
-Devices reach each other by name, and can reach networks behind a device.
+Devices reach each other by name, and can reach networks behind a device. Three servers keep the network
+manageable when one fails.
 
 ## Try it
 
@@ -71,6 +73,20 @@ Devices reach each other by name, and can reach networks behind a device.
    the sign-in results it passes on. You still approve each device, and a device without a browser can
    be approved by its code. Update knock on every device before you turn this on.
 
+9. **Survive the loss of a server.** Start two more servers, on different machines, as in step 1. Each
+   prints its own claim link. All of them must be able to reach each other on their port. Then, on your computer:
+
+       ./bin/knock server add -        # paste the second server's claim link
+       ./bin/knock server add -        # and the third's
+       ./bin/knock server list         # says what can fail
+
+   Any one of the three can now fail or restart. Devices learn the new servers by themselves. Update knock
+   on every device before you add the first one. To replace a server for good: `knock server remove
+   <address>`, then add a new one. To update the servers, do one at a time.
+
+   If two of three are lost for good, stop the last one, run `knock-server --take-over` with its usual
+   `--data`, start it again, and remove the lost ones. Never do this while the others might still be running: there would be two networks.
+
 `knock status` shows connections and what was recently blocked. `knock revoke <name>` removes a device permanently.
 To enroll by approval instead of a secret link, use `knock link`, then `knock approve` or the dashboard.
 
@@ -80,4 +96,5 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/run.sh        # real programs in Linux containers; needs Docker
     test/e2e/policy.sh     # access rules with real connections; needs Docker
     test/e2e/route.sh      # names and networks behind a device; needs Docker
+    test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker

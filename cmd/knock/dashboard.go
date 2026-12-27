@@ -208,6 +208,12 @@ type (
 	}
 )
 
+type webServer struct {
+	Addr    string `json:"addr"`
+	State   string `json:"state"`
+	Working bool   `json:"working"`
+}
+
 // onlineFor is a little over the time between two announcements.
 const onlineFor = 150 * time.Second
 
@@ -218,7 +224,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	out := struct {
 		Network  string       `json:"network"`
 		Range    string       `json:"range"`
-		Server   string       `json:"server"`
+		Servers  []webServer  `json:"servers"`
 		JoinLink string       `json:"join_link"`
 		Devices  []webDevice  `json:"devices"`
 		Routes   []webRoute   `json:"routes"`
@@ -229,11 +235,20 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		Rules    int          `json:"rules"`
 		Access   []webAccess  `json:"access"` // null if there are too many devices
 	}{
-		Network: s.log.Name(), Range: s.log.Prefix().String(), Server: s.Server, JoinLink: s.link(link.Join, trust.Key{}).String(),
+		Network: s.log.Name(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
 		Devices: []webDevice{}, Routes: []webRoute{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
 	if c, _ := s.log.SignIn(); c.Issuer != "" {
 		out.SignIn = c.Issuer
+	}
+	if list, err := s.serverStates(ctx); err != nil {
+		return nil, err
+	} else if len(list) == 0 {
+		out.Servers = []webServer{{Addr: s.Server, State: "active", Working: true}}
+	} else {
+		for _, x := range list {
+			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online})
+		}
 	}
 	seen := map[trust.Key]trust.Announcement{}
 	signed, err := s.client.Announcements(ctx)

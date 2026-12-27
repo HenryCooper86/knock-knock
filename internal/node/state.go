@@ -22,8 +22,12 @@ import (
 
 // Identity is a device's private state. It never leaves the device.
 type Identity struct {
-	Server    string     `json:"server"`
-	ServerKey trust.Key  `json:"server_key"`
+	// The servers in the link this device joined with. A list in the log
+	// replaces them.
+	Server    string         `json:"server"`
+	ServerKey trust.Key      `json:"server_key"`
+	Others    []trust.Server `json:"other_servers,omitempty"`
+
 	Network   trust.Hash `json:"network"`
 	Name      string     `json:"name"`
 	Seed      []byte     `json:"seed"`
@@ -46,6 +50,14 @@ func (i Identity) valid() error {
 		return errors.New("identity file is damaged")
 	}
 	return nil
+}
+
+func (i Identity) servers() []trust.Server {
+	return append([]trust.Server{{Addr: i.Server, Key: i.ServerKey}}, i.Others...)
+}
+
+func (i *Identity) setServers(list []trust.Server) {
+	i.Server, i.ServerKey, i.Others = list[0].Addr, list[0].Key, list[1:]
 }
 
 // Key is the device's signing key.

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -34,7 +35,7 @@ type testNet struct {
 
 func newTestNet(t *testing.T) *testNet {
 	t.Setenv("KNOCK_ADMIN_DIR", t.TempDir())
-	s, err := server.Open(filepath.Join(t.TempDir(), "s.db"))
+	s, err := server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond})
 	n := &testNet{T: t, dash: &dash{host: "127.0.0.1:1", token: "TOKEN"}}
 	n.ok(err)
 	t.Cleanup(func() { s.Close() })
@@ -47,7 +48,7 @@ func newTestNet(t *testing.T) *testNet {
 	t.Cleanup(h.Close)
 	code, _ := s.ClaimCode()
 	addr := h.Listener.Addr().String()
-	n.ok(dispatch(t.Context(), "create", []string{link.Link{Kind: link.Claim, Addr: addr, Server: trust.PublicKey(key), Secret: code}.String()}))
+	n.ok(dispatch(t.Context(), "create", []string{link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: addr, Key: trust.PublicKey(key)}}, Secret: code}.String()}))
 	n.relink()
 	return n
 }
@@ -115,13 +116,14 @@ func (n *testNet) announce(dir node.Dir, head trust.Hash, entries int) {
 	a, err := trust.SignAnnouncement(id.Key(), trust.Announcement{Network: id.Network, Time: time.Now().UnixMilli(), ProbeKey: trust.Key{1},
 		Endpoints: []netip.AddrPort{}, Entries: uint64(entries), Head: head})
 	n.ok(err)
-	c, err := api.NewClient(id.Server, id.ServerKey, id.Key())
+	c, err := api.NewClient(id.Key(), trust.Server{Addr: id.Server, Key: id.ServerKey})
 	n.ok(err)
 	defer c.Close()
 	n.ok(c.Announce(n.Context(), a))
 }
 
 type stateView struct {
+	Servers []webServer
 	Devices []webDevice
 	Waiting []webWaiting
 	Policy  string
@@ -387,7 +389,7 @@ func (n *testNet) request(key ed25519.PrivateKey, name string) (trust.Signed, *a
 	rand.Read(wg[1:9])
 	req, err := trust.SignJoin(key, trust.JoinRequest{Network: n.link.Network, Name: name, WireGuard: wg})
 	n.ok(err)
-	c, err := api.NewClient(n.link.Addr, n.link.Server, key)
+	c, err := api.NewClient(key, n.link.Servers...)
 	n.ok(err)
 	n.Cleanup(c.Close)
 	return req, c
@@ -600,5 +602,62 @@ func TestBrowserPageHidesTheAddress(t *testing.T) {
 	b, _ := os.ReadFile(file)
 	if i, _ := os.Stat(file); i.Mode().Perm() != 0o600 || strings.Contains(string(b), "<script>") || !strings.Contains(string(b), "a=1&amp;b=") {
 		t.Errorf("%v %s", i.Mode(), b)
+	}
+}
+
+func TestDashboardShowsServers(t *testing.T) {
+	n := newTestNet(t)
+	var v stateView
+	n.must("state", nil, &v)
+	if len(v.Servers) != 1 || v.Servers[0].Addr != n.link.Servers[0].Addr || !v.Servers[0].Working {
+		t.Fatalf("got %+v", v.Servers)
+	}
+	s, err := open(t.Context())
+	n.ok(err)
+	gone := trust.Server{Addr: "127.0.0.1:1", Key: trust.Key{7}}
+	n.ok(s.submit(t.Context(), func(l *trust.Log) (trust.Signed, error) {
+		return l.SignServers(s.key, append(s.servers(), gone))
+	}))
+	n.must("state", nil, &v)
+	if len(v.Servers) != 2 || v.Servers[1].Addr != gone.Addr || v.Servers[1].Working {
+		t.Fatalf("got %+v", v.Servers)
+	}
+	// Links name every server from now on.
+	n.relink()
+	if len(n.link.Servers) != 2 {
+		t.Fatalf("got %s", n.link)
+	}
+	if err := dispatch(t.Context(), "server", []string{"remove", "nobody:1"}); err == nil || !strings.Contains(err.Error(), "no server") {
+		t.Fatal(err)
+	}
+	n.ok(s.removeServer(t.Context(), gone.Addr))
+	if err := s.removeServer(t.Context(), n.link.Servers[0].Addr); err == nil || !strings.Contains(err.Error(), "only server") {
+		t.Fatal(err)
+	}
+}
+
+// What a server says about the others is shown on a terminal.
+func TestServerListIsMadeSafe(t *testing.T) {
+	key, admin := trust.NewSigningKey(), trust.NewSigningKey()
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"servers":[{"addr":"\u001b[2Jevil:1","key":%q,"active":true},{"addr":"\u001b[2Jevil:2","key":%q}]}`, trust.PublicKey(key), trust.Key{1})
+	}))
+	h.TLS, _ = transport.ServerConfig(key)
+	h.StartTLS()
+	defer h.Close()
+	l, err := trust.Create(admin, "home", netip.MustParsePrefix("100.80.0.0/16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := trust.Server{Addr: h.Listener.Addr().String(), Key: trust.PublicKey(key)}
+	e, _ := l.SignServers(admin, []trust.Server{srv})
+	l.Append(e)
+	c, _ := api.NewClient(admin, srv)
+	list, err := (&session{client: c, log: l}).serverStates(t.Context())
+	if err != nil || len(list) != 1 || list[0].Server != srv {
+		t.Fatalf("got %+v, %v", list, err)
+	}
+	if a := advice(4, 3, 2); strings.Contains(a, "can fail without") {
+		t.Errorf("four servers, one voter down: %s", a)
 	}
 }

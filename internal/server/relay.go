@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,18 +21,36 @@ type relayConn struct {
 	stop  context.CancelFunc
 }
 
-// NextProtos adds the relay to an HTTP server on the same port.
+// NextProtos adds the relay and Raft to an HTTP server on the same port.
 func (s *Server) NextProtos() map[string]func(*http.Server, *tls.Conn, http.Handler) {
 	return map[string]func(*http.Server, *tls.Conn, http.Handler){
-		transport.RelayProtocol: func(_ *http.Server, c *tls.Conn, _ http.Handler) { s.serveRelay(c) },
+		transport.RelayProtocol:    func(_ *http.Server, c *tls.Conn, _ http.Handler) { s.serveRelay(c, false) },
+		transport.RelayForProtocol: func(_ *http.Server, c *tls.Conn, _ http.Handler) { s.serveRelay(c, true) },
+		transport.RaftProtocol:     func(_ *http.Server, c *tls.Conn, _ http.Handler) { s.serveRaft(c) },
 	}
 }
 
-func (s *Server) serveRelay(c *tls.Conn) {
+// serveRelay handles a device's connection, or one that another server passes on.
+func (s *Server) serveRelay(c *tls.Conn, passedOn bool) {
 	defer c.Close()
-	c.SetDeadline(time.Time{})
+	c.SetDeadline(time.Now().Add(10 * time.Second))
 	cs := c.ConnectionState()
 	who, err := transport.PeerKey(&cs)
+	if err != nil {
+		return
+	}
+	var conn net.Conn = c
+	if passedOn {
+		if !s.isPeer(who) {
+			return
+		}
+		conn = peerConn{c, s, who, nil}
+		if _, err := io.ReadFull(c, who[:]); err != nil {
+			return
+		}
+	}
+	c.SetDeadline(time.Time{})
+	l, err := s.turn(s.ctx, passedOn)
 	if err != nil {
 		return
 	}
@@ -42,8 +61,13 @@ func (s *Server) serveRelay(c *tls.Conn) {
 
 	// s.mu makes the check and registration atomic with revocation.
 	s.mu.Lock()
-	if err := s.require(who, device); err != nil {
+	if err := s.require(who, device); err != nil || l == nil && !s.active {
 		s.mu.Unlock()
+		return
+	}
+	if l != nil {
+		s.mu.Unlock()
+		s.passRelay(l, who, c)
 		return
 	}
 	s.relayMu.Lock()
@@ -65,7 +89,7 @@ func (s *Server) serveRelay(c *tls.Conn) {
 		defer stop()
 		relay.WriteLoop(ctx, c, me.queue)
 	}()
-	r := bufio.NewReaderSize(c, 64<<10)
+	r := bufio.NewReaderSize(conn, 64<<10)
 	for {
 		c.SetReadDeadline(time.Now().Add(relay.ReadTimeout))
 		f, err := relay.Read(r)

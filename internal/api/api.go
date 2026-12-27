@@ -11,8 +11,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -26,6 +28,26 @@ const PollTime = 25 * time.Second
 type ClaimRequest struct {
 	Code  trust.Key    `json:"code"`
 	Entry trust.Signed `json:"entry"`
+}
+
+type EnlistRequest struct {
+	Code    trust.Key    `json:"code"`
+	Genesis trust.Signed `json:"genesis"`
+	Servers trust.Signed `json:"servers"`
+}
+
+// ServerState is what the active server knows about one server.
+type ServerState struct {
+	trust.Server
+	Active  bool `json:"active"`
+	Online  bool `json:"online"`
+	Current bool `json:"current"` // has a complete copy
+	Voter   bool `json:"voter"`   // counts towards the majority that must be online
+	Leaving bool `json:"leaving"` // removed from the list, but still needed for now
+}
+
+type ServersResponse struct {
+	Servers []ServerState `json:"servers"`
 }
 
 type EntryRequest struct {
@@ -49,7 +71,8 @@ type LogResponse struct {
 type SyncResponse struct {
 	Entries       []trust.Signed `json:"entries"`
 	Announcements []trust.Signed `json:"announcements"`
-	// Epoch changes when the server restarts, which loses announcements.
+	// Epoch changes when another server becomes active, or the same one again
+	// after a restart, because announcements are not kept.
 	Epoch  string `json:"epoch"`
 	Cursor uint64 `json:"cursor"`
 }
@@ -67,50 +90,158 @@ func IsStatus(err error, status int) bool {
 	return errors.As(err, &e) && e.Status == status
 }
 
-// Client talks to a server as one identity.
+// Client talks to the network's servers as one identity. It stays with one
+// server and moves to the next when that one stops answering.
 type Client struct {
-	addr string
+	priv ed25519.PrivateKey
+
+	mu      sync.Mutex
+	targets []target
+	current int
+}
+
+type target struct {
+	trust.Server
 	http *http.Client
 }
 
-// NewClient returns a client that authenticates as priv to the pinned server.
-func NewClient(addr string, server trust.Key, priv ed25519.PrivateKey) (*Client, error) {
-	cfg, err := transport.ClientConfig(priv, server)
-	if err != nil {
-		return nil, err
+// NewClient returns a client that authenticates as priv to servers with pinned keys.
+func NewClient(priv ed25519.PrivateKey, servers ...trust.Server) (*Client, error) {
+	c := &Client{priv: priv}
+	if len(servers) == 0 {
+		return nil, errors.New("no server to connect to")
 	}
-	return &Client{addr: addr, http: &http.Client{
-		Timeout: PollTime + 15*time.Second,
-		// Following a redirect would let the server aim requests from this
-		// device at its local network.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{
-			TLSClientConfig:     cfg,
-			TLSHandshakeTimeout: 10 * time.Second,
-			IdleConnTimeout:     90 * time.Second,
-		},
-	}}, nil
+	return c, c.SetServers(servers)
 }
 
-// Close drops idle connections.
-func (c *Client) Close() { c.http.CloseIdleConnections() }
-
-func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
+// SetServers replaces the servers. Connections to ones that remain are kept.
+func (c *Client) SetServers(servers []trust.Server) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	old, now := c.targets, []target(nil)
+	current := 0
+	for i, s := range servers {
+		if j := slices.IndexFunc(old, func(t target) bool { return t.Server == s }); j >= 0 {
+			now = append(now, old[j])
+			if j == c.current {
+				current = i
+			}
+			continue
+		}
+		cfg, err := transport.ClientConfig(c.priv, s.Key)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+		now = append(now, target{s, &http.Client{
+			Timeout: PollTime + 15*time.Second,
+			// Following a redirect would let the server aim requests from this
+			// device at its local network.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport:     transport.HTTP(cfg),
+		}})
 	}
-	u := url.URL{Scheme: "https", Host: c.addr, Path: path, RawQuery: q.Encode()}
+	c.targets, c.current = now, current
+	for _, t := range old {
+		if !slices.Contains(servers, t.Server) {
+			t.http.CloseIdleConnections()
+		}
+	}
+	return nil
+}
+
+// Next moves on to another server, if there is one. Any of them could withhold
+// changes, so it is better not to depend on one for long.
+func (c *Client) Next() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.current = (c.current + 1) % len(c.targets)
+}
+
+// Server returns the server in use.
+func (c *Client) Server() trust.Server {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.targets[c.current].Server
+}
+
+// Close drops idle connections.
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.targets {
+		t.http.CloseIdleConnections()
+	}
+}
+
+// Unclear reports whether err leaves it open what happened to the request:
+// there was no answer, or the servers were just choosing which one is active.
+func Unclear(err error) bool {
+	var u *unreachable
+	var e *Error
+	return err != nil && (errors.As(err, &u) || !errors.As(err, &e) || e.Status == http.StatusServiceUnavailable)
+}
+
+// do sends a request to the current server and, while there is no useful
+// answer, to each other one. Requests must therefore be safe to repeat.
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return err
+		}
+	}
+	c.mu.Lock()
+	targets, first := c.targets, c.current
+	c.mu.Unlock()
+	var errs []error
+	for i := range targets {
+		t := targets[(first+i)%len(targets)]
+		err := t.do(ctx, method, path, q, body, out)
+		if !Unclear(err) && !IsStatus(err, http.StatusGone) {
+			c.mu.Lock()
+			if j := slices.IndexFunc(c.targets, func(x target) bool { return x.Server == t.Server }); j >= 0 {
+				c.current = j
+			}
+			c.mu.Unlock()
+			return err
+		}
+		if len(targets) == 1 || ctx.Err() != nil {
+			return err
+		}
+		errs = append(errs, fmt.Errorf("%s: %w", t.Addr, err))
+	}
+	return &unreachable{errs}
+}
+
+// unreachable means no server gave a useful answer.
+type unreachable struct{ errs []error }
+
+func (u *unreachable) Unwrap() []error { return u.errs }
+func (u *unreachable) Error() string {
+	var all []string
+	for _, e := range u.errs {
+		all = append(all, e.Error())
+	}
+	return "no server could help: " + strings.Join(all, "; ")
+}
+
+func (t target) do(ctx context.Context, method, path string, q url.Values, in []byte, out any) error {
+	var body io.Reader
+	if in != nil {
+		body = bytes.NewReader(in)
+	}
+	u := url.URL{Scheme: "https", Host: t.Addr, Path: path, RawQuery: q.Encode()}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := t.http.Do(req)
 	if err != nil {
+		var u *url.Error
+		if errors.As(err, &u) {
+			err = u.Err // without the long address
+		}
 		return fmt.Errorf("contacting server: %w", err)
 	}
 	defer resp.Body.Close()
@@ -140,6 +271,19 @@ func (c *Client) Claim(ctx context.Context, code trust.Key, genesis trust.Signed
 	return c.do(ctx, "POST", "/v1/claim", nil, ClaimRequest{code, genesis}, nil)
 }
 
+// Enlist adds an unclaimed server to an existing network. The server checks that
+// an admin of the network signed the list and that it is on it.
+func (c *Client) Enlist(ctx context.Context, code trust.Key, genesis, servers trust.Signed) error {
+	return c.do(ctx, "POST", "/v1/enlist", nil, EnlistRequest{code, genesis, servers}, nil)
+}
+
+// Servers says how each listed server is doing, for admins.
+func (c *Client) Servers(ctx context.Context) ([]ServerState, error) {
+	var r ServersResponse
+	err := c.do(ctx, "GET", "/v1/servers", nil, nil, &r)
+	return r.Servers, err
+}
+
 // Log fetches entries after the first n. Each page is passed to verify, which
 // must reject bad entries, or a hostile server could send them forever.
 func (c *Client) Log(ctx context.Context, n int, verify func([]trust.Signed) error) error {
@@ -159,6 +303,7 @@ func (c *Client) Log(ctx context.Context, n int, verify func([]trust.Signed) err
 }
 
 // Submit appends an entry. Status 409 means the caller's log is out of date.
+// Submitting an entry that is already in the log succeeds.
 func (c *Client) Submit(ctx context.Context, e trust.Signed) error {
 	return c.do(ctx, "POST", "/v1/entries", nil, EntryRequest{e}, nil)
 }

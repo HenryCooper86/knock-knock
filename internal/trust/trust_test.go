@@ -112,6 +112,10 @@ func TestTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	m["future_rule"] = true
+	refuse(t, l, must[Signed](t)(sign(domainEntry, admin, m)), "newer version")
+	// Nobody else can make it look as if an update is needed.
+	refuse(t, l, must[Signed](t)(sign(domainEntry, NewSigningKey(), m)), "unknown field")
+	m["seq"] = 7
 	refuse(t, l, must[Signed](t)(sign(domainEntry, admin, m)), "unknown field")
 
 	// The admin's signature does not excuse a swapped join request.

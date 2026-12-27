@@ -2,7 +2,7 @@
 # Tests names and networks behind a device in Linux containers. Needs Docker.
 #   a: a device    r: a device that forwards to the LAN
 #   h: a LAN host without knock    c: a device that is also on the LAN
-set -euo pipefail
+set -euo pipefail # so no "grep -q" at the end of a pipe: it stops reading early, which can fail the rest
 cd "$(dirname "$0")/../.."
 base=${KNOCK_E2E_IMAGE:-alpine:3} # set this if Docker Hub is unreachable
 image=knock-knock-nat-test
@@ -40,8 +40,8 @@ wait_for() { local what=$1; shift; for _ in $(seq 100); do "$@" >/dev/null 2>&1 
 up() { docker exec -d $id-$1 sh -c "exec knock up ${2:-} >>/tmp/up.log 2>&1"; wait_for "$1 to connect" sh -c "docker exec $id-$1 knock status | grep -q 'Server: connected'"; }
 stop() { in_ $1 pkill ${2:-} -x knock; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knock"; }
 apply() { printf "$1\n" | docker exec -i $id-a knock policy apply - --yes; }
-tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep -q hello; }
-clean() { ! in_ r iptables-save | grep KNOCK && in_ r iptables -S FORWARD | grep -qx -- "-P FORWARD ACCEPT" && [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; }
+tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep hello >/dev/null; }
+clean() { ! in_ r iptables-save | grep KNOCK && in_ r iptables -S FORWARD | grep -x -- "-P FORWARD ACCEPT" >/dev/null && [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; }
 lan_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$id-lan\").IPAddress}}" $id-$1; }
 subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' $id-lan)
 H=$(lan_ip h)

@@ -189,15 +189,15 @@ func TestRoutesNeverCarryTheTunnel(t *testing.T) {
 		{"192.168.0.0/16", "1.1.1.1", ""}, {"192.168.2.0/24", "1.1.1.1", ""}, {"192.168.2.0/24", "", "waiting to find"}, {"10.0.0.0/8", "10.5.0.1", ""},
 		{"10.0.0.0/8", "10.6.0.1", "control server"}, {"198.51.100.0/24", "198.51.100.1", "control server"},
 	} {
-		var server []netip.Addr
+		server := map[string][]netip.Addr{}
 		if c.server != "" {
-			server = append(server, ip(c.server))
+			server["x"] = []netip.Addr{ip(c.server)}
 		}
 		if got := (&systemState{server: server}).unusable(p(c.route), local); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s with server %q: %q", c.route, c.server, got)
 		}
 	}
-	s := &systemState{server: []netip.Addr{ip("1.1.1.1")}, dns: nameservers("# x\nsearch lan\nnameserver 10.6.0.53\nnameserver fe80::1%en0\n")}
+	s := &systemState{server: map[string][]netip.Addr{"x": {ip("1.1.1.1")}}, dns: nameservers("# x\nsearch lan\nnameserver 10.6.0.53\nnameserver fe80::1%en0\n")}
 	if got := s.unusable(p("10.6.0.0/16"), local); !strings.Contains(got, "DNS server, 10.6.0.53") {
 		t.Errorf("a route over the DNS server: %q", got)
 	}
@@ -312,7 +312,7 @@ func TestNameOfTheServer(t *testing.T) {
 	eventually(t, "the name", func() bool { return sys.short("vault.home.internal") == "vault" })
 	for server, want := range map[string]string{"Vault:8443": "", "vault.:8443": "", "vault.home.internal:8443": "absent", "vault.example.com:8443": "vault"} {
 		a.stop()
-		a.id.Server = server
+		a.servers.Store(&[]trust.Server{{Addr: "other.example.com:8443"}, {Addr: server}})
 		a.updateSystem(t.Context(), &systemState{})
 		if got := sys.short("vault.home.internal"); got != want {
 			t.Errorf("server %s: short name %q, want %q", server, got, want)

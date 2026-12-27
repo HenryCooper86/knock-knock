@@ -296,8 +296,16 @@ function warning() {
   const forked = names("forked"), ahead = names("ahead");
   const hiding = "the server may be hiding a change, such as a removed device. Find out before you let anyone in.";
   if (forked) return `The server gave a different network history to: ${forked}. So ${hiding}`;
+  const down = state.servers.filter((s) => !s.working).map((s) => s.addr).join(", ");
   if (ahead) return `These devices have network changes that this page has not received: ${ahead}. If this stays, ${hiding}`;
+  if (down) return `The active server cannot reach ${down}. The network keeps working, but repair or replace it before another one fails. See "knock server list".`;
   return "";
+}
+
+function servers() {
+  const active = state.servers.find((s) => s.state === "active");
+  if (state.servers.length === 1) return `Server ${state.servers[0].addr}.`;
+  return `${plural(state.servers.length, "server")}${active ? `, ${active.addr} is active` : ""}.`;
 }
 
 const views = { access: accessView, devices: devicesView, networks: networksView, invites: invitesView, rules: rulesView };
@@ -307,7 +315,7 @@ function render(force = false) {
   const online = state.devices.filter((d) => d.online).length, at = section();
   document.title = `${state.waiting.length ? `(${state.waiting.length}) ` : ""}${state.network}, knock-knock`;
   $("network").textContent = state.network;
-  $("summary").textContent = `${plural(state.devices.length, "device")}, ${online} online. Server ${state.server}.`;
+  $("summary").textContent = `${plural(state.devices.length, "device")}, ${online} online. ${servers()}`;
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
   for (const a of document.querySelectorAll("nav a")) {
     if (a.hash === "#" + at) a.setAttribute("aria-current", "page");

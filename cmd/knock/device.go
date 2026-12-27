@@ -148,7 +148,7 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			e.SetIndent("", "  ")
 			return e.Encode(s)
 		}
-		server := "connected"
+		server := "connected to " + s.Server
 		if !s.Connected {
 			server = "not connected"
 			if s.ServerError != "" {

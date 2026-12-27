@@ -9,7 +9,7 @@ because every device independently verifies admin signatures.
 - One organization per install, up to about 500 devices.
 - Linux and macOS clients, Linux server. Go throughout.
 - No code from NetBird or any other mesh product. Libraries are used for WireGuard,
-  cryptographic primitives, storage and (later) Raft.
+  cryptographic primitives, storage and Raft.
 
 ## Trust log
 
@@ -28,10 +28,12 @@ hash and an Ed25519 signature. Devices replay the log to derive the state.
 | `set_route` | admin | Names an address or network that is reached through a device. |
 | `remove_route` | admin | Removes it. Revoking the device does too. |
 | `sign_in` | admin | Sets the identity provider people can sign in with, or none. |
+| `servers` | admin | Replaces the list of control servers: addresses and keys. |
 
 Verifiers fail closed: an unknown entry type or field stops the log advancing.
 Signed bytes are transmitted verbatim, so there is no canonicalization step, and
-every signature has its own domain-separation prefix.
+every signature has its own domain-separation prefix. If the admin's signature shows that an unknown
+entry is genuine, the device says that it needs an update.
 
 ### Joining
 
@@ -117,6 +119,74 @@ a public provider anyone can sign in, and only the admin knows who belongs.
   because nothing can be taken out of it.
 - Versions of knock from before this feature reject a log that uses it, so update every device first.
 - Only RS256 and ES256 signatures are accepted.
+
+## Several servers
+
+A network can have up to five servers, normally three on different machines. Each has its own key and a
+complete copy of the log. Raft, from a library, keeps the copies in agreement and chooses one server that is
+**active**. Only that one answers; the others pass on requests and relay connections to it.
+
+- **Any server will do.** Devices, links and the admin's computer know every server and move to the next
+  when one stops answering. It is enough that a device can reach one of them.
+- **A change is made only when more than half of the servers have stored it.** So the loss of any one of
+  three loses nothing, and two halves of a broken network cannot both accept changes.
+- **When the active server fails,** the others choose a new one after one to three seconds. It does not know
+  yet who is online or waiting for approval; devices tell it again. Direct connections between devices do
+  not notice any of this. Relayed ones pause for a few seconds, or about 10 if a server vanished without a
+  word. A server that is stopped normally hands over first.
+- **The admin decides who is a server.** The list is a signed log entry, so a hostile server cannot send
+  devices to another one, or bring one into the cluster. Servers accept only each other, by key. A server
+  that was away while others were replaced learns the new list from the first one that contacts it, which
+  proves it with the signed entry.
+- **Joining needs both sides.** A new server prints a claim link. The admin's computer uses it to tell the
+  server which network it belongs to, with the signed list as proof.
+- **The number of servers with a vote is kept odd.** With two servers, only the first has a vote and the
+  second keeps a copy. Two votes would be worse than one: either failure would stop the network. New
+  servers get a vote once they have a complete copy, and a step that would leave no majority is not taken. For
+  the same reason a removed server must run until `knock server list` no longer shows it, unless it is lost.
+- **An unclear answer is resolved, not repeated.** If a server fails while a change is submitted, the same
+  signed entry is sent again. It cannot be added twice, and no second one is signed in its place.
+
+Every server checks every entry itself, so one hostile server among three cannot forge anything, just as a
+single one cannot. It can do everything else in the table above to the devices that use it: see metadata and
+withhold changes. This holds for each server, not only for the active one, because every server passes on
+answers that the device cannot tell from its own. Devices therefore change to another server every five
+minutes, which limits how long one server alone can hide a revocation. It does not help against an active
+server that hides it from all of them.
+
+Raft itself protects against servers that fail, not ones that lie. Some checks in front of it narrow the gap.
+A server refuses messages from another one that would add a server the admin did not list, push out a listed
+one, replace entries that were agreed on, or leave Raft unable to start. Servers need roughly correct clocks,
+because the clock limits how far a hostile one can push Raft's counters. Each also keeps its own copy of the
+log, apart from Raft's files. What remains:
+
+- A hostile server can disturb the others, for example by calling elections all the time.
+- It can make the network **accept no more changes**: it can become the active server and give the others
+  different entries, or give one of them a false position in Raft's log. Devices keep working with what they
+  have, and nothing is lost. To repair it, shut the hostile server down and use `--take-over` on an honest one.
+  If they differ, choose the one with the most entries: the admin's computer says so if a server has fewer
+  than it has seen.
+- A server that is new or was away for long can be misled with old lists that the admin once signed, because it
+  cannot know yet that newer ones exist. Only that server is affected. Remove it, delete its data and add it
+  again.
+
+More servers therefore mean more availability and more places to protect.
+
+To get rid of a hostile server, shut it down first if you can, then remove it. If you cannot, remove it
+anyway: the others stop listening to it about 15 seconds after they know the new list, provided that enough
+of them are online to go on without it.
+
+If more than half of the servers are lost for good, `knock-server --take-over` makes one continue alone, from
+its own copy of the log. A change that only the lost servers had stored is then missing. Devices that already
+have it notice that the server has fewer entries than they do. The admin's computer has a copy of the log
+too, but there is no command yet to restore a server from it. Delete the data of the other old servers before
+adding them again.
+
+Do not restore a single server from an old backup: it would have forgotten changes that it promised to
+keep, and the network could lose them. Remove it, delete its data and add it as a new one instead.
+
+Updating: a server that meets an entry from a newer version stops and says so, because it could not follow
+the network. Update the servers one at a time, then the admin's computer.
 
 ## Transport
 
@@ -261,9 +331,9 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 3. Signed policies, deny by default, reachability explanations (done)
 4. Private names, networks behind devices (done)
 5. Dashboard, OIDC sign-in (done)
-6. Three-node clustering with Raft
+6. Three-server clusters (done)
 
-Also needed before production use: never signing two entries for one log position after a failed
-submission, passphrase or hardware protection for the admin key,
+Also needed before production use: never signing two entries for one log position when a
+command gives up or is interrupted, restoring a server from the admin's copy of the log, passphrase or hardware protection for the admin key,
 adding and removing admin keys, WireGuard key rotation,
 relay bandwidth limits per device, and an independent security review.

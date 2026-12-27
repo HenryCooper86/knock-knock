@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -156,10 +155,8 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 		return nil
 	}
 	if !yes {
-		fmt.Print("\nApply this policy? [y/N] ")
-		answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-			return errors.New("nothing was changed")
+		if err := confirm("\nApply this policy?"); err != nil {
+			return err
 		}
 	}
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {

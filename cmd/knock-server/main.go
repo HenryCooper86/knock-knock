@@ -14,6 +14,7 @@ import (
 
 	"knock-knock/internal/link"
 	"knock-knock/internal/server"
+	"knock-knock/internal/trust"
 )
 
 func main() {
@@ -27,28 +28,38 @@ func run() error {
 	data := flag.String("data", "/var/lib/knock-server", "directory for the server database")
 	listen := flag.String("listen", ":8443", "address to listen on")
 	advertise := flag.String("advertise", "", "host:port devices use to reach this server (required)")
+	takeOver := flag.Bool("take-over", false, "make this server continue without the others, then exit; only if most of them are lost for good")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flag.Arg(0))
 	}
-	if host, port, err := net.SplitHostPort(*advertise); err != nil || host == "" || port == "" {
+	if !*takeOver && !trust.ValidAddr(*advertise) {
 		return fmt.Errorf("--advertise is required, for example --advertise vpn.example.com:8443")
 	}
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		return err
 	}
-	s, err := server.Open(filepath.Join(*data, "server.db"))
+	s, err := server.Open(server.Config{Path: filepath.Join(*data, "server.db"), TakeOver: *takeOver})
 	if err != nil {
 		return err
 	}
 	defer s.Close()
+	if *takeOver {
+		fmt.Println("This server no longer waits for the others. Start it normally now, then run 'knock server remove' for each one\nthat is lost. Never start those again without deleting their data first.")
+		return nil
+	}
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
 	if code, unclaimed := s.ClaimCode(); unclaimed {
-		fmt.Printf("This server has no network yet. On your own computer, run 'knock create -' and paste this link:\n\n  %s\n\nKeep it private: whoever uses it first owns the server.\n\n",
-			link.Link{Kind: link.Claim, Addr: *advertise, Server: s.Key(), Secret: code})
+		fmt.Printf("This server has no network yet. On your own computer, run 'knock create -' and paste this link.\nTo add the server to a network you have, run 'knock server add -' instead.\n\n  %s\n\nKeep it private: whoever uses it first owns the server.\n\n",
+			link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: *advertise, Key: s.Key()}}, Secret: code})
+	}
+	for _, x := range s.Listed() {
+		if x.Key == s.Key() && x.Addr != *advertise {
+			slog.Warn("devices and other servers use the address in the network's list, not the one given here", "list", x.Addr, "advertise", *advertise)
+		}
 	}
 	// STUN uses the UDP port with the same number, so there is one port to open.
 	pc, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(ln.Addr().(*net.TCPAddr).AddrPort()))

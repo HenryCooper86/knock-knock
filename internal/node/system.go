@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"knock-knock/internal/filter"
@@ -122,8 +123,8 @@ func (a *Agent) systemLoop(ctx context.Context) error {
 }
 
 type systemState struct {
-	server []netip.Addr // last known addresses
-	dns    []netip.Addr // needed to find the server, if it has a name
+	server map[string][]netip.Addr // last known addresses of each server
+	dns    []netip.Addr            // needed to find one that has a name
 	failed map[netip.Prefix]failure
 	said   map[string]string // problems already logged
 }
@@ -160,16 +161,19 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	r := a.routeAccess(self, nil)
 	domain := "." + a.log.Name() + ".internal"
 	var names []netif.Name
-	server, _, _ := net.SplitHostPort(a.id.Server)
-	server = strings.TrimSuffix(strings.ToLower(server), ".")
+	servers := map[string]bool{}
+	for _, x := range *a.servers.Load() {
+		host, _, _ := net.SplitHostPort(x.Addr)
+		servers[strings.TrimSuffix(strings.ToLower(host), ".")] = true
+	}
 	add := func(ip netip.Addr, name string) {
 		n := netif.Name{IP: ip, Full: name + domain, Short: name}
 		// People choose their devices' names. One must not lead this device
-		// away from the control server.
-		if n.Full == server {
+		// away from a control server.
+		if servers[n.Full] {
 			return
 		}
-		if n.Short == server {
+		if servers[n.Short] {
 			n.Short = ""
 		}
 		names = append(names, n)
@@ -188,7 +192,7 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	slices.SortFunc(names, func(x, y netif.Name) int { return strings.Compare(x.Full, y.Full) })
 
 	if len(r.use) > 0 {
-		s.lookUp(ctx, a.id.Server)
+		s.lookUp(ctx, *a.servers.Load())
 	}
 	local := slices.DeleteFunc(localPrefixes(), a.log.Prefix().Overlaps)
 	states := map[string]string{}
@@ -296,14 +300,18 @@ func (s *systemState) unusable(p netip.Prefix, local []netip.Prefix) string {
 			return fmt.Sprintf("not needed or not usable: this device's own network is %s", l.Masked())
 		}
 	}
-	if len(s.server) == 0 {
-		return "waiting to find the control server's address, which must not be inside it"
-	}
 	r := &routing{[]netip.Prefix{p}, local}
-	for _, ip := range s.server {
-		if r.tunneled(ip) {
-			return fmt.Sprintf("not usable: it contains the control server, %s", ip)
+	known := false
+	for _, ips := range s.server {
+		for _, ip := range ips {
+			known = true
+			if r.tunneled(ip) {
+				return fmt.Sprintf("not usable: it contains the control server, %s", ip)
+			}
 		}
+	}
+	if !known {
+		return "waiting to find the control server's address, which must not be inside it"
 	}
 	for _, ip := range s.dns {
 		if r.tunneled(ip) {
@@ -313,26 +321,44 @@ func (s *systemState) unusable(p netip.Prefix, local []netip.Prefix) string {
 	return ""
 }
 
-// lookUp finds the server's addresses, keeping the old ones on failure.
-func (s *systemState) lookUp(ctx context.Context, server string) {
-	host, _, err := net.SplitHostPort(server)
-	if err != nil {
-		return
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		s.server, s.dns = []netip.Addr{ip.Unmap()}, nil
-		return
-	}
-	b, _ := os.ReadFile("/etc/resolv.conf")
-	s.dns = nameservers(string(b))
+// lookUp finds the servers' addresses, keeping old ones on failure.
+func (s *systemState) lookUp(ctx context.Context, servers []trust.Server) {
+	found := map[string][]netip.Addr{}
+	s.dns = nil
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host); err == nil && len(ips) > 0 {
-		s.server = s.server[:0]
-		for _, ip := range ips {
-			s.server = append(s.server, ip.Unmap())
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, x := range servers {
+		host, _, err := net.SplitHostPort(x.Addr)
+		if err != nil {
+			continue
 		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			mu.Lock()
+			found[host] = []netip.Addr{ip.Unmap()}
+			mu.Unlock()
+			continue
+		}
+		if s.dns == nil {
+			b, _ := os.ReadFile("/etc/resolv.conf")
+			s.dns = nameservers(string(b))
+		}
+		old := s.server[host]
+		wg.Go(func() {
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil || len(ips) == 0 {
+				ips = old
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, ip := range ips {
+				found[host] = append(found[host], ip.Unmap())
+			}
+		})
 	}
+	wg.Wait()
+	s.server = found
 }
 
 func nameservers(conf string) (out []netip.Addr) {

@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
-	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -57,18 +56,18 @@ func Read(r *bufio.Reader) (f Frame, err error) {
 	return f, err
 }
 
-// steady allows each write its own time limit, so a busy connection is only cut
+// Steady allows each write its own time limit, so a busy connection is only cut
 // if it stops making progress.
-type steady struct{ net.Conn }
+type Steady struct{ net.Conn }
 
-func (s steady) Write(b []byte) (int, error) {
+func (s Steady) Write(b []byte) (int, error) {
 	s.SetWriteDeadline(time.Now().Add(writeTimeout))
 	return s.Conn.Write(b)
 }
 
 // WriteLoop sends queued frames until ctx ends, batching what is ready.
 func WriteLoop(ctx context.Context, c net.Conn, q *Queue) error {
-	w := bufio.NewWriterSize(steady{c}, 32<<10)
+	w := bufio.NewWriterSize(Steady{c}, 32<<10)
 	for {
 		select {
 		case <-ctx.Done():
@@ -92,8 +91,8 @@ func WriteLoop(ctx context.Context, c net.Conn, q *Queue) error {
 
 // Client keeps a connection to the relay.
 type Client struct {
-	addr      string
-	tls       *tls.Config
+	servers   func() []trust.Server
+	priv      ed25519.PrivateKey
 	out       *Queue
 	receive   func(Frame)
 	onConnect func()
@@ -108,16 +107,12 @@ type Client struct {
 	heard    time.Time
 }
 
-// NewClient returns a client that authenticates as priv. receive is called for
+// NewClient returns a client that authenticates as priv to one of the servers
+// at a time, moving on when a connection fails. receive is called for
 // every packet and onConnect each time the relay becomes available.
-func NewClient(addr string, server trust.Key, priv ed25519.PrivateKey, receive func(Frame), onConnect func()) (*Client, error) {
-	cfg, err := transport.ClientConfig(priv, server)
-	if err != nil {
-		return nil, err
-	}
-	cfg.NextProtos = []string{transport.RelayProtocol}
-	return &Client{addr: addr, tls: cfg, out: NewQueue(), hurry: make(chan struct{}, 1), receive: receive, onConnect: onConnect,
-		checkAfter: checkAfter, checkTimeout: checkTimeout}, nil
+func NewClient(servers func() []trust.Server, priv ed25519.PrivateKey, receive func(Frame), onConnect func()) *Client {
+	return &Client{servers: servers, priv: priv, out: NewQueue(), hurry: make(chan struct{}, 1), receive: receive, onConnect: onConnect,
+		checkAfter: checkAfter, checkTimeout: checkTimeout}
 }
 
 // Connected reports whether packets can currently be relayed.
@@ -159,17 +154,27 @@ func (c *Client) Check() {
 // Run connects and reconnects until ctx ends.
 func (c *Client) Run(ctx context.Context) {
 	backoff := time.Second
-	for ctx.Err() == nil {
+	for i := 0; ctx.Err() == nil; i++ {
 		start := time.Now()
-		err := c.session(ctx)
+		servers := c.servers()
+		s := servers[i%len(servers)]
+		err := c.session(ctx, s)
 		c.connected.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
-		slog.Debug("relay disconnected", "err", err)
+		slog.Debug("relay disconnected", "server", s.Addr, "err", err)
 		// A relay that accepts and then drops us must not be retried in a tight loop.
 		if time.Since(start) > time.Minute {
 			backoff = time.Second
+		}
+		// Try the others soon, but not every device at the same moment.
+		if (i+1)%len(servers) != 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(rand.N(300 * time.Millisecond)):
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -182,18 +187,12 @@ func (c *Client) Run(ctx context.Context) {
 	}
 }
 
-func (c *Client) session(ctx context.Context) error {
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: c.tls}
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, err := d.DialContext(dctx, "tcp", c.addr)
+func (c *Client) session(ctx context.Context, s trust.Server) error {
+	conn, err := transport.Dial(ctx, c.priv, s, transport.RelayProtocol)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if conn.(*tls.Conn).ConnectionState().NegotiatedProtocol != transport.RelayProtocol {
-		return errors.New("server does not offer a relay")
-	}
 	c.out.Clear() // stale packets from the previous connection
 	c.setConn(conn)
 	defer c.setConn(nil)

@@ -52,8 +52,8 @@ const (
 // Config configures a Bind.
 type Config struct {
 	Identity ed25519.PrivateKey
-	Server   string // host:port, for both relay (TCP) and STUN (UDP)
-	Key      trust.Key
+	// Servers returns the servers to use for the relay (TCP) and STUN (UDP).
+	Servers func() []trust.Server
 	// Allowed filters addresses worth sending to.
 	Allowed func(netip.AddrPort) bool
 	// OnChange is called when this device's public address changes.
@@ -149,6 +149,7 @@ type Bind struct {
 	peers   map[trust.Key]*peer // by identity
 	pending map[txID]pending
 	mapped  [2]mapping // IPv4, IPv6
+	stunOK  bool       // the last request was answered
 	cold    map[netip.Addr]*bucket
 
 	recvMu sync.RWMutex
@@ -163,15 +164,14 @@ type bucket struct {
 }
 
 // New returns a Bind. Call Run to start finding paths.
-func New(cfg Config) (*Bind, error) {
+func New(cfg Config) *Bind {
 	b := &Bind{
 		cfg: cfg, udp: conn.NewDefaultBind(), probe: ProbeKey(cfg.Identity), relayed: make(chan relay.Frame, 256),
 		peers: map[trust.Key]*peer{}, pending: map[txID]pending{},
 		cold: map[netip.Addr]*bucket{}, recv: map[netip.AddrPort]*received{}, stunNow: make(chan struct{}, 1),
 	}
-	var err error
-	b.relay, err = relay.NewClient(cfg.Server, cfg.Key, cfg.Identity, b.fromRelay, func() { b.wake(); cfg.OnPath() })
-	return b, err
+	b.relay = relay.NewClient(cfg.Servers, cfg.Identity, b.fromRelay, func() { b.wake(); cfg.OnPath() })
+	return b
 }
 
 // DisableUDP makes the device behave as if a firewall blocked all UDP.
@@ -648,11 +648,16 @@ func (p *peer) learn(c *candidate, now time.Time) bool {
 }
 
 func (b *Bind) stunLoop(ctx context.Context) {
-	host, port, err := net.SplitHostPort(b.cfg.Server)
-	if err != nil {
-		return
-	}
+	server := 0
 	for first := 0; ; first++ {
+		b.mu.Lock()
+		if first > 0 && !b.stunOK {
+			server++ // it did not answer, so ask the next one
+		}
+		b.stunOK = false
+		b.mu.Unlock()
+		servers := b.cfg.Servers()
+		host, port, _ := net.SplitHostPort(servers[server%len(servers)].Addr)
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		ips, _ := net.DefaultResolver.LookupNetIP(rctx, "ip", host)
 		p, perr := net.DefaultResolver.LookupPort(rctx, "udp", port)
@@ -708,6 +713,7 @@ func (b *Bind) onSTUN(pkt []byte) {
 	if m.id == id && id != (stun.TxID{}) {
 		changed = m.addr != addr
 		m.addr, m.at, m.id = addr, time.Now(), stun.TxID{}
+		b.stunOK = true
 	}
 	b.mu.Unlock()
 	if changed {

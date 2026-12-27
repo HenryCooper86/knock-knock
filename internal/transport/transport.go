@@ -3,19 +3,44 @@
 package transport
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"math/big"
+	"net"
+	"net/http"
 	"time"
 
 	"knock-knock/internal/trust"
 )
 
-// RelayProtocol is the TLS application protocol that selects the relay.
-const RelayProtocol = "knock-relay/1"
+// TLS application protocols that share the server's port with HTTP.
+const (
+	RelayProtocol = "knock-relay/1"
+	// RelayForProtocol carries a device's relay connection from the server it
+	// reached to the active one. The device's key comes first.
+	RelayForProtocol = "knock-relay-for/1"
+	// RaftProtocol keeps the servers' copies of the log in agreement.
+	RaftProtocol = "knock-raft/1"
+)
+
+// Dialer notices within about 15 seconds that the other computer is gone, even
+// if it lost power and could not say so.
+var Dialer = &net.Dialer{Timeout: 5 * time.Second, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 6 * time.Second, Interval: 3 * time.Second, Count: 3}}
+
+// HTTP returns a transport for HTTPS with cfg.
+func HTTP(cfg *tls.Config) *http.Transport {
+	return &http.Transport{
+		DialContext:         Dialer.DialContext,
+		TLSClientConfig:     cfg,
+		TLSHandshakeTimeout: 5 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+		MaxIdleConnsPerHost: 32,
+	}
+}
 
 func certificate(priv ed25519.PrivateKey) (tls.Certificate, error) {
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
@@ -47,7 +72,7 @@ func ServerConfig(priv ed25519.PrivateKey) (*tls.Config, error) {
 		Certificates: []tls.Certificate{cert},
 		// Proves the client holds the key. Handlers decide what it may do.
 		ClientAuth: tls.RequireAnyClientCert,
-		NextProtos: []string{"http/1.1", RelayProtocol},
+		NextProtos: []string{"http/1.1", RelayProtocol, RelayForProtocol, RaftProtocol},
 	}, err
 }
 
@@ -69,4 +94,24 @@ func ClientConfig(priv ed25519.PrivateKey, server trust.Key) (*tls.Config, error
 			return err
 		},
 	}, err
+}
+
+// Dial opens a connection to s for one of the protocols above.
+func Dial(ctx context.Context, priv ed25519.PrivateKey, s trust.Server, protocol string) (*tls.Conn, error) {
+	cfg, err := ClientConfig(priv, s.Key)
+	if err != nil {
+		return nil, err
+	}
+	cfg.NextProtos = []string{protocol}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c, err := (&tls.Dialer{NetDialer: Dialer, Config: cfg}).DialContext(ctx, "tcp", s.Addr)
+	if err != nil {
+		return nil, err
+	}
+	if t := c.(*tls.Conn); t.ConnectionState().NegotiatedProtocol == protocol {
+		return t, nil
+	}
+	c.Close()
+	return nil, errors.New("server does not offer " + protocol)
 }

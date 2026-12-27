@@ -1,15 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
-	"os"
 	"slices"
-	"strings"
 
 	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
@@ -91,10 +88,8 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 		}
 		printChanges(cs)
 		if !yes {
-			fmt.Print("\nAdd it? [y/N] ")
-			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-				return errors.New("nothing was changed")
+			if err := confirm("\nAdd it?"); err != nil {
+				return err
 			}
 		}
 	}

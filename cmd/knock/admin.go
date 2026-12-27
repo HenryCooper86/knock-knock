@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -68,9 +69,6 @@ func open(ctx context.Context) (*session, error) {
 		return nil, errors.New("admin key file is damaged")
 	}
 	s.key = ed25519.NewKeyFromSeed(s.Seed)
-	if s.client, err = api.NewClient(s.Server, s.ServerKey, s.key); err != nil {
-		return nil, err
-	}
 	var saved []trust.Signed
 	if err := dir.Load(adminLog, &saved); err == nil {
 		if s.log, err = trust.Load(s.Network, saved); err != nil {
@@ -78,6 +76,12 @@ func open(ctx context.Context) (*session, error) {
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	if s.client, err = api.NewClient(s.key, s.servers()...); err != nil {
+		return nil, err
+	}
+	for range rand.IntN(len(s.servers())) {
+		s.client.Next()
 	}
 	if err := s.update(ctx); err != nil {
 		if s.log == nil && api.IsStatus(err, 404) {
@@ -150,7 +154,7 @@ func (s *session) submit(ctx context.Context, sign func(*trust.Log) (trust.Signe
 }
 
 func (s *session) link(kind string, secret trust.Key) link.Link {
-	l := link.Link{Kind: kind, Addr: s.Server, Server: s.ServerKey, Network: s.Network, Secret: secret}
+	l := link.Link{Kind: kind, Servers: s.servers(), Network: s.Network, Secret: secret}
 	if c, e := s.log.SignIn(); kind == link.Join && c.Issuer != "" {
 		l.SignIn = trust.EntryHash(e)
 	}
@@ -189,7 +193,7 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		// from an interrupted create only if the server says it is unclaimed.
 		var old adminState
 		if err := dir.Load(adminFile, &old); err == nil {
-			if len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Server {
+			if len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Servers[0].Key {
 				return fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to manage another network", dir)
 			}
 			if _, err := open(ctx); err == nil {
@@ -208,8 +212,8 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		s := &session{adminState: adminState{l.Addr, l.Server, log.ID(), key.Seed()}, dir: dir, key: key, log: log}
-		if s.client, err = api.NewClient(s.Server, s.ServerKey, key); err != nil {
+		s := &session{adminState: adminState{l.Servers[0].Addr, l.Servers[0].Key, log.ID(), key.Seed()}, dir: dir, key: key, log: log}
+		if s.client, err = api.NewClient(key, l.Servers...); err != nil {
 			return err
 		}
 		// Save the key first: losing it after the claim would lose the network.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests access rules with real connections in Linux containers. Needs Docker.
 #   a: group ops    b: group servers    c: no group
-set -euo pipefail
+set -euo pipefail # so no "grep -q" at the end of a pipe: it stops reading early, which can fail the rest
 cd "$(dirname "$0")/../.."
 image=${KNOCK_E2E_IMAGE:-alpine:3} # set this if Docker Hub is unreachable
 id=knock-policy-$$
@@ -30,7 +30,7 @@ fail() { echo "FAILED: $*"; exit 1; }
 wait_for() { local what=$1; shift; for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; fail "$what"; }
 up() { docker exec -d $id-$1 sh -c 'exec knock up >>/tmp/up.log 2>&1'; }
 apply() { echo "$1" | docker exec -i $id-a knock policy apply - --yes; }
-tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep -q hello; }
+tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep hello >/dev/null; }
 A=100.80.0.1 B=100.80.0.2
 
 wait_for "server" sh -c "docker logs $id-srv 2>&1 | grep -q knock://"

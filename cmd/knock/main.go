@@ -31,6 +31,11 @@ Admin commands (run as yourself; the admin key stays on this computer):
   knock invites                              list usable invites
   knock revoke-invite <id>                   cancel an invite
 
+  knock server list                          show the servers and whether they work
+  knock server add - [--yes]                 add one, so that the network survives a failure;
+                                             asks for the claim link the new server printed
+  knock server remove <address>
+
   knock dashboard [--port N] [--no-open]     manage all of this in your browser
 
 Access commands (nothing is allowed until a policy allows it):
@@ -63,7 +68,7 @@ var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status},
 }
 

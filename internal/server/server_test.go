@@ -37,7 +37,7 @@ func start(t *testing.T) *fixture {
 func (f *fixture) run() {
 	f.Helper()
 	var err error
-	if f.srv, err = Open(f.path); err != nil {
+	if f.srv, err = Open(Config{Path: f.path, Heartbeat: 50 * time.Millisecond}); err != nil {
 		f.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -52,7 +52,7 @@ func (f *fixture) run() {
 }
 
 func (f *fixture) as(k ed25519.PrivateKey) *api.Client {
-	c, err := api.NewClient(f.addr, f.srv.Key(), k)
+	c, err := api.NewClient(k, trust.Server{Addr: f.addr, Key: f.srv.Key()})
 	if err != nil {
 		f.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestSignInSettingsAndSize(t *testing.T) {
 
 func TestWrongServerKey(t *testing.T) {
 	f := start(t)
-	c, err := api.NewClient(f.addr, trust.PublicKey(trust.NewSigningKey()), f.admin)
+	c, err := api.NewClient(f.admin, trust.Server{Addr: f.addr, Key: trust.PublicKey(trust.NewSigningKey())})
 	f.ok(err)
 	if err := c.Log(t.Context(), 0, nil); err == nil || api.IsStatus(err, 404) {
 		t.Fatalf("talked to a server with the wrong key: %v", err)
@@ -270,7 +270,7 @@ func TestClientIgnoresRedirects(t *testing.T) {
 	evil.TLS = cfg
 	evil.StartTLS()
 	defer evil.Close()
-	c, err := api.NewClient(evil.Listener.Addr().String(), trust.PublicKey(key), trust.NewSigningKey())
+	c, err := api.NewClient(trust.NewSigningKey(), trust.Server{Addr: evil.Listener.Addr().String(), Key: trust.PublicKey(key)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestServerMessagesAreMadeSafe(t *testing.T) {
 	evil.TLS = cfg
 	evil.StartTLS()
 	defer evil.Close()
-	c, err := api.NewClient(evil.Listener.Addr().String(), trust.PublicKey(key), trust.NewSigningKey())
+	c, err := api.NewClient(trust.NewSigningKey(), trust.Server{Addr: evil.Listener.Addr().String(), Key: trust.PublicKey(key)})
 	if err != nil {
 		t.Fatal(err)
 	}

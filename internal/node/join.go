@@ -32,7 +32,8 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 	switch {
 	case missing(err):
 		id = NewIdentity()
-		id.Server, id.ServerKey, id.Network, id.Name, id.Operator = l.Addr, l.Server, l.Network, name, operator
+		id.Network, id.Name, id.Operator = l.Network, name, operator
+		id.setServers(l.Servers)
 		if err := dir.Save(fileIdentity, id); err != nil {
 			return none, err
 		}
@@ -49,13 +50,14 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 			return none, err
 		}
 		// Enrollment did not finish. Take the new link's details and carry on.
-		id.Server, id.ServerKey, id.Name, id.Operator = l.Addr, l.Server, name, operator
+		id.Name, id.Operator = name, operator
+		id.setServers(l.Servers)
 		if err := dir.Save(fileIdentity, id); err != nil {
 			return none, err
 		}
 	}
 
-	self, err := api.NewClient(id.Server, id.ServerKey, id.Key())
+	self, err := api.NewClient(id.Key(), id.servers()...)
 	if err != nil {
 		return none, err
 	}
@@ -114,8 +116,7 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 		if err == nil {
 			return d, nil
 		}
-		var reply *api.Error
-		if errors.As(err, &reply) && reply.Status != http.StatusForbidden {
+		if !api.Unclear(err) && !api.IsStatus(err, http.StatusForbidden) {
 			return none, err
 		}
 		// Requests expire on the server and are lost if it restarts.
@@ -141,7 +142,7 @@ func finish(ctx context.Context, dir Dir, id Identity, c *api.Client) (trust.Dev
 }
 
 func useInvite(ctx context.Context, id Identity, invite ed25519.PrivateKey, req trust.Signed) error {
-	c, err := api.NewClient(id.Server, id.ServerKey, invite)
+	c, err := api.NewClient(invite, id.servers()...)
 	if err != nil {
 		return err
 	}
@@ -150,6 +151,10 @@ func useInvite(ctx context.Context, id Identity, invite ed25519.PrivateKey, req 
 		return l.SignDevice(invite, req)
 	})
 }
+
+// resendFor is how long Submit keeps asking what became of an entry. Choosing
+// another active server takes a few seconds.
+const resendFor = 20 * time.Second
 
 // Submit signs an entry on top of the server's current log and appends it,
 // signing again if someone else got there first. A non-nil known log is
@@ -164,9 +169,17 @@ func Submit(ctx context.Context, c *api.Client, network trust.Hash, known *trust
 		if err != nil {
 			return err
 		}
-		err = c.Submit(ctx, e)
+		// Without a clear answer the entry may or may not be in the log. Sending
+		// the same one again settles that; signing another could do it twice.
+		start, wait := time.Now(), 250*time.Millisecond
+		for err = c.Submit(ctx, e); api.Unclear(err) && time.Since(start) < resendFor && sleep(ctx, wait); wait = min(2*wait, 2*time.Second) {
+			err = c.Submit(ctx, e)
+		}
 		if err == nil {
 			return known.Append(e)
+		}
+		if api.Unclear(err) {
+			return fmt.Errorf("it is not clear whether this change was made, so check before you repeat it: %w", err)
 		}
 		if !api.IsStatus(err, http.StatusConflict) {
 			return err
@@ -199,5 +212,16 @@ func Update(ctx context.Context, c *api.Client, network trust.Hash, known *trust
 	if err == nil && known == nil {
 		err = errors.New("server sent an empty log")
 	}
+	if err == nil {
+		err = useServers(c, known)
+	}
 	return known, err
+}
+
+// useServers makes c use the servers an admin listed, if any.
+func useServers(c *api.Client, l *trust.Log) error {
+	if list := l.Servers(); len(list) > 0 {
+		return c.SetServers(list)
+	}
+	return nil
 }

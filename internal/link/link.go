@@ -5,7 +5,6 @@ package link
 import (
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 
 	"knock-knock/internal/trust"
@@ -18,20 +17,23 @@ const (
 	Join   = "join"   // public: requests approval
 )
 
-// Link locates a server and pins its key.
+// Link locates the servers and pins their keys.
 type Link struct {
 	Kind    string
-	Addr    string // host:port
-	Server  trust.Key
-	Network trust.Hash // Invite and Join
-	Secret  trust.Key  // claim code, or Ed25519 seed of the invite key
+	Servers []trust.Server // any of them will do
+	Network trust.Hash     // Invite and Join
+	Secret  trust.Key      // claim code, or Ed25519 seed of the invite key
 	// SignIn is the log entry that says how people sign in, for Join. A new
 	// device cannot tell whether the server gives it an outdated one.
 	SignIn trust.Hash
 }
 
 func (l Link) String() string {
-	s := fmt.Sprintf("knock://%s/%s/%s", l.Addr, l.Kind, l.Server)
+	var addrs, keys []string
+	for _, s := range l.Servers {
+		addrs, keys = append(addrs, s.Addr), append(keys, s.Key.String())
+	}
+	s := fmt.Sprintf("knock://%s/%s/%s", strings.Join(addrs, ","), l.Kind, strings.Join(keys, ","))
 	if l.Kind != Claim {
 		s += "/" + l.Network.String()
 	}
@@ -51,15 +53,23 @@ func Parse(s string) (l Link, err error) {
 	if !ok || len(p) < 4 {
 		return l, bad
 	}
-	l.Addr, l.Kind = p[0], p[1]
+	l.Kind = p[1]
 	want := map[string]int{Claim: 4, Join: 4, Invite: 5}[l.Kind]
 	if l.Kind == Join && len(p) == 5 {
 		want = 5
 	}
-	if host, port, e := net.SplitHostPort(l.Addr); e != nil || host == "" || port == "" || len(p) != want {
+	addrs, keys := strings.Split(p[0], ","), strings.Split(p[2], ",")
+	if len(p) != want || len(addrs) != len(keys) || l.Kind == Claim && len(addrs) != 1 {
 		return l, bad
 	}
-	if l.Server, err = trust.ParseKey(p[2]); err != nil {
+	for i, k := range keys {
+		s := trust.Server{Addr: addrs[i]}
+		if s.Key, err = trust.ParseKey(k); err != nil {
+			return l, bad
+		}
+		l.Servers = append(l.Servers, s)
+	}
+	if trust.CheckServers(l.Servers) != nil {
 		return l, bad
 	}
 	p = p[3:]

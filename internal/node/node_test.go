@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,12 +41,14 @@ type network struct {
 	log    *trust.Log
 	// tamper may rewrite any successful sync or log response.
 	tamper atomic.Pointer[func(path string, r *api.SyncResponse)]
+	// deaf is how many more answers to submitted entries are lost.
+	deaf atomic.Int32
 }
 
 func newNetwork(t *testing.T) *network {
 	n := &network{T: t, key: trust.NewSigningKey(), admin: trust.NewSigningKey()}
 	var err error
-	n.srv, err = server.Open(filepath.Join(t.TempDir(), "s.db"))
+	n.srv, err = server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond})
 	n.ok(err)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	n.ok(err)
@@ -57,6 +60,9 @@ func newNetwork(t *testing.T) *network {
 		rec := httptest.NewRecorder()
 		real.ServeHTTP(rec, r)
 		body := rec.Body.Bytes()
+		if r.URL.Path == "/v1/entries" && n.deaf.Add(-1) >= 0 {
+			panic(http.ErrAbortHandler)
+		}
 		if f := n.tamper.Load(); f != nil && rec.Code == 200 && r.Method == "GET" {
 			var s api.SyncResponse
 			json.Unmarshal(body, &s)
@@ -71,12 +77,16 @@ func newNetwork(t *testing.T) *network {
 
 	n.log, err = trust.Create(n.admin, "home", netip.MustParsePrefix("100.80.0.0/16"))
 	n.ok(err)
-	n.client, err = api.NewClient(n.addr, trust.PublicKey(n.key), n.admin)
+	n.client, err = api.NewClient(n.admin, n.server())
 	n.ok(err)
 	code, _ := n.srv.ClaimCode()
 	n.ok(n.client.Claim(t.Context(), code, n.log.Since(0)[0]))
 	n.policy("allow * -> *: any")
 	return n
+}
+
+func (n *network) server() trust.Server {
+	return trust.Server{Addr: n.addr, Key: trust.PublicKey(n.key)}
 }
 
 func (n *network) ok(err error) {
@@ -100,7 +110,7 @@ func (n *network) policy(text string) {
 
 func (n *network) link(kind string) link.Link {
 	n.Helper()
-	l := link.Link{Kind: kind, Addr: n.addr, Server: trust.PublicKey(n.key), Network: n.log.ID()}
+	l := link.Link{Kind: kind, Servers: []trust.Server{n.server()}, Network: n.log.ID()}
 	if kind == link.Invite {
 		k := trust.NewSigningKey()
 		l.Secret = trust.Key(k.Seed())
@@ -413,7 +423,7 @@ func TestWithheldRevocationIsNoticed(t *testing.T) {
 	// b has the full log and says so in its signed announcement.
 	s, err := trust.SignAnnouncement(b.id.Key(), trust.Announcement{Network: n.log.ID(), Time: time.Now().UnixMilli() + 1000, Entries: uint64(n.log.Len()), Head: n.log.Head()})
 	n.ok(err)
-	bc, err := api.NewClient(n.addr, trust.PublicKey(n.key), b.id.Key())
+	bc, err := api.NewClient(b.id.Key(), n.server())
 	n.ok(err)
 	n.ok(bc.Announce(t.Context(), s))
 	eventually(t, "a to see that b is ahead", func() bool {
@@ -498,7 +508,7 @@ func TestForkIsNoticed(t *testing.T) {
 	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(n.admin, id.ID()) })
 	s, err := trust.SignAnnouncement(b.id.Key(), trust.Announcement{Network: n.log.ID(), Time: time.Now().UnixMilli() + 1000, Entries: uint64(n.log.Len()), Head: n.log.Head()})
 	n.ok(err)
-	bc, err := api.NewClient(n.addr, trust.PublicKey(n.key), b.id.Key())
+	bc, err := api.NewClient(b.id.Key(), n.server())
 	n.ok(err)
 	n.ok(bc.Announce(t.Context(), s))
 	eventually(t, "a to notice the fork", func() bool {
@@ -842,4 +852,49 @@ func TestHostileServerCannotFillMemory(t *testing.T) {
 	if _, err := Join(ctx, Dir(t.TempDir()), l, "a", -1, nil, nil); err == nil || ctx.Err() != nil {
 		t.Fatalf("kept downloading: %v", err)
 	}
+}
+
+// An answer can get lost when a server fails. The entry must neither be lost
+// nor added twice.
+func TestLostAnswers(t *testing.T) {
+	n := newNetwork(t)
+	n.deaf.Store(3)
+	before := n.log.Len()
+	made := 0
+	n.submit(func(l *trust.Log) (trust.Signed, error) {
+		made++
+		return l.SignInvite(n.admin, trust.Invite{Key: trust.PublicKey(trust.NewSigningKey()), Uses: 1, Expires: time.Now().Unix() + 3600})
+	})
+	fresh, err := Update(t.Context(), n.client, n.log.ID(), nil)
+	n.ok(err)
+	if made != 1 || n.log.Len() != before+1 || fresh.Head() != n.log.Head() {
+		t.Fatalf("signed %d entries; the log grew from %d to %d, and %d on the server", made, before, n.log.Len(), fresh.Len())
+	}
+	n.deaf.Store(0)
+}
+
+func TestDeviceFollowsTheListOfServers(t *testing.T) {
+	n := newNetwork(t)
+	dir := n.join("a")
+	a := n.up(dir)
+	// The first one listed does not answer.
+	gone := trust.Server{Addr: "127.0.0.1:1", Key: trust.Key{7}}
+	n.submit(func(l *trust.Log) (trust.Signed, error) {
+		return l.SignServers(n.admin, []trust.Server{gone, n.server()})
+	})
+	follows := func(a *Agent) bool {
+		s, err := a.Status()
+		return err == nil && slices.Equal(*a.servers.Load(), []trust.Server{gone, n.server()}) && s.Connected && s.Server == n.addr && a.bind.RelayConnected()
+	}
+	eventually(t, "the device to use the new list", func() bool { return follows(a.Agent) })
+	// It remembers the list, and the server that works is found again.
+
+	a.stop()
+	b := n.up(dir)
+	eventually(t, "the restarted device to connect", func() bool { return follows(b.Agent) })
+	// A link names them all, and works although the first is gone.
+	l := n.link(link.Invite)
+	l.Servers = []trust.Server{gone, n.server()}
+	_, err := Join(t.Context(), Dir(t.TempDir()), l, "c", -1, nil, nil)
+	n.ok(err)
 }

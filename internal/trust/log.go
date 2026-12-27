@@ -62,10 +62,11 @@ type payload struct {
 	SetRoute     *Route     `json:"set_route,omitempty"`
 	RemoveRoute  *string    `json:"remove_route,omitempty"`
 	SignIn       *SignIn    `json:"sign_in,omitempty"`
+	Servers      *Servers   `json:"servers,omitempty"`
 }
 
 func (p *payload) bodies() (n int) {
-	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil, p.SetRoute != nil, p.RemoveRoute != nil, p.SignIn != nil} {
+	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil, p.SetRoute != nil, p.RemoveRoute != nil, p.SignIn != nil, p.Servers != nil} {
 		if set {
 			n++
 		}
@@ -102,25 +103,28 @@ var ErrConflict = errors.New("entry does not extend the log")
 
 // Log is a verified log and the state it defines. It is not safe for concurrent use.
 type Log struct {
-	entries     []Signed
-	hashes      []Hash
-	id          Hash
-	head        Hash
-	time        int64
-	genesis     Genesis
-	invites     map[Key]*InviteState
-	devices     map[Key]Device
-	routes      map[string]Route
-	signIn      SignIn
-	signInEntry Signed
-	seen        map[Key]bool // every key ever enrolled, so none can return
-	lastIP      netip.Addr
-	policy      *Policy // nil until the first one, which means deny everything
+	entries      []Signed
+	hashes       []Hash
+	id           Hash
+	head         Hash
+	time         int64
+	genesis      Genesis
+	invites      map[Key]*InviteState
+	devices      map[Key]Device
+	routes       map[string]Route
+	signIn       SignIn
+	signInEntry  Signed
+	servers      []Server
+	serversEntry Signed
+	wasServer    map[Key]string // address of every server ever listed
+	seen         map[Key]bool   // every key ever enrolled, so none can return
+	lastIP       netip.Addr
+	policy       *Policy // nil until the first one, which means deny everything
 }
 
 // Load replays entries and checks that they belong to the network id.
 func Load(id Hash, entries []Signed) (*Log, error) {
-	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, seen: map[Key]bool{}}
+	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, seen: map[Key]bool{}, wasServer: map[Key]string{}}
 	if len(entries) == 0 {
 		return nil, errors.New("log is empty")
 	}
@@ -178,6 +182,18 @@ func CreateAt(admin ed25519.PrivateKey, name string, prefix netip.Prefix, at tim
 // EntryHash identifies an entry. The hash of the first entry is the network ID.
 func EntryHash(e Signed) Hash { return hashPayload(e.Payload) }
 
+// Precheck reports a problem with e that is quick to find. Append finds all.
+func (l *Log) Precheck(e Signed) error {
+	var p payload
+	if err := decodeStrict(e.Payload, &p); err != nil {
+		return err
+	}
+	if p.Seq != uint64(len(l.entries)) || p.Prev != l.head {
+		return ErrConflict
+	}
+	return e.verify(domainEntry, p.Signer)
+}
+
 // Append verifies e and applies it. On error the log is unchanged.
 func (l *Log) Append(e Signed) error {
 	if err := l.append(e); err != nil {
@@ -189,6 +205,9 @@ func (l *Log) Append(e Signed) error {
 func (l *Log) append(e Signed) error {
 	var p payload
 	if err := decodeStrict(e.Payload, &p); err != nil {
+		if l.newer(e) {
+			return ErrNewer
+		}
 		return err
 	}
 	// Devices sign their own entries with an invite, so they must not be able
@@ -275,6 +294,14 @@ func (l *Log) append(e Signed) error {
 			return err
 		}
 		l.signIn, l.signInEntry = *p.SignIn, e
+	case p.Servers != nil:
+		if err := CheckServers(p.Servers.List); err != nil {
+			return err
+		}
+		l.servers, l.serversEntry = p.Servers.List, e
+		for _, s := range l.servers {
+			l.wasServer[s.Key] = s.Addr
+		}
 	case p.Policy != nil:
 		if err := p.Policy.Check(); err != nil {
 			return err

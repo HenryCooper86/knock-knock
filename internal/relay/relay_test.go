@@ -114,10 +114,8 @@ func TestSilentRelayIsReplaced(t *testing.T) {
 		}
 	}()
 	up := make(chan time.Time, 9)
-	c, err := NewClient(ln.Addr().String(), trust.PublicKey(key), trust.NewSigningKey(), func(Frame) {}, func() { up <- time.Now() })
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := []trust.Server{{Addr: ln.Addr().String(), Key: trust.PublicKey(key)}}
+	c := NewClient(func() []trust.Server { return server }, trust.NewSigningKey(), func(Frame) {}, func() { up <- time.Now() })
 	c.checkAfter, c.checkTimeout = 200*time.Millisecond, 500*time.Millisecond
 	go c.Run(t.Context())
 	start := <-up
