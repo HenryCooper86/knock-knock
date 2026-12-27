@@ -104,6 +104,47 @@ could be changed to steal the admin key, which would undo the whole design.
 Someone who can run programs as the admin's user can read the admin key anyway; the dashboard does
 not protect against that.
 
+### Canvas
+
+The canvas draws the network: devices in their groups, networks and exits behind the device that
+leads to them, and each rule as a door from who may open something to what they may open. It is for
+people who have never set up a network, so it also works before one exists. `knock canvas` and
+`knock dashboard` start without an admin key then, and the page shows only the canvas.
+
+- What is drawn and not real yet is a **plan**: a file, `plan.json`, next to the admin key. Nobody
+  signs it and no server or device ever sees it. A planned device joins like any other device and a
+  planned rule is signed like any other rule, after the same preview. So a plan that is wrong, lost
+  or changed by another program on this computer opens no door. The file can be deleted at any time;
+  only the drawing is lost.
+- Planned things look different from real ones, and say so. A rule that names a planned thing is
+  kept in the plan and is not part of the rules, because a signed rule may only name what exists.
+- A name proves nothing: whoever joins chooses it. A device becomes the planned one only if it
+  used the link made for that drawing, as the log says, or if the admin typed its code for that
+  drawing. A device that merely has the name is shown next to the drawing, with how it came in,
+  and the rules drawn for the name wait until the admin says that it is the one. A device that
+  used one drawing's link under the name of another drawing is kept apart from both.
+- Rules that were edited and not signed are kept in the plan, with the rules they were made on.
+  If the rules in force have changed since, the edits are made again on the new rules and the page
+  says so, because signing the old copy would undo the other change unseen. Before signing, the
+  page lists every line that is added or removed, next to what changes between devices: a removed
+  check changes nothing between devices and would otherwise not show.
+- "Could open" answers for planned things come from the same code that every device runs, given
+  the real devices plus the planned ones. Planned devices get a key derived from their name that no
+  device can hold, and the answer never leaves this computer. The page does not work out access by
+  itself anywhere.
+- Dragging a real device into another group is a signed change. The page first shows what every
+  pair of devices gains and loses and which checks would break. What is signed is exactly what was
+  shown, for that device, those groups and that state of the network, or nothing is.
+- Creating the network stays in the terminal. The claim link is a secret that decides who owns the
+  network, and it should not pass through a browser. The page shows the two commands and notices
+  when the network exists.
+- Before a network exists the page can read and save the plan and ask what it would allow. Every
+  other action needs the admin key and is refused.
+- Two windows cannot overwrite each other's plan unseen: a save names the version it changes.
+- A plan file that the page could not have written is not used: its names go into commands that
+  the page offers to copy.
+- Admins, the two-person rule and servers are not on the canvas. They have their own pages.
+
 [comparison.md](comparison.md) sets the features next to NetBird's and orders what to build next.
 
 The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship inside the binary as

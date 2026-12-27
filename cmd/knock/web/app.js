@@ -1,4 +1,5 @@
 import { ICONS } from "./icons.js";
+import { makeCanvas } from "./canvas.js";
 
 // All text from the network is inserted as text, never as HTML.
 const $ = (id) => document.getElementById(id);
@@ -18,9 +19,11 @@ const icon = (name, look = "") => svg("svg", { class: "icon " + look, viewBox: "
 
 // The address holds the key to this page. Keep it for reloads of this tab only
 // and take it out of the address bar and history.
+let arrived = false; // this page was just opened by the program
 if (/^#[A-Z0-9]{20,}$/.test(location.hash)) {
   sessionStorage.setItem("token", location.hash.slice(1));
   history.replaceState(null, "", "/#overview");
+  arrived = true;
 }
 const token = sessionStorage.getItem("token") ?? "";
 
@@ -64,6 +67,11 @@ async function refresh(force = false) {
     if (got.head !== events.head) events = { head: got.head, list: await api("activity") };
     if (n !== asked) return;
     state = got;
+    // The program says where a new page starts: on the canvas, if it was asked for.
+    if (arrived) history.replaceState(null, "", "/#" + state.start);
+    // Rules that were edited and not signed are kept with the canvas's plan.
+    if (arrived) canvas.load();
+    arrived = false;
     if (stale) say("");
     stale = false;
     live(true);
@@ -214,7 +222,7 @@ function showChanges(title, list) {
 }
 
 // Everyday names for what a rule opens.
-const SERVICES = [["any", "Everything"], ["tcp/80, tcp/443", "Websites"], ["tcp/22", "SSH (remote terminal)"], ["tcp/3389", "Remote desktop"], ["tcp/445", "File sharing"], ["udp/53, tcp/53", "DNS (looking up names)"], ["icmp", "Ping"]];
+const SERVICES = [["any", "Everything"], ["tcp/80, tcp/443", "Websites"], ["tcp/22", "SSH (remote terminal)"], ["tcp/3389", "Remote desktop"], ["tcp/445", "File sharing"], ["tcp/631, tcp/9100", "Printing"], ["udp/53, tcp/53", "DNS (looking up names)"], ["icmp", "Ping"]];
 const squash = (s) => s.replace(/\s/g, "").split(",").sort().join();
 const whatText = (w) => SERVICES.find(([v]) => squash(v) === squash(w))?.[1] ?? w;
 const whoText = (s) => s.split(",").map((x) => x.trim()).map((x) => (x === "*" ? "every device" : x)).join(", ");
@@ -722,8 +730,8 @@ function readRules(text) {
   }).filter(Boolean);
 }
 function rulesView() {
-  const text = h("textarea", { value: draft ?? state.policy, spellcheck: false, "aria-label": "Rules as text", oninput: () => { draft = text.value; discard.hidden = false; previewed.replaceChildren(); drawRules(); } });
-  const reset = () => { draft = undefined; previewed.replaceChildren(); shown.view = ""; };
+  const text = h("textarea", { value: draft ?? state.policy, spellcheck: false, "aria-label": "Rules as text", oninput: () => { draft = text.value; canvas.keep(); discard.hidden = false; previewed.replaceChildren(); drawRules(); } });
+  const reset = () => { draft = undefined; canvas.keep(); previewed.replaceChildren(); shown.view = ""; };
   const discard = h("button", { hidden: draft === undefined, onclick: () => { reset(); render(true); } }, "Discard edits");
   if (draft === undefined) previewed.replaceChildren();
   const edit = (now) => { text.value = now; text.dispatchEvent(new Event("input")); };
@@ -746,6 +754,7 @@ function rulesView() {
   drawRules();
   const check = async (button) => {
     const checked = draft = text.value;
+    canvas.keep();
     discard.hidden = false;
     button.disabled = true;
     try {
@@ -958,7 +967,7 @@ function menu(open) {
   if (open) m.replaceChildren(...adds().map(([ic, title, text, act]) => h("button", { type: "button", onclick: () => { menu(false); act(); } }, icon(ic), h("span", {}, h("strong", {}, title), h("small", {}, text)))));
 }
 $("add").prepend(icon("plus"));
-$("add").onclick = () => state && menu($("addmenu").hidden);
+$("add").onclick = () => state && !state.planning && menu($("addmenu").hidden);
 addEventListener("click", (e) => { if (!e.target.closest(".menu")) menu(false); });
 addEventListener("keydown", (e) => { if (e.key === "Escape") menu(false); });
 
@@ -993,10 +1002,10 @@ function palette() {
   d.showModal();
 }
 $("find").prepend(icon("search"));
-$("find").onclick = () => state && palette();
+$("find").onclick = () => state && !state.planning && palette();
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $("find").querySelector("kbd").textContent = "⌘K";
 addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && state && !$("dialog").open) { e.preventDefault(); if ($("palette").open) $("palette").close(); else palette(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && state && !state.planning && !$("dialog").open) { e.preventDefault(); if ($("palette").open) $("palette").close(); else palette(); }
 });
 for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d && (d.id === "palette" || d.className === "drawer")) d.close(); });
 for (const a of document.querySelectorAll("nav a")) a.prepend(icon(a.dataset.icon));
@@ -1014,14 +1023,23 @@ function theme(set) {
 theme();
 $("theme").onclick = () => theme(theme() === "dark" ? "light" : "dark");
 
-const views = { overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
-const section = () => (location.hash.slice(1) in views ? location.hash.slice(1) : "overview");
+// The canvas draws all of this, and what is planned, and keeps unsigned edits
+// to the rules in the plan, so that they outlive this page.
+const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups,
+  status, deviceDrawer, removeDialog, shareDialog, explain, addNetwork, state: () => state, events: () => events,
+  rules: { get: () => draft ?? state.policy, raw: () => draft, set: (text) => { draft = text; shown.view = ""; } } });
+
+const views = { canvas: () => [canvas.root], overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
+// Until a network exists there is only the canvas.
+const section = () => (state?.planning ? "canvas" : location.hash.slice(1) in views ? location.hash.slice(1) : "overview");
 function render(force = false) {
   if (!state) return;
   const online = state.devices.filter((d) => d.online).length, at = section();
-  document.title = `${state.waiting.length ? `(${state.waiting.length}) ` : ""}${state.network}, knock-knock`;
-  $("network").textContent = state.network;
-  $("summary").textContent = `${online} of ${plural(state.devices.length, "device")} online`;
+  document.title = `${state.waiting.length ? `(${state.waiting.length}) ` : ""}${state.network || "A new network"}, knock-knock`;
+  document.body.classList.toggle("planning", state.planning);
+  $("page").classList.toggle("board", at === "canvas");
+  $("network").textContent = state.network || "A new network";
+  $("summary").textContent = state.planning ? "Not built yet" : `${online} of ${plural(state.devices.length, "device")} online`;
   $("me").replaceChildren(h("span", { className: "avatar me" }, state.me.name.slice(0, 1).toUpperCase()), h("span", {}, h("strong", {}, state.me.name), h("small", {}, roles[state.me.role] + ", on this computer")));
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
   const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length };
@@ -1034,8 +1052,13 @@ function render(force = false) {
   $("waiting").hidden = !state.waiting.length || !!liveDialog;
   redraw($("waiting"), JSON.stringify([state.waiting, state.sign_in]), drawWaiting, force);
   liveDialog?.();
+  // The canvas keeps its own drawing and changes only what changed.
+  if (at === "canvas") {
+    if ($("view").firstChild !== canvas.root) { shown.view = ""; $("view").replaceChildren(canvas.root); }
+    return canvas.sync(force);
+  }
   redraw($("view"), [at, accessMode, only, events.head].join() + JSON.stringify(at === "rules" ? state.policy : { ...state, waiting: state.waiting.length }), views[at], force);
 }
 addEventListener("hashchange", () => { render(true); $("page").scrollTo?.(0, 0); });
 await refresh();
-setInterval(() => { if (!busy) refresh(); }, 5000);
+setInterval(() => { if (!busy && !canvas.busy) refresh(); }, 5000);

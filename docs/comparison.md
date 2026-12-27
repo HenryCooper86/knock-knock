@@ -39,6 +39,7 @@ Checked against NetBird's public documentation and release notes in December 202
 | Sorting, paging and column choices in every table | Search and filters only. Fine up to a few hundred rows; missing beyond |
 | Onboarding steps for a new account | A Get started checklist, and step-by-step dialogs for adding a device, network, exit, DNS servers or admin |
 | – | Overview that lists what needs attention; Find anything (Ctrl K); Test a connection |
+| – | Canvas: draw devices, groups and doors before a network exists, start from a blueprint, then build it step by step. A plan is a local drawing; whatever becomes real is previewed and signed like any other change |
 
 ## What NetBird has that knock-knock lacks
 
@@ -68,7 +69,7 @@ without trusting the server.
 | 19 | **People, not only devices:** approving users, removing a person's devices when they leave the directory, signing in again after a set time, a second factor, notifications by email | We have owners by sign-in and expiry. Missing: one action that removes everything a person owns, and notifications. |
 | 20 | **More DNS:** own records and zones, extra names for a device, names for things behind a router | Signed records in the log. Small next to what exists. |
 | 21 | **Exits chosen in the app,** and applied to a group automatically | Choosing without a restart is listed under 1. Automatic use contradicts "the user consents", so offer it as a default the user can see and refuse. |
-| 22 | **Draft mode:** try a policy change on the map before it is live | We preview every change as a table. Showing the preview on the map is the missing part. |
+| 22 | **Draft mode:** try a policy change on the map before it is live | **Done on the canvas:** doors that are drawn and not signed are shown as such, next to the ones in effect, and the canvas says what each device could then open. The table preview still comes before signing. |
 | 23 | **Disable a rule without deleting it** | A `#off` marker in the rule text, signed like any other change. Small. |
 | 24 | **Device list details:** operating system, client version, last seen, where it connects from, sorting and paging | Version and system belong in the signed announcement (also needed for upgrades). Sorting and paging are dashboard work. |
 | 25 | **Runs on routers and NAS boxes** (OpenWrt, pfSense, OPNsense, MikroTik, Synology, TrueNAS, Unraid), in Docker, on TV boxes | Packaging. A static Linux binary covers several already; none is tested. |

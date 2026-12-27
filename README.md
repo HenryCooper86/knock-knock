@@ -15,6 +15,13 @@ manageable when one fails.
 
     go build -o bin/ ./cmd/...
 
+**New to this? Draw it first.** `./bin/knock canvas` opens a drawing board in your browser, also
+before any network exists. Start from a blueprint (a family at home, a small office, a few servers)
+or from nothing: put your devices on it, sort them into groups, and draw a door from who may open
+something to what they may open. Nothing is open unless a door opens it. The list beside the drawing
+then builds it with you, one step at a time, with the command for each step. The steps below are
+what it walks you through.
+
 1. **Server** (Linux; open TCP and UDP 8443):
 
        sudo ./bin/knock-server --advertise vpn.example.com:8443
@@ -64,6 +71,9 @@ manageable when one fails.
    of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
    It walks you through adding a device, a network, an exit or an admin, and you can build a rule by
    choosing who may open what instead of typing it. Press Ctrl K (⌘K on a Mac) to find anything.
+   Its **Canvas** page is the drawing board from above, now showing the real network: drag a device
+   into a group, draw a door, add what you plan next. Anything that changes the network is shown
+   first and signed with your key; a plan is only a drawing until then.
 
 8. **Let people sign in** when they add a device, so you see whose it is:
 
