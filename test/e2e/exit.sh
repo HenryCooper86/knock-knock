@@ -13,6 +13,8 @@ bin=$(mktemp -d)
 cleanup() {
   code=$?
   if [ $code -ne 0 ]; then for c in a g c; do echo "--- $c"; docker exec $id-$c knock status 2>&1 || true; docker exec $id-$c tail -8 /tmp/up.log 2>/dev/null || true; done; fi
+  # What a's name lookups say, through knock and from the server Docker gave it.
+  if [ $code -ne 0 ]; then docker exec $id-a sh -c "cat /etc/resolv.conf; echo; cat /tmp/resolv; for s in '' 127.0.0.11; do echo \"--- nslookup $id-srv \$s\"; time nslookup $id-srv \$s; done; echo; ip rule; iptables-save -t nat" 2>&1 || true; fi
   if [ -n "${KNOCK_E2E_KEEP:-}" ]; then echo "kept: $id"; return; fi # for looking around after a failure
   docker rm -f $id-srv $id-a $id-g $id-c $id-w $id-p >/dev/null 2>&1 || true
   docker network rm $id $id-wan $id-priv >/dev/null 2>&1 || true
