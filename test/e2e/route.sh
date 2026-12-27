@@ -28,7 +28,8 @@ start a $id $image sleep 600 & pids+=($!)
 start h $id-lan $image sleep 600 & pids+=($!)
 start c $id $image sleep 600 & pids+=($!)
 # The router needs to be able to turn on forwarding, as a normal machine can.
-start r $id --sysctl net.ipv4.ip_forward=0 --security-opt systempaths=unconfined $image sleep 600 & pids+=($!)
+# Docker prevents that in two ways; AppArmor is the second, on Ubuntu and Debian.
+start r $id --sysctl net.ipv4.ip_forward=0 --security-opt systempaths=unconfined --security-opt apparmor=unconfined $image sleep 600 & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 docker network connect $id-lan $id-r
 docker network connect $id-lan $id-c
