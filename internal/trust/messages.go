@@ -69,6 +69,8 @@ type Announcement struct {
 	Endpoints []netip.AddrPort `json:"endpoints"`
 	Entries   uint64           `json:"entries"`
 	Head      Hash             `json:"head"` // hash of the last of those entries
+	// Report is what the device says it runs. Requirements go by it.
+	Report Report `json:"report,omitzero"`
 }
 
 // SignAnnouncement signs a with the device's identity key.
@@ -93,6 +95,8 @@ func OpenAnnouncement(s Signed, network Hash) (a Announcement, err error) {
 		err = errors.New("announcement is for a different network")
 	case len(a.Endpoints) > MaxEndpoints:
 		err = errors.New("announcement has too many endpoints")
+	case a.Report.check() != nil:
+		err = fmt.Errorf("announcement has an invalid report: %w", a.Report.check())
 	case a.Time > time.Now().Add(MaxClockSkew).UnixMilli():
 		// A far-future time would otherwise block every later announcement.
 		err = errors.New("announcement is dated in the future")

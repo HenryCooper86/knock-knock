@@ -108,6 +108,14 @@ func diagnose(s node.Status, peer string, now time.Time) (out []finding) {
 	}
 	nothing := func(s string) bool { return s == "nothing" || s == "" }
 	switch {
+	case len(s.Unmet) > 0:
+		bad("Update this device, or ask an admin to change the requirement on the dashboard under Rules.",
+			"This device does not meet what the rules require, so no device lets it open anything. It must run: %s.", strings.Join(s.Unmet, "; "))
+		return
+	case nothing(p.Out) && nothing(p.In) && len(p.Unmet) > 0:
+		bad(fmt.Sprintf("Update %s, or ask an admin to change the requirement on the dashboard under Rules.", p.Name),
+			"%s does not meet what the rules require, so it can open nothing here, and no rule lets this device open anything on it. It must run: %s.", p.Name, strings.Join(p.Unmet, "; "))
+		return
 	case nothing(p.Out) && nothing(p.In):
 		bad(fmt.Sprintf("An admin opens a door on the dashboard under Rules, for example: allow %s -> %s: tcp/22", s.Name, p.Name),
 			"No rule lets %s and %s open anything on each other, so they do not connect at all.", s.Name, p.Name)

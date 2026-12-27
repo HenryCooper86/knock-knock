@@ -50,6 +50,33 @@ type session struct {
 	key    ed25519.PrivateKey
 	client *api.Client
 	log    *trust.Log
+	// said is what each device last announced that it runs. Requirements
+	// go by it, so previews of who can open what do too.
+	said map[trust.Key]trust.Report
+}
+
+// hear asks for every device's last announcement and keeps what each says
+// it runs. A server can hide an announcement but not write one.
+func (s *session) hear(ctx context.Context) (map[trust.Key]trust.Announcement, error) {
+	signed, err := s.client.Announcements(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen, said := map[trust.Key]trust.Announcement{}, map[trust.Key]trust.Report{}
+	for _, x := range signed {
+		if a, err := trust.OpenAnnouncement(x, s.Network); err == nil && a.Time > seen[a.Identity].Time {
+			seen[a.Identity], said[a.Identity] = a, a.Report
+		}
+	}
+	s.said = said
+	return seen, nil
+}
+
+// viewOf is what access depends on in l, with what devices say they run.
+func (s *session) viewOf(l *trust.Log) policy.View {
+	v := policy.ViewOf(l)
+	v.Reports = s.said
+	return v
 }
 
 func adminDir() (node.Dir, error) {
@@ -129,7 +156,11 @@ func (s *session) update(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	return s.merge()
+	if err := s.merge(); err != nil {
+		return err
+	}
+	_, err = s.hear(ctx)
+	return err
 }
 
 // merge keeps the longer of this log and the saved one, which another knock
@@ -687,7 +718,7 @@ func revoke(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			if d.Name != args[0] {
 				continue
 			}
-			before := policy.ViewOf(s.log)
+			before := s.viewOf(s.log)
 			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(s.key, d.Identity) }); err != nil {
 				return err
 			}
@@ -697,7 +728,7 @@ func revoke(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 					fmt.Printf("%s was reached through it and is removed too.\n", r.Name)
 				}
 			}
-			printLosses(before, s.log)
+			printLosses(before, s.viewOf(s.log))
 			return nil
 		}
 		return fmt.Errorf("no device is named %q", args[0])

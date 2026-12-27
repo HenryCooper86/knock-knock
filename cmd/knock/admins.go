@@ -250,7 +250,7 @@ func (s *session) effect(p trust.Proposal) ([]policy.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	return policy.Diff(policy.ViewOf(s.log), policy.ViewOf(next)), nil
+	return policy.Diff(s.viewOf(s.log), s.viewOf(next)), nil
 }
 
 func signCommand(ctx context.Context, fset *flag.FlagSet) func([]string) error {

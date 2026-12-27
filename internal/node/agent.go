@@ -54,9 +54,10 @@ type Options struct {
 	System    System           // nil changes nothing outside the interface
 	// allowLoopback lets tests run both ends on one machine.
 	allowLoopback bool
-	onlyEndpoints bool // tests: announce nothing else
-	noUDP         bool // tests: start with UDP blocked
-	noForwarder   bool // tests: do not listen for DNS questions
+	onlyEndpoints bool          // tests: announce nothing else
+	noUDP         bool          // tests: start with UDP blocked
+	noForwarder   bool          // tests: do not listen for DNS questions
+	report        *trust.Report // tests: say this instead of what the device runs
 }
 
 type access struct{ in, out policy.Set }
@@ -89,8 +90,10 @@ type Agent struct {
 
 	mu        sync.Mutex
 	log       *trust.Log
-	dirty     bool // log changes not yet enforced and saved
-	expired   bool // this device has expired and waits to be renewed
+	dirty     bool         // log changes not yet enforced and saved
+	report    trust.Report // what this device says it runs
+	refit     bool         // a peer changed what it says it runs, so access may have changed
+	expired   bool         // this device has expired and waits to be renewed
 	peers     map[trust.Key]*peer
 	past      map[trust.Key]access // everything allowed recently, including now
 	connected bool
@@ -121,8 +124,11 @@ func NewAgent(opt Options) (*Agent, error) {
 	if !ok {
 		return nil, ErrRevoked
 	}
-	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
+	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
 	a.routing.Store(&routing{})
+	if opt.report != nil {
+		a.report = *opt.report
+	}
 	since := time.Now().Add(-rememberAccess)
 	if err := trust.Walk(id.Network, l.Since(0), func(l *trust.Log, changed time.Time) {
 		if self, ok := l.Device(id.ID()); ok && changed.After(since) {
@@ -346,6 +352,12 @@ func (a *Agent) apply(r api.SyncResponse) error {
 	for _, s := range r.Announcements {
 		heard = a.hear(s) || heard
 	}
+	if a.refit {
+		a.refit, a.dirty = false, true
+		if err := a.flush(); err != nil {
+			return err
+		}
+	}
 	if heard {
 		var all []trust.Signed
 		for _, p := range a.peers {
@@ -482,10 +494,31 @@ func (a *Agent) reconcile() error {
 	return errs
 }
 
+// said returns what a device says it runs: this one, or a peer by its last
+// announcement. A peer that has announced nothing has said nothing.
+func (a *Agent) said(d trust.Device) trust.Report {
+	if d.Identity == a.id.ID() {
+		return a.report
+	}
+	if p := a.peers[d.Identity]; p != nil {
+		return p.announced.Report
+	}
+	return trust.Report{}
+}
+
+// open returns what from may open on a target: what the rules allow, or
+// nothing while from does not meet a requirement for it.
+func (a *Agent) open(p *trust.Policy, from trust.Device, to policy.Target) policy.Set {
+	if !policy.Fit(p, from, a.said(from)) {
+		return policy.Set{}
+	}
+	return policy.To(p, from, to)
+}
+
 // remember returns what a policy allows between this device and d, and adds it
 // to what was allowed recently.
 func (a *Agent) remember(p *trust.Policy, self, d trust.Device) access {
-	now := access{in: policy.Between(p, d, self), out: policy.Between(p, self, d)}
+	now := access{in: a.open(p, d, policy.Target{Device: self}), out: a.open(p, self, policy.Target{Device: d})}
 	was := a.past[d.Identity]
 	a.past[d.Identity] = access{was.in.Union(now.in), was.out.Union(now.out)}
 	return now
@@ -514,6 +547,8 @@ func (a *Agent) hear(s trust.Signed) bool {
 	if p == nil || ann.Time <= p.announced.Time {
 		return false
 	}
+	// What it may open can depend on what it says it runs.
+	a.refit = a.refit || ann.Report != p.announced.Report
 	p.announced, p.signed = ann, s
 	p.wait = 0 // it is online, so try soon
 	a.bind.SetCandidates(ann.Identity, ann.ProbeKey, ann.Endpoints)
@@ -593,7 +628,7 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 			signal(a.system)
 		}
 		a.mu.Lock()
-		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head()}
+		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head(), Report: a.report}
 		a.mu.Unlock()
 		if !force && time.Since(sent) < announceEvery && slices.Equal(n.Endpoints, last.Endpoints) && n.Head == last.Head {
 			continue

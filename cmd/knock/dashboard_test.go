@@ -1149,3 +1149,114 @@ func TestAdminKeyPassphrase(t *testing.T) {
 		t.Errorf("unlocking changed the key")
 	}
 }
+
+// says announces what a device runs.
+func (n *testNet) says(dir node.Dir, r trust.Report) {
+	n.Helper()
+	id, err := dir.LoadIdentity()
+	n.ok(err)
+	a, err := trust.SignAnnouncement(id.Key(), trust.Announcement{Network: id.Network, Time: time.Now().UnixMilli(), ProbeKey: trust.Key{1}, Endpoints: []netip.AddrPort{}, Report: r})
+	n.ok(err)
+	c, err := api.NewClient(id.Key(), trust.Server{Addr: id.Server, Key: id.ServerKey})
+	n.ok(err)
+	defer c.Close()
+	n.ok(c.Announce(n.Context(), a))
+}
+
+// The page shows what each device says it runs, and a requirement in the
+// rules shows before it is signed which devices it would shut out.
+func TestDeviceDetailsAndRequirements(t *testing.T) {
+	n := newTestNet(t)
+	laptop, nas := n.enroll("laptop", "staff"), n.enroll("nas", "servers")
+	n.enroll("tv", "staff")
+	n.says(laptop, trust.Report{System: "macos", Release: "15.3.1", Knock: "0.4.0"})
+	n.says(nas, trust.Report{System: "linux", Release: "6.8.0-45-generic", Knock: "0.2.0"})
+	type state struct {
+		Policy  string
+		Devices []webDevice
+		Access  []webAccess
+	}
+	read := func() (s state, by map[string]webDevice) {
+		n.Helper()
+		n.must("state", m{}, &s)
+		by = map[string]webDevice{}
+		for _, d := range s.Devices {
+			by[d.Name] = d
+		}
+		return
+	}
+	_, by := read()
+	if d := by["laptop"]; d.System != "macos" || d.Release != "15.3.1" || d.Knock != "0.4.0" || len(d.Unmet) != 0 {
+		t.Fatalf("laptop: %+v", d)
+	}
+	if d := by["tv"]; d.System != "" || d.Knock != "" {
+		t.Fatalf("tv said nothing, and shows as %+v", d)
+	}
+	check := func(text string) (p policyPreview) {
+		n.Helper()
+		n.must("policy-check", m{"text": text}, &p)
+		return
+	}
+	rules := "allow @staff -> @servers: tcp/22\nallow nas -> laptop: icmp\n"
+	p := check(rules)
+	n.must("policy-apply", m{"text": rules, "id": p.ID}, nil)
+	if s, _ := read(); len(s.Access) != 3 {
+		t.Fatalf("access: %+v", s.Access)
+	}
+
+	// The preview names who would be shut out, and counts it as their loss.
+	needs := rules + "require @staff: knock 0.3+, system macos linux   # kept up to date\nrequire nas: knock 0.3+\n"
+	p = check(needs)
+	if len(p.Unfit) != 2 || p.Unfit[0].Name != "nas" || p.Unfit[1].Name != "tv" || len(p.Unfit[1].Unmet) != 2 {
+		t.Fatalf("unfit: %+v", p.Unfit)
+	}
+	if len(p.Changes) != 2 {
+		t.Fatalf("changes: %+v", p.Changes)
+	}
+	// A device updated between the preview and the signature makes the preview stale.
+	n.says(nas, trust.Report{System: "linux", Release: "6.8.0-45-generic", Knock: "0.3.0"})
+	n.must("state", m{}, nil)
+	if e := n.call("policy-apply", m{"text": needs, "id": p.ID}, nil); !strings.Contains(e, "look again") && !strings.Contains(e, "changed") {
+		t.Fatalf("applied a preview made before a device changed: %q", e)
+	}
+	p = check(needs)
+	if len(p.Unfit) != 1 || len(p.Changes) != 1 {
+		t.Fatalf("after the update: %+v %+v", p.Unfit, p.Changes)
+	}
+	n.must("policy-apply", m{"text": needs, "id": p.ID}, nil)
+
+	s, by := read()
+	if s.Policy != needs {
+		t.Fatalf("the rules came back as:\n%s", s.Policy)
+	}
+	if len(by["tv"].Unmet) != 2 || len(by["laptop"].Unmet) != 0 || len(by["nas"].Unmet) != 0 {
+		t.Fatalf("unmet: tv %q, laptop %q, nas %q", by["tv"].Unmet, by["laptop"].Unmet, by["nas"].Unmet)
+	}
+	// laptop -> nas and nas -> laptop stay; tv -> nas is gone.
+	if len(s.Access) != 2 {
+		t.Fatalf("access: %+v", s.Access)
+	}
+	var why struct {
+		Allow   string
+		Allowed bool
+		Unmet   []string
+		Rules   []struct{ Text string }
+	}
+	n.must("explain", m{"from": "tv", "to": "nas", "service": "tcp/22"}, &why)
+	if why.Allowed || why.Allow != "nothing" || len(why.Unmet) != 2 || len(why.Rules) != 1 {
+		t.Fatalf("why: %+v", why)
+	}
+	n.must("explain", m{"from": "laptop", "to": "nas", "service": "tcp/22"}, &why)
+	if !why.Allowed || len(why.Unmet) != 0 {
+		t.Fatalf("why: %+v", why)
+	}
+	// Moving a device into a group with a requirement it does not meet shows as a loss too.
+	var g groupsPreview
+	move := m{"id": by["nas"].ID, "groups": []string{"servers", "staff"}}
+	n.says(nas, trust.Report{System: "windows", Release: "11", Knock: "0.3.0"})
+	n.must("state", m{}, nil)
+	n.must("groups-check", move, &g)
+	if len(g.Changes) == 0 {
+		t.Fatal("joining a group whose requirement the device does not meet changes nothing")
+	}
+}

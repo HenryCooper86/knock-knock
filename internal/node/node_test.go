@@ -944,3 +944,59 @@ func TestRenewedDeviceReturns(t *testing.T) {
 		t.Fatal("a renewed device stays cut off")
 	}
 }
+
+// A device that does not say it runs what the rules require is refused by the
+// others until it does, and the requirement is about what it opens, not about
+// what may be opened on it.
+func TestRequirementIsEnforcedByTheOthers(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	n.policy("")
+	dirA, dirB := n.join("a"), n.join("b")
+	n.refresh()
+	n.policy("allow a -> b: icmp\nallow b -> a: icmp\nrequire a: knock 2.0+, linux 6.5+")
+	says := func(dir Dir, r trust.Report) *running { return n.with(dir, func(o *Options) { o.report = &r }) }
+	a := says(dirA, trust.Report{System: "linux", Release: "6.8.0-45-generic", Knock: "1.9.3"})
+	b := says(dirB, trust.Report{System: "macos", Release: "15.1", Knock: "1.0"})
+	eventually(t, "devices to know each other", func() bool { s, _ := a.Status(); return s.Connected && len(s.Peers) == 1 })
+	if !ping(b, a, 15*time.Second) {
+		t.Fatal("a requirement for a device closed its own doors")
+	}
+	if ping(a, b, 2*time.Second) {
+		t.Fatal("an outdated device got in")
+	}
+	s, _ := b.Status()
+	if len(s.Peers) != 1 || len(s.Peers[0].Unmet) != 1 || s.Peers[0].In != "nothing" || len(s.Unmet) != 0 {
+		t.Fatalf("b says of a: %+v, of itself: %v", s.Peers, s.Unmet)
+	}
+	if s, _ := a.Status(); len(s.Unmet) != 1 || s.Peers[0].Out != "nothing" {
+		t.Fatalf("a says of itself: %v, %+v", s.Unmet, s.Peers)
+	}
+
+	// The device believing that it passes is not enough: b goes by what a said.
+	a.mu.Lock()
+	a.report.Knock, a.dirty = "2.0.0", true
+	n.ok(a.flush())
+	a.mu.Unlock()
+	if ping(a, b, 2*time.Second) {
+		t.Fatal("the receiver took the sender's word without hearing it")
+	}
+
+	// Once it is updated and says so, the door opens.
+	a.stop()
+	a = says(dirA, trust.Report{System: "linux", Release: "6.8.0-45-generic", Knock: "2.0.1"})
+	if !ping(a, b, 20*time.Second) {
+		t.Fatal("an updated device stays refused")
+	}
+	if s, _ := b.Status(); len(s.Peers[0].Unmet) != 0 {
+		t.Fatalf("b still says of a: %v", s.Peers[0].Unmet)
+	}
+
+	// A device that announces nothing about itself does not pass.
+	a.stop()
+	a = says(dirA, trust.Report{})
+	eventually(t, "b to hear that a says nothing", func() bool { s, _ := b.Status(); return len(s.Peers) == 1 && len(s.Peers[0].Unmet) == 2 })
+	if ping(a, b, 2*time.Second) {
+		t.Fatal("a device that says nothing about itself got in")
+	}
+}

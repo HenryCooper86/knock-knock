@@ -359,7 +359,7 @@ func previewGroups(s *session, id trust.Key, groups []string) (groupsPreview, er
 	if _, ok := s.log.Device(id); !ok {
 		return groupsPreview{}, errors.New("no such device")
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	after := before
 	after.Devices = slices.Clone(before.Devices)
 	for i, d := range after.Devices {

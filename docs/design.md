@@ -151,6 +151,10 @@ The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship 
 plain shapes in `icons.js`, with the license next to them, so the page still loads nothing from
 anywhere else.
 
+The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, from
+[PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
+is the knock.
+
 ## Signing in
 
 People can sign in with an OpenID Connect provider when adding a device through a join link. This
@@ -356,6 +360,39 @@ A policy can say what must stay true:
   it holds or is deleted.
 - `knock policy template` and the dashboard offer three sets of rules to start from, each with
   checks. Their groups are empty until devices are put in them, so applying one opens nothing.
+
+### Requirements
+
+A policy can say what devices must run to open anything:
+
+    require @staff: knock 0.4+, system macos linux, macos 14+
+    require *: knock 0.2+
+
+- **What a device says about itself.** Every announcement carries the system (`macos`, `linux`),
+  its version (on Linux, the kernel's) and the version of knock. The device signs it with its own
+  key, so the server cannot say it for the device or change it.
+- **The others judge.** A device that does not meet a requirement for it may open nothing: each peer
+  leaves it out of what it accepts, as if no rule named it. What may be opened *on* it stays the
+  same, so an old file server keeps serving. A device that has announced nothing does not pass, and
+  neither does one whose version cannot be read. `require *` covers guests too.
+- **This is a claim, not a proof.** A changed program can announce anything. A requirement stops the
+  laptop nobody updated and the tablet in the drawer. It does not stop a device whose owner wants to
+  lie, and nothing here pretends otherwise. Proof would need a key held in hardware that signs what
+  was booted, which no part of this has.
+- **A server can only make it worse for a device, not better.** It can hide a device's newest
+  announcement, and the others then go by an older one or by none, which refuses more, not less. It
+  could already cut the device off.
+- A release sets the version of knock when it is built; a build from source says `0.1.0`.
+  `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
+  `knock explain` names what the device lacks.
+- **Previews count it.** The admin's program asks for the announcements before it shows what a
+  change would do, so a new requirement, or a device moved into a group that has one, shows as that
+  device's loss before anything is signed. A device that updates between the preview and the
+  signature makes the preview stale, and it has to be looked at again. Checks do not count it: a
+  promise is about the rules, and would otherwise break whenever a device fell behind.
+- **Older devices cannot read a policy with requirements,** or an announcement that says what a
+  device runs. Both are new fields, and a device refuses what it does not understand rather than
+  ignore part of a rule. Update every device before signing the first requirement.
 
 ### Guests
 

@@ -61,12 +61,12 @@ func setGroups(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		before := policy.ViewOf(s.log)
+		before := s.viewOf(s.log)
 		if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetGroups(s.key, d.Identity, groups) }); err != nil {
 			return err
 		}
 		fmt.Printf("%s is now in: %s\n", d.Name, formatGroups(groups))
-		printChanges(policy.Diff(before, policy.ViewOf(s.log)))
+		printChanges(policy.Diff(before, s.viewOf(s.log)))
 		return nil
 	}
 }
@@ -161,7 +161,7 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	for _, w := range warnings {
 		fmt.Println("Note:", w)
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	after := before
 	after.Policy = &p
 	printChanges(policy.Diff(before, after))
@@ -232,7 +232,18 @@ func explain(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		}
 		p := s.log.Policy()
 		ok, why := policy.Explain(p, from, to, a)
+		// A rule can allow it and the others still refuse the device for what it runs.
+		unmet := policy.Unmet(p, from, s.said[from.Identity])
 		switch {
+		case len(unmet) > 0:
+			fmt.Printf("Denied: %s does not meet a requirement, so it can open nothing until it does. It must run:\n", from.Name)
+			for _, u := range unmet {
+				fmt.Println("  " + u)
+			}
+			fmt.Println("That is what the device last said about itself.")
+			if len(why) > 0 {
+				fmt.Println("Once it does, these rules apply:")
+			}
 		case a == nil:
 			fmt.Printf("%s can open on %s: %s\n", from.Name, to.Name(), policy.To(p, from, to))
 		case ok:

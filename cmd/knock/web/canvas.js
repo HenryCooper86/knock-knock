@@ -58,7 +58,11 @@ export function makeCanvas(k) {
   const newID = () => Math.random().toString(36).slice(2, 10).padEnd(8, "0");
   const lineOf = (r) => (r.check ? `check ${r.not ? "not " : ""}${r.from} -> ${r.to}${r.what ? ": " + r.what : ""}` : `allow ${r.from} -> ${r.to}: ${r.what}${r.until ? " until " + r.until : ""}`) + (r.note ? "   # " + r.note : "");
   const norm = (r) => [r.check ? (r.not ? "never" : "always") : "allow", list(r.from).join(), list(r.to).join(), squash(r.what), r.until ?? "", r.note ?? ""].join("|");
-  const parse = (text) => readRules(text).filter((r) => !r.raw);
+  const parse = (text) => readRules(text).filter((r) => !r.raw && !r.need);
+  // A requirement is not a door, so it is not drawn. It still counts as a
+  // change, is renamed with its group and is listed before signing.
+  const needsOf = (text) => readRules(text).filter((r) => r.need).map((r) => ["need", r.who, r.what.replace(/\s+/g, " "), r.note].join("|"));
+  const needWho = (line) => line.split("#")[0].trim().match(/^require\s+([^:]+?)\s*:/)?.[1];
 
   const linesOf = (text) => text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
   // based notes which rules the unsigned edits were made on. If the rules in
@@ -116,11 +120,12 @@ export function makeCanvas(k) {
   const plannedNames = () => new Set(plan.things.map((t) => t.name));
   // A rule waits while there is no network, or while it names something planned.
   const waits = (r) => building() || [...list(r.from), ...list(r.to)].some((x) => plannedNames().has(x));
-  const liveSet = () => new Set(parse(st().rules ? st().policy : "").map(norm));
+  const liveSet = () => new Set(parse(st().policy ?? "").map(norm));
+  const liveNeeds = () => new Set(needsOf(st().policy ?? ""));
   // unsigned counts the doors and promises that differ from the rules in force.
   function unsigned() {
     if (k.rules.raw() === undefined || building()) return { added: 0, removed: 0 };
-    const now = new Set(parse(k.rules.get()).map(norm)), live = liveSet();
+    const now = new Set([...parse(k.rules.get()).map(norm), ...needsOf(k.rules.get())]), live = new Set([...liveSet(), ...liveNeeds()]);
     return { added: [...now].filter((x) => !live.has(x)).length, removed: [...live].filter((x) => !now.has(x)).length };
   }
   // tidy drops a draft that says the same as the rules in force.
@@ -161,6 +166,7 @@ export function makeCanvas(k) {
     return lines.map((line) => {
       const [rule, ...note] = line.split("#");
       const r = parse(rule)[0];
+      if (needWho(line) === old) return line.replace(/^(\s*require\s+)[^:]+?(\s*:)/, (_, a, b) => a + now + b);
       if (!r) return line;
       const swap = (s) => list(s).map((x) => (x === old ? now : x)).join(", ");
       return lineOf({ ...r, from: swap(r.from), to: swap(r.to), note: note.join("#").trim() });
@@ -332,7 +338,7 @@ export function makeCanvas(k) {
 
   const tip = (name) => svg("marker", { id: "tip-" + name, class: name, viewBox: "0 0 10 10", refX: 8.5, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, svg("path", { d: "M1 1.5 9 5 1 8.5z" }));
   const world = svg("g", { class: "world" });
-  const dots = svg("pattern", { id: "cv-dots", width: 24, height: 24, patternUnits: "userSpaceOnUse" }, svg("circle", { cx: 1.5, cy: 1.5, r: 1.1 }));
+  const dots = svg("pattern", { id: "cv-dots", width: 32, height: 32, patternUnits: "userSpaceOnUse" }, svg("path", { d: "M32 .5H.5V32" }));
   const board = svg("svg", { class: "cv-board", tabindex: 0, role: "group", "aria-label": "The network as a drawing. Arrow keys move the view or what is selected." },
     svg("defs", {}, dots, ["live", "fresh", "held", "never", "always", "on"].map(tip)), svg("rect", { class: "ground", width: "100%", height: "100%", fill: "url(#cv-dots)" }), world);
   const side = h("aside", { className: "cv-side", "aria-label": "About what is selected, and what to do next" });
@@ -381,12 +387,12 @@ export function makeCanvas(k) {
     const cls = ["thing", t.kind, s.look, t.real || t.kind === "all" ? "real" : "planned", sel && "sel", can, tool?.from === t.key && "from", drag?.over === t.key && "over"].filter(Boolean).join(" ");
     const label = t.kind === "all" ? "Every device" : `${t.name}, ${t.kind === "device" ? "device" : t.kind === "exit" ? "exit to the internet" : "network behind a device"}, ${s.text.toLowerCase()}`;
     if (t.kind === "all") return svg("g", { class: cls, "data-key": t.key, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": String(sel) },
-      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h, rx: b.h / 2 }), glyph("all", b.x + 11, b.y + 8), svg("text", { class: "name", x: b.x + 36, y: b.y + 22 }, "Every device"), port(b.x + b.w, b.y + b.h / 2));
+      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h }), glyph("all", b.x + 11, b.y + 8), svg("text", { class: "name", x: b.x + 36, y: b.y + 22 }, "Every device"), port(b.x + b.w, b.y + b.h / 2));
     const ic = t.kind === "exit" ? "globe" : t.kind === "network" ? "networks" : t.look === "guest" ? "guest" : lookIcon(t.look);
     const sub = t.kind === "device" ? (t.look === "guest" ? "Guest of " + (t.guestOf || "a removed device") : s.text) : t.kind === "exit" ? `The internet, through ${t.via}` : `${t.prefix} through ${t.via}`;
     return svg("g", { class: cls, "data-key": t.key, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": String(sel) },
-      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h, rx: 11 }),
-      svg("rect", { class: "tile", x: b.x + 8, y: b.y + 8, width: 30, height: 30, rx: 8 }), glyph(ic, b.x + 14, b.y + 14),
+      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h }),
+      svg("rect", { class: "tile", x: b.x + 8, y: b.y + 8, width: 30, height: 30 }), glyph(ic, b.x + 14, b.y + 14),
       svg("text", { class: "name", x: b.x + 47, y: b.y + 20 }, clip(t.name, 17)), svg("text", { class: "sub", x: b.x + 47, y: b.y + 35 }, clip(sub, 23)),
       t.kind === "device" && t.real && svg("circle", { class: "lamp", cx: b.x + b.w - 13, cy: b.y + 13, r: 4 }),
       t.look !== "guest" && port(b.x + b.w, b.y + b.h / 2), svg("title", {}, `${t.name}: ${sub}`));
@@ -395,7 +401,7 @@ export function makeCanvas(k) {
     const z = b.t, sel = picked === z.key, n = z.members.length + z.also.length;
     const cls = ["zone", hue(z.name), sel && "sel", tool?.from === z.key && "from", drag?.over === z.key && "over"].filter(Boolean).join(" ");
     return svg("g", { class: cls, "data-key": z.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `Group ${z.name}, ${plural(n, "device")}` },
-      svg("rect", { class: "area", x: b.x, y: b.y, width: b.w, height: b.h, rx: 15 }),
+      svg("rect", { class: "area", x: b.x, y: b.y, width: b.w, height: b.h }),
       glyph("groups", b.x + 13, b.y + 10, 16), svg("text", { class: "tag", x: b.x + 35, y: b.y + 23 }, "@" + clip(z.name, 16)), svg("text", { class: "count", x: b.x + b.w - 14, y: b.y + 23, "text-anchor": "end" }, n ? String(n) : ""),
       !z.members.length && svg("text", { class: "empty", x: b.x + b.w / 2, y: b.y + HEAD + CH / 2 + 2, "text-anchor": "middle" }, "Drop a device here"),
       z.also.length > 0 && svg("text", { class: "also", x: b.x + PAD + 2, y: b.y + b.h - 10 }, clip("also: " + z.also.map((t) => t.name).join(", "), 30)),
@@ -456,7 +462,7 @@ export function makeCanvas(k) {
     const say2 = r.check ? `Promise: ${whoText(e.f)} must ${r.not ? "never" : "always be able to"} open ${r.what ? whatText(r.what).toLowerCase() : "anything"} on ${whoText(e.t)}` : `Door: ${whoText(e.f)} can open ${whatText(r.what).toLowerCase()} on ${whoText(e.t)}`;
     return svg("g", { class: cls, "data-key": e.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `${say2}. ${doorState(e)}` },
       svg("path", { class: "hit", d }), svg("path", { class: "line", d, "marker-end": `url(#tip-${sel || near ? "on" : kind})` }),
-      svg("g", { class: "label", transform: `translate(${N(mid.x)} ${N(mid.y)})` }, svg("rect", { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }), svg("text", { y: 4, "text-anchor": "middle" }, shown)),
+      svg("g", { class: "label", transform: `translate(${N(mid.x)} ${N(mid.y)})` }, svg("rect", { x: -w / 2, y: -10, width: w, height: 20 }), svg("text", { y: 4, "text-anchor": "middle" }, shown)),
       svg("title", {}, `${say2}. ${doorState(e)}`));
   }
   function doorState(e) {
@@ -761,6 +767,7 @@ export function makeCanvas(k) {
         const lines = src === "held" ? plan.held : k.rules.get().split("\n");
         const kept2 = lines.flatMap((line) => {
           const [rule, ...note] = line.split("#"), r = parse(rule)[0];
+          if (needWho(line) === name) return [];
           if (!r) return [line];
           const cut = (s) => list(s).filter((x) => x !== name).join(", "), from = cut(r.from), to = cut(r.to);
           return from && to ? [from === r.from && to === r.to ? line : lineOf({ ...r, from, to, note: note.join("#").trim() })] : [];
@@ -859,8 +866,9 @@ export function makeCanvas(k) {
     // The table says what changes between devices that exist. A promise, or a
     // door for a group with nobody in it, changes nothing there, so every
     // line that goes in or out is listed too.
-    const was = linesOf(st().rules ? st().policy : ""), will = linesOf(text);
-    const lines = [...will.filter((l) => !was.includes(l)).map((l) => [l, "plus", /^check\b/.test(l) ? "New promise" : "New"]), ...was.filter((l) => !will.includes(l)).map((l) => [l, "minus", /^check\b/.test(l) ? "Promise removed" : "Removed"])];
+    const was = linesOf(st().policy ?? ""), will = linesOf(text);
+    const word = (l, door, promise, need) => (/^check\b/.test(l) ? promise : /^require\b/.test(l) ? need : door);
+    const lines = [...will.filter((l) => !was.includes(l)).map((l) => [l, "plus", word(l, "New", "New promise", "New requirement")]), ...was.filter((l) => !will.includes(l)).map((l) => [l, "minus", word(l, "Removed", "Promise removed", "Requirement removed")])];
     if (!broken.length) setTimeout(() => { sign.disabled = false; }, 700);
     // A new network has empty groups, and every rule for one says so. Once is enough.
     const empties = [...new Set(v.notes.map((n) => n.match(/no device is in group (@\S+) yet/)?.[1]).filter(Boolean))];
@@ -868,6 +876,7 @@ export function makeCanvas(k) {
     ask("Review and sign", lede("Nothing has changed yet. This is exactly what your signature would change, for every pair of devices."),
       empties.length > 0 && h("p", { className: "banner note" }, `No device is in ${empties.join(", ")} yet. A door for an empty group opens nothing until a device joins the group.`),
       notes.map((n) => h("p", { className: "banner warn" }, "Note: " + n[0].toUpperCase() + n.slice(1) + ".")), changes(v.changes),
+      v.unfit?.length > 0 && h("p", { className: "banner warn" }, `With these rules, ${v.unfit.map((u) => `${u.name} (it must run ${u.unmet.join("; ")})`).join(", ")} would open nothing.`),
       lines.length > 0 && [h("h3", {}, "Lines of the rules"), h("ul", { className: "cv-lines" }, lines.map(([l, cls, word]) => h("li", { className: cls }, h("b", {}, word), h("code", {}, l))))],
       v.checks.length > 0 && h("ul", { className: "held" }, v.checks.map((c) => h("li", { className: c.ok ? "yes" : "no" }, icon(c.ok ? "ok" : "bad"), h("span", {}, h("code", {}, c.text), h("small", {}, c.ok ? "Still holds." : `Would break: ${c.why}.`))))),
       broken.length > 0 && h("p", { className: "banner bad" }, `This cannot be signed, because it breaks ${broken.length === 1 ? "a promise" : "promises"}. Change the door, or delete the promise if it no longer says what you want.`),
@@ -1027,7 +1036,7 @@ export function makeCanvas(k) {
         plan.groups = [...new Set(plan.groups.map((g) => (g === z.name ? name : g)).concat(name))];
         for (const x of plan.things) x.groups = x.groups.map((g) => (g === z.name ? name : g));
         plan.held = renameIn(plan.held, "@" + z.name, "@" + name);
-        if (parse(k.rules.get()).some((r) => [...list(r.from), ...list(r.to)].includes("@" + z.name))) k.rules.set(renameIn(k.rules.get().split("\n"), "@" + z.name, "@" + name).join("\n"), true);
+        if (parse(k.rules.get()).some((r) => [...list(r.from), ...list(r.to)].includes("@" + z.name)) || k.rules.get().split("\n").some((l) => needWho(l) === "@" + z.name)) k.rules.set(renameIn(k.rules.get().split("\n"), "@" + z.name, "@" + name).join("\n"), true);
         plan.places["g:" + name] = plan.places[z.key];
         delete plan.places[z.key];
         picked = "g:" + name;

@@ -222,6 +222,13 @@ type (
 		Behind bool      `json:"behind"` // has not received the latest change
 		Ahead  bool      `json:"ahead"`  // has a change that this computer was not given
 		Forked bool      `json:"forked"` // was given a different history
+		// System, Release and Knock are what the device last said it runs. It
+		// is the device's own word. Unmet is what the rules require of it that
+		// this lacks, in words: with any, the others let it open nothing.
+		System  string   `json:"system,omitempty"`
+		Release string   `json:"release,omitempty"`
+		Knock   string   `json:"knock,omitempty"`
+		Unmet   []string `json:"unmet,omitempty"`
 	}
 	// webWaiting leaves out the code, because it must come from the device.
 	webWaiting struct {
@@ -532,15 +539,9 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online})
 		}
 	}
-	seen := map[trust.Key]trust.Announcement{}
-	signed, err := s.client.Announcements(ctx)
+	seen, err := s.hear(ctx)
 	if err != nil {
 		return nil, err
-	}
-	for _, x := range signed {
-		if a, err := trust.OpenAnnouncement(x, s.Network); err == nil {
-			seen[a.Identity] = a
-		}
 	}
 	// A device with more entries has a change that came after this log was
 	// fetched, or one that the server is hiding from this computer.
@@ -564,7 +565,9 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			w.Ahead = ahead(x)
 			w.Behind = a.Entries < uint64(s.log.Len())
 			w.Forked = s.log.Conflicts(a.Entries, a.Head)
+			w.System, w.Release, w.Knock = a.Report.System, a.Report.Release, a.Report.Knock
 		}
+		w.Unmet = policy.Unmet(s.log.Policy(), x, seen[x.Identity].Report)
 		out.Devices = append(out.Devices, w)
 	}
 	for _, r := range s.log.Routes() {
@@ -606,7 +609,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		out.Waiting[i].Email, out.Waiting[i].Problem = answer()
 	}
 	slices.SortFunc(out.Waiting, func(a, b webWaiting) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID)) })
-	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks) > 0 {
+	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks)+len(p.Needs) > 0 {
 		out.Rules, out.Policy = len(p.Rules), policy.Format(p, s.log.Devices(), s.log.Routes())
 	}
 	out.Checks, out.Templates = webChecks(policy.Checks(withInvites(policy.ViewOf(s.log), s.log))), policy.Templates
@@ -617,8 +620,9 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	out.Entries, out.Head = s.log.Len(), s.log.Head().String()
 	if len(out.Devices) <= gridMax {
 		out.Access = []webAccess{}
+		v := s.viewOf(s.log)
 		for _, from := range s.log.Devices() {
-			out.Access = append(out.Access, accessFrom(s.log, from)...)
+			out.Access = append(out.Access, accessFrom(v, from)...)
 		}
 	}
 	return out, nil
@@ -654,12 +658,12 @@ func (d *dash) whoSoon(ctx context.Context, l *trust.Log, r api.JoinBody) func()
 	}
 }
 
-func accessFrom(l *trust.Log, from trust.Device) (out []webAccess) {
-	for _, to := range policy.Targets(l.Devices(), l.Routes()) {
+func accessFrom(v policy.View, from trust.Device) (out []webAccess) {
+	for _, to := range policy.Targets(v.Devices, v.Routes) {
 		if from.Identity == to.Identity || from.Identity == to.Route.Via {
 			continue
 		}
-		if a := policy.To(l.Policy(), from, to); !a.Empty() {
+		if a := v.Open(from, to); !a.Empty() {
 			out = append(out, webAccess{from.Name, to.Name(), a.String()})
 		}
 	}
@@ -676,9 +680,10 @@ func deviceAccess(_ context.Context, s *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := append([]webAccess{}, accessFrom(s.log, d)...)
+	v := s.viewOf(s.log)
+	out := append([]webAccess{}, accessFrom(v, d)...)
 	for _, from := range s.log.Devices() {
-		if a := policy.Between(s.log.Policy(), from, d); from.Identity != d.Identity && !a.Empty() {
+		if a := v.Open(from, policy.Target{Device: d}); from.Identity != d.Identity && !a.Empty() {
 			out = append(out, webAccess{from.Name, d.Name, a.String()})
 		}
 	}
@@ -716,7 +721,12 @@ func explainAccess(_ context.Context, s *session, body []byte) (any, error) {
 	for _, r := range why {
 		rules = append(rules, rule{r.Number, policy.FormatRule(r.Rule, s.log.Devices())})
 	}
-	return map[string]any{"allow": policy.To(s.log.Policy(), from, to).String(), "allowed": allowed, "rules": rules}, nil
+	// A rule can allow it and the device still be refused, for what it runs.
+	unmet := policy.Unmet(s.log.Policy(), from, s.said[from.Identity])
+	if unmet == nil {
+		unmet = []string{}
+	}
+	return map[string]any{"allow": s.viewOf(s.log).Open(from, to).String(), "allowed": allowed && len(unmet) == 0, "rules": rules, "unmet": unmet}, nil
 }
 
 func approveCode(ctx context.Context, s *session, body []byte) (any, error) {
@@ -778,11 +788,11 @@ func revokeDevice(ctx context.Context, s *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(s.key, in.ID) }); err != nil {
 		return nil, err
 	}
-	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
+	return webChanges(policy.Diff(before, s.viewOf(s.log))), nil
 }
 
 func changeGroups(ctx context.Context, s *session, body []byte) (any, error) {
@@ -805,7 +815,7 @@ func changeGroups(ctx context.Context, s *session, body []byte) (any, error) {
 			return nil, changed
 		}
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
 		if in.Confirmed != "" && l.Head() != head {
 			return trust.Signed{}, changed
@@ -814,7 +824,7 @@ func changeGroups(ctx context.Context, s *session, body []byte) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
+	return webChanges(policy.Diff(before, s.viewOf(s.log))), nil
 }
 
 // changeExpiry sets when a device stops being a member, or renews one.
@@ -830,11 +840,11 @@ func changeExpiry(ctx context.Context, s *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	if err := s.setExpiry(ctx, in.ID, when); err != nil {
 		return nil, err
 	}
-	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
+	return webChanges(policy.Diff(before, s.viewOf(s.log))), nil
 }
 
 func newInvite(ctx context.Context, s *session, body []byte) (any, error) {
@@ -970,11 +980,11 @@ func routeRemove(ctx context.Context, s *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveRoute(s.key, in.Name) }); err != nil {
 		return nil, err
 	}
-	return webChanges(policy.Diff(before, policy.ViewOf(s.log))), nil
+	return webChanges(policy.Diff(before, s.viewOf(s.log))), nil
 }
 
 func webChanges(cs []policy.Change) []webChange {
@@ -1009,6 +1019,14 @@ type policyPreview struct {
 	Notes   []string    `json:"notes"`
 	Changes []webChange `json:"changes"`
 	Checks  []webCheck  `json:"checks"`
+	// Unfit names the devices that would not meet a requirement of these
+	// rules, by what each last said it runs, and so could open nothing.
+	Unfit []webUnfit `json:"unfit"`
+}
+
+type webUnfit struct {
+	Name  string   `json:"name"`
+	Unmet []string `json:"unmet"`
 }
 
 // webKit says where this computer's recovery kit stands. The kit itself is a
@@ -1055,10 +1073,15 @@ func preview(s *session, text string) (policyPreview, trust.Policy, error) {
 	if err != nil {
 		return policyPreview{}, p, err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	after := before
 	after.Policy = &p
-	v := policyPreview{Notes: append([]string{}, notes...), Changes: webChanges(policy.Diff(before, after)), Checks: webChecks(policy.Checks(withInvites(after, s.log)))}
+	v := policyPreview{Notes: append([]string{}, notes...), Changes: webChanges(policy.Diff(before, after)), Checks: webChecks(policy.Checks(withInvites(after, s.log))), Unfit: []webUnfit{}}
+	for _, d := range after.Devices {
+		if u := policy.Unmet(&p, d, s.said[d.Identity]); len(u) > 0 {
+			v.Unfit = append(v.Unfit, webUnfit{d.Name, u})
+		}
+	}
 	v.ID = digest(text, s.log.Head(), v)
 	return v, p, nil
 }

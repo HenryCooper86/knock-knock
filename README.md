@@ -150,6 +150,14 @@ what it walks you through.
     mistakes: your own program refuses to sign a change that breaks one. It does not stop someone who
     stole a key; the two-person rule does.
 
+    A requirement says what devices must run to open anything at all:
+
+        require @staff: knock 0.4+, system macos linux, macos 14+
+
+    Each device says which system and which knock it runs, and the others refuse one that falls
+    short until it is updated. The Devices page shows what each one says and sorts by it. This is
+    the device's own word: it stops a forgotten, outdated device, not one that lies.
+
 15. **Share one device with someone outside.**
 
         ./bin/knock share nas tcp/22 --for 7d

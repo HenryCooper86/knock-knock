@@ -18,6 +18,9 @@ type Policy struct {
 	// refuses to sign a change that breaks one. Devices carry them and do not
 	// enforce them: they enforce the rules.
 	Checks []Check `json:"checks,omitempty"`
+	// Needs say what devices must report about themselves to open anything.
+	// Devices enforce them on each other.
+	Needs []Need `json:"needs,omitempty"`
 }
 
 // Check says that From must be able to open Allow on To, or with Not that it
@@ -180,6 +183,7 @@ const (
 	maxGroups   = 32
 	maxNoteSize = 200
 	maxChecks   = 200
+	maxNeeds    = 100
 	maxPolicy   = 256 << 10
 )
 
@@ -210,6 +214,17 @@ func (p *Policy) Check() error {
 			return fmt.Errorf("check %d names more than %d services", i+1, maxPerRule)
 		case !plain(c.Note):
 			return fmt.Errorf("check %d has an invalid note; use up to %d bytes of plain text", i+1, maxNoteSize)
+		}
+	}
+	if len(p.Needs) > maxNeeds {
+		return fmt.Errorf("policy has more than %d requirements", maxNeeds)
+	}
+	for i, n := range p.Needs {
+		if err := n.check(); err != nil {
+			return fmt.Errorf("requirement %d: %w", i+1, err)
+		}
+		if !plain(n.Note) {
+			return fmt.Errorf("requirement %d has an invalid note; use up to %d bytes of plain text", i+1, maxNoteSize)
 		}
 	}
 	for i, r := range p.Rules {
