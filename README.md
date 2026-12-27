@@ -5,7 +5,7 @@ Admins sign every membership change and each device checks the signatures, so a 
 server cannot add a device or redirect an address. See [docs/design.md](docs/design.md) for
 the design, its limits and the roadmap.
 
-**Status: step 4 of 6. Not ready for production.** Devices connect directly through most NATs and
+**Status: step 5 of 6. Not ready for production.** Devices connect directly through most NATs and
 use an encrypted relay when they cannot. Nothing is allowed until an admin-signed policy allows it.
 Devices reach each other by name, and can reach networks behind a device.
 
@@ -57,8 +57,22 @@ Devices reach each other by name, and can reach networks behind a device.
 
    Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
 
+7. **Use the dashboard** for any of this: `./bin/knock dashboard` opens it in your browser. It runs on
+   your computer, not on the server, because it uses your admin key.
+
+8. **Let people sign in** when they add a device, so you see whose it is:
+
+       ./bin/knock sign-in set https://accounts.google.com CLIENT_ID --client-secret SECRET
+       ./bin/knock link                       # the command to run on new devices
+
+   Any OpenID Connect provider works. Register a desktop or public client that may redirect to
+   `http://127.0.0.1` on any port. If yours needs a fixed port, use `knock join --sign-in-port N` and
+   register `http://127.0.0.1:N/callback`. Use this client for nothing else, because the server sees
+   the sign-in results it passes on. You still approve each device, and a device without a browser can
+   be approved by its code. Update knock on every device before you turn this on.
+
 `knock status` shows connections and what was recently blocked. `knock revoke <name>` removes a device permanently.
-To enroll by approval instead of a secret link, use `knock link`, then `knock approve`.
+To enroll by approval instead of a secret link, use `knock link`, then `knock approve` or the dashboard.
 
 ## Test
 

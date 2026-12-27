@@ -35,6 +35,8 @@ type AddDevice struct {
 	// Groups may be set only by an admin. An invite's groups come from the
 	// invite itself, so its holder cannot choose them.
 	Groups []string `json:"groups,omitempty"`
+	// Owner is the email address the admin's computer verified, if any.
+	Owner string `json:"owner,omitempty"`
 }
 
 // SetGroups replaces the groups a device is in.
@@ -59,10 +61,11 @@ type payload struct {
 	Policy       *Policy    `json:"policy,omitempty"`
 	SetRoute     *Route     `json:"set_route,omitempty"`
 	RemoveRoute  *string    `json:"remove_route,omitempty"`
+	SignIn       *SignIn    `json:"sign_in,omitempty"`
 }
 
 func (p *payload) bodies() (n int) {
-	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil, p.SetRoute != nil, p.RemoveRoute != nil} {
+	for _, set := range []bool{p.Genesis != nil, p.Invite != nil, p.RevokeInvite != nil, p.Device != nil, p.RevokeDevice != nil, p.SetGroups != nil, p.Policy != nil, p.SetRoute != nil, p.RemoveRoute != nil, p.SignIn != nil} {
 		if set {
 			n++
 		}
@@ -78,6 +81,7 @@ type Device struct {
 	IP        netip.Addr
 	Added     time.Time
 	Groups    []string
+	Owner     string // verified email address, or empty
 }
 
 // InviteState is an invite plus how much of it has been used.
@@ -98,18 +102,20 @@ var ErrConflict = errors.New("entry does not extend the log")
 
 // Log is a verified log and the state it defines. It is not safe for concurrent use.
 type Log struct {
-	entries []Signed
-	hashes  []Hash
-	id      Hash
-	head    Hash
-	time    int64
-	genesis Genesis
-	invites map[Key]*InviteState
-	devices map[Key]Device
-	routes  map[string]Route
-	seen    map[Key]bool // every key ever enrolled, so none can return
-	lastIP  netip.Addr
-	policy  *Policy // nil until the first one, which means deny everything
+	entries     []Signed
+	hashes      []Hash
+	id          Hash
+	head        Hash
+	time        int64
+	genesis     Genesis
+	invites     map[Key]*InviteState
+	devices     map[Key]Device
+	routes      map[string]Route
+	signIn      SignIn
+	signInEntry Signed
+	seen        map[Key]bool // every key ever enrolled, so none can return
+	lastIP      netip.Addr
+	policy      *Policy // nil until the first one, which means deny everything
 }
 
 // Load replays entries and checks that they belong to the network id.
@@ -264,6 +270,11 @@ func (l *Log) append(e Signed) error {
 			return errors.New("no such route")
 		}
 		delete(l.routes, *p.RemoveRoute)
+	case p.SignIn != nil:
+		if err := p.SignIn.check(); err != nil {
+			return err
+		}
+		l.signIn, l.signInEntry = *p.SignIn, e
 	case p.Policy != nil:
 		if err := p.Policy.Check(); err != nil {
 			return err
@@ -330,6 +341,10 @@ func (l *Log) addDevice(p payload) error {
 	if _, ok := l.routes[r.Name]; ok {
 		return fmt.Errorf("name %q is taken by a route", r.Name)
 	}
+	owner := p.Device.Owner
+	if owner != "" && (invite != nil || !ValidOwner(owner)) {
+		return errors.New("invalid owner")
+	}
 	if invite != nil {
 		if len(groups) > 0 {
 			return errors.New("an invite cannot choose groups")
@@ -339,7 +354,7 @@ func (l *Log) addDevice(p payload) error {
 	}
 	l.seen[r.Identity], l.seen[r.WireGuard] = true, true
 	l.lastIP = ip
-	l.devices[r.Identity] = Device{Identity: r.Identity, WireGuard: r.WireGuard, Name: r.Name, IP: ip, Added: time.Unix(p.Time, 0), Groups: groups}
+	l.devices[r.Identity] = Device{Identity: r.Identity, WireGuard: r.WireGuard, Name: r.Name, IP: ip, Added: time.Unix(p.Time, 0), Groups: groups, Owner: owner}
 	return nil
 }
 
@@ -413,6 +428,20 @@ func (l *Log) SignDevice(by ed25519.PrivateKey, req Signed, groups ...string) (S
 		return Signed{}, err
 	}
 	return l.signNext(by, payload{Device: &AddDevice{Request: req, IP: ip, Groups: groups}})
+}
+
+// SignOwnedDevice is SignDevice for a device whose owner an admin has verified.
+func (l *Log) SignOwnedDevice(admin ed25519.PrivateKey, req Signed, owner string, groups ...string) (Signed, error) {
+	ip, err := l.freeIP()
+	if err != nil {
+		return Signed{}, err
+	}
+	return l.signNext(admin, payload{Device: &AddDevice{Request: req, IP: ip, Groups: groups, Owner: owner}})
+}
+
+// SignSignIn sets the identity provider. An empty one turns signing in off.
+func (l *Log) SignSignIn(admin ed25519.PrivateKey, s SignIn) (Signed, error) {
+	return l.signNext(admin, payload{SignIn: &s})
 }
 
 // EntrySigner returns who claims to have signed e and when. It does not verify.

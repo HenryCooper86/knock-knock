@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"knock-knock/internal/api"
 	"knock-knock/internal/link"
 	"knock-knock/internal/node"
+	"knock-knock/internal/oidc"
 	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
 )
@@ -77,26 +79,82 @@ func open(ctx context.Context) (*session, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if s.log, err = node.Update(ctx, s.client, s.Network, s.log); err != nil {
+	if err := s.update(ctx); err != nil {
 		if s.log == nil && api.IsStatus(err, 404) {
 			return nil, errUnfinished
 		}
 		return nil, err
 	}
-	return s, s.save()
+	return s, nil
 }
 
-func (s *session) save() error { return s.dir.Save(adminLog, s.log.Since(0)) }
+// update brings the log up to date with the server and saves it.
+func (s *session) update(ctx context.Context) error {
+	l, err := node.Update(ctx, s.client, s.Network, s.log)
+	if err != nil {
+		return err
+	}
+	s.log = l
+	unlock, err := s.dir.LockLog(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.merge()
+}
 
+// merge keeps the longer of this log and the saved one, which another knock
+// command may have changed. The saved log must never lose an entry, because it
+// is how this computer notices a server that hides one. Callers hold the log
+// lock.
+func (s *session) merge() error {
+	var saved []trust.Signed
+	if err := s.dir.Load(adminLog, &saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	forked := errors.New("the server has shown this computer two different histories of the network, so it may be hiding a change, such as a removed device")
+	n := len(saved)
+	switch {
+	case n > s.log.Len():
+		l, err := trust.Load(s.Network, saved)
+		if err != nil {
+			return fmt.Errorf("saved log: %w", err)
+		}
+		if l.Conflicts(uint64(s.log.Len()), s.log.Head()) {
+			return forked
+		}
+		s.log = l
+	case n > 0 && s.log.Conflicts(uint64(n), trust.EntryHash(saved[n-1])):
+		return forked
+	case n < s.log.Len():
+		return s.dir.Save(adminLog, s.log.Since(0))
+	}
+	return nil
+}
+
+// submit signs one entry at a time on this computer, always on top of the
+// newest log it has seen.
 func (s *session) submit(ctx context.Context, sign func(*trust.Log) (trust.Signed, error)) error {
+	unlock, err := s.dir.LockLog(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.merge(); err != nil {
+		return err
+	}
 	if err := node.Submit(ctx, s.client, s.Network, s.log, sign); err != nil {
 		return err
 	}
-	return s.save()
+	return s.merge()
 }
 
 func (s *session) link(kind string, secret trust.Key) link.Link {
-	return link.Link{Kind: kind, Addr: s.Server, Server: s.ServerKey, Network: s.Network, Secret: secret}
+	l := link.Link{Kind: kind, Addr: s.Server, Server: s.ServerKey, Network: s.Network, Secret: secret}
+	if c, e := s.log.SignIn(); kind == link.Join && c.Issuer != "" {
+		l.SignIn = trust.EntryHash(e)
+	}
+	return l
 }
 
 func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
@@ -161,7 +219,7 @@ func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if err := s.client.Claim(ctx, l.Secret, log.Since(0)[0]); err != nil {
 			return err
 		}
-		if err := s.save(); err != nil {
+		if err := dir.Save(adminLog, log.Since(0)); err != nil {
 			return err
 		}
 		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\nBack it up somewhere safe. Without it, nobody can add or remove devices.\n\nNext: run 'knock invite' and use the link on a device. Devices cannot reach\neach other until you apply a policy; see 'knock policy show'.\n",
@@ -183,18 +241,24 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		key := trust.NewSigningKey()
-		until := time.Now().Add(*expires)
-		if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
-			return l.SignInvite(s.key, trust.Invite{Key: trust.PublicKey(key), Uses: *uses, Expires: until.Unix(), Groups: groups})
-		}); err != nil {
+		l, until, err := s.invite(ctx, *uses, *expires, groups)
+		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "On the device, run 'sudo knock join -' and paste this link:\n\n")
-		fmt.Println(s.link(link.Invite, trust.Key(key.Seed())))
+		fmt.Println(l)
 		fmt.Fprintf(os.Stderr, "\nKeep it private. It enrolls %d device(s) without approval until %s.\n", *uses, until.Format("2 Jan 15:04"))
 		return nil
 	}
+}
+
+func (s *session) invite(ctx context.Context, uses int, last time.Duration, groups []string) (link.Link, time.Time, error) {
+	key := trust.NewSigningKey()
+	until := time.Now().Add(last)
+	err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		return l.SignInvite(s.key, trust.Invite{Key: trust.PublicKey(key), Uses: uses, Expires: until.Unix(), Groups: groups})
+	})
+	return s.link(link.Invite, trust.Key(key.Seed())), until, err
 }
 
 func joinLink(ctx context.Context, _ *flag.FlagSet) func([]string) error {
@@ -225,14 +289,24 @@ func pending(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			return nil
 		}
 		w := table()
-		fmt.Fprintln(w, "NAME\tFINGERPRINT")
+		cfg, _ := s.log.SignIn()
+		v := oidc.NewVerifier(cfg)
+		fmt.Fprintln(w, "NAME\tCODE\tSIGNED IN AS")
 		for _, r := range reqs {
-			if j, err := trust.OpenJoin(r, s.Network); err == nil {
-				fmt.Fprintf(w, "%s\t%s\n", j.Name, trust.JoinFingerprint(r))
+			j, err := trust.OpenJoin(r.Entry, s.Network)
+			if err != nil {
+				continue
 			}
+			owner, err := who(ctx, v, s.log, r)
+			if err != nil {
+				owner = "not verified: " + err.Error()
+			} else if owner == "" {
+				owner = "-"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\n", j.Name, trust.JoinFingerprint(r.Entry), owner)
 		}
 		w.Flush()
-		fmt.Println("\nApprove only a fingerprint you can see on the device itself: knock approve <fingerprint>")
+		fmt.Println("\nApprove only if you can see the code on the device itself, or if you expect the person who signed in: knock approve <code>")
 		return nil
 	}
 }
@@ -244,35 +318,58 @@ func approve(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		want := trust.NormalizeFingerprint(args[0])
-		if want == "" {
-			return errors.New("enter the full 16-character fingerprint shown on the device")
-		}
 		s, err := open(ctx)
 		if err != nil {
 			return err
 		}
-		reqs, err := s.client.Pending(ctx)
+		d, note, err := s.approve(ctx, args[0], groups)
 		if err != nil {
 			return err
 		}
-		for _, r := range reqs {
-			if trust.JoinFingerprint(r) != want {
-				continue
-			}
-			j, err := trust.OpenJoin(r, s.Network)
-			if err != nil {
-				return err
-			}
-			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(s.key, r, groups...) }); err != nil {
-				return err
-			}
-			d, _ := s.log.Device(j.Identity)
-			fmt.Printf("Approved %s (%s).\n", d.Name, d.IP)
-			return nil
+		fmt.Printf("Approved %s (%s).\n", d.Name, d.IP)
+		if note != "" {
+			fmt.Println(note)
 		}
-		return errors.New("no waiting device has that fingerprint")
+		return nil
 	}
+}
+
+// approve admits the waiting device that shows this code. The code is enough;
+// note says why a sign-in was not recorded.
+func (s *session) approve(ctx context.Context, code string, groups []string) (d trust.Device, note string, err error) {
+	var none trust.Device
+	want := trust.NormalizeFingerprint(code)
+	if want == "" {
+		return none, "", errors.New("enter the full 16-character code shown on the device")
+	}
+	reqs, err := s.client.Pending(ctx)
+	if err != nil {
+		return none, "", err
+	}
+	for _, r := range reqs {
+		if trust.JoinFingerprint(r.Entry) != want {
+			continue
+		}
+		owner, err := who(ctx, nil, s.log, r)
+		if err != nil {
+			owner, note = "", fmt.Sprintf("Its owner is not recorded, because the sign-in could not be verified: %v.", err)
+		}
+		d, err := s.admit(ctx, r.Entry, owner, groups)
+		return d, note, err
+	}
+	return none, "", errors.New("no waiting device shows that code; check it, and that the device is still waiting")
+}
+
+func (s *session) admit(ctx context.Context, r trust.Signed, owner string, groups []string) (trust.Device, error) {
+	j, err := trust.OpenJoin(r, s.Network)
+	if err != nil {
+		return trust.Device{}, err
+	}
+	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignOwnedDevice(s.key, r, owner, groups...) }); err != nil {
+		return trust.Device{}, err
+	}
+	d, _ := s.log.Device(j.Identity)
+	return d, nil
 }
 
 func devices(ctx context.Context, _ *flag.FlagSet) func([]string) error {
@@ -282,9 +379,9 @@ func devices(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			return err
 		}
 		w := table()
-		fmt.Fprintln(w, "NAME\tADDRESS\tGROUPS\tADDED")
+		fmt.Fprintln(w, "NAME\tADDRESS\tOWNER\tGROUPS\tADDED")
 		for _, d := range s.log.Devices() {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.IP, formatGroups(d.Groups), d.Added.Format("2006-01-02 15:04"))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.Name, d.IP, cmp.Or(d.Owner, "-"), formatGroups(d.Groups), d.Added.Format("2006-01-02 15:04"))
 		}
 		return w.Flush()
 	}
@@ -342,16 +439,19 @@ func revokeInvite(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		for _, i := range s.log.Invites() {
-			if inviteID(i.Key) != args[0] || i.Revoked {
-				continue
-			}
-			if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeInvite(s.key, i.Key) }); err != nil {
-				return err
-			}
-			fmt.Println("Invite cancelled. Devices that already used it stay enrolled.")
-			return nil
+		if err := s.revokeInvite(ctx, args[0]); err != nil {
+			return err
 		}
-		return fmt.Errorf("no active invite has ID %q", args[0])
+		fmt.Println("Invite cancelled. Devices that already used it stay enrolled.")
+		return nil
 	}
+}
+
+func (s *session) revokeInvite(ctx context.Context, id string) error {
+	for _, i := range s.log.Invites() {
+		if inviteID(i.Key) == id && !i.Revoked {
+			return s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeInvite(s.key, i.Key) })
+		}
+	}
+	return fmt.Errorf("no active invite has ID %q", id)
 }

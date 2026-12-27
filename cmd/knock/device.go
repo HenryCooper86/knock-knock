@@ -47,6 +47,8 @@ func needRoot(cmd string) error {
 
 func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	name := fs.String("name", defaultName(), "name for this device")
+	noSignIn := fs.Bool("no-sign-in", false, "do not sign in, even if the network offers it; be approved by code")
+	signInPort := fs.Int("sign-in-port", 0, "local port for signing in, if your provider needs a fixed one")
 	return func(args []string) error {
 		if err := needRoot("join"); err != nil {
 			return err
@@ -69,8 +71,12 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if uid, err := strconv.Atoi(os.Getenv("SUDO_UID")); err == nil {
 			operator = uid
 		}
-		d, err := node.Join(ctx, stateDir(), l, *name, operator, func(fp string) {
-			fmt.Printf("Waiting for approval. On the admin's computer, run:\n\n  knock approve %s\n\n", fp)
+		signIn := signInHere(*signInPort)
+		if *noSignIn {
+			signIn = nil
+		}
+		d, err := node.Join(ctx, stateDir(), l, *name, operator, signIn, func(fp string) {
+			fmt.Printf("Waiting for approval. This device's code is %s\nThe admin can enter it in the dashboard, or run: knock approve %[1]s\n\n", fp)
 		})
 		if err != nil {
 			return err

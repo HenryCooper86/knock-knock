@@ -3,6 +3,7 @@
 package node
 
 import (
+	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -102,11 +104,29 @@ func (d Dir) Save(name string, v any) error {
 
 // Lock stops two processes creating keys in the same directory, where the
 // second would overwrite the first. The lock ends with unlock or the process.
-func (d Dir) Lock() (unlock func(), err error) {
+func (d Dir) Lock() (unlock func(), err error) { return d.lock("lock") }
+
+// LockLog waits for its turn to change the saved log.
+func (d Dir) LockLog(ctx context.Context) (unlock func(), err error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		if unlock, err = d.lock("log.lock"); !errors.Is(err, unix.EWOULDBLOCK) {
+			return unlock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (d Dir) lock(name string) (unlock func(), err error) {
 	if err := os.MkdirAll(string(d), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(string(d), "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Join(string(d), name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}

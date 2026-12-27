@@ -130,6 +130,8 @@ func TestAccess(t *testing.T) {
 	for _, k := range []ed25519.PrivateKey{stranger, dev} {
 		_, err = f.as(k).Pending(t.Context())
 		f.status(err, 403)
+		_, err = f.as(k).Announcements(t.Context())
+		f.status(err, 403)
 		e, err := f.log.SignRevokeDevice(k, trust.PublicKey(dev))
 		f.ok(err)
 		f.status(f.as(k).Submit(t.Context(), e), 403)
@@ -140,6 +142,32 @@ func TestAccess(t *testing.T) {
 	f.status(f.as(dev).Submit(t.Context(), e), 400)
 	_, err = f.fetch(dev, 99)
 	f.status(err, 409)
+}
+
+func TestSignInSettingsAndSize(t *testing.T) {
+	f := start(t)
+	f.claim()
+	stranger := trust.NewSigningKey()
+	c := f.as(stranger)
+	set := func(issuer string) trust.Hash {
+		e, err := f.log.SignSignIn(f.admin, trust.SignIn{Issuer: issuer, ClientID: "x"})
+		f.submit(e, err)
+		return trust.EntryHash(e)
+	}
+	old := set("https://old.example.com")
+	id := set("https://id.example.com")
+	if s, err := c.SignIn(t.Context(), id); err != nil || s.Issuer != "https://id.example.com" {
+		t.Errorf("%+v %v", s, err)
+	}
+	for _, x := range []trust.Hash{old, {}, f.log.ID()} {
+		_, err := c.SignIn(t.Context(), x)
+		f.status(err, 404)
+	}
+
+	req, err := trust.SignJoin(stranger, trust.JoinRequest{Network: f.log.ID(), Name: "a", WireGuard: trust.Key{1}})
+	f.ok(err)
+	f.status(c.RequestJoin(t.Context(), req, strings.Repeat("a", maxToken+1)), 400)
+	f.ok(c.RequestJoin(t.Context(), req, strings.Repeat("a", maxToken)))
 }
 
 func TestWrongServerKey(t *testing.T) {

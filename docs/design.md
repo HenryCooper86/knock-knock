@@ -27,6 +27,7 @@ hash and an Ed25519 signature. Devices replay the log to derive the state.
 | `policy` | admin | Replaces the access policy. |
 | `set_route` | admin | Names an address or network that is reached through a device. |
 | `remove_route` | admin | Removes it. Revoking the device does too. |
+| `sign_in` | admin | Sets the identity provider people can sign in with, or none. |
 
 Verifiers fail closed: an unknown entry type or field stops the log advancing.
 Signed bytes are transmitted verbatim, so there is no canonicalization step, and
@@ -39,6 +40,7 @@ every signature has its own domain-separation prefix.
 - **Join link** is not secret. The device shows an 80-bit fingerprint, and the admin runs
   `knock approve <fingerprint>`. The fingerprint covers the device's keys and name, so a
   server that swaps the request cannot get it approved.
+- **Signing in** can replace comparing the fingerprint; see below.
 
 ### What a compromised server can do
 
@@ -55,6 +57,66 @@ every signature has its own domain-separation prefix.
 One narrow case: someone who holds an *expired, unused* invite **and** controls the server
 can backdate its use, if no later entry is in the log. Revoking the invite closes this for
 every device that receives the revocation.
+
+## Dashboard
+
+`knock dashboard` serves a page from the admin's own computer. A page served by the control server
+could be changed to steal the admin key, which would undo the whole design.
+
+- It listens only on `127.0.0.1` and refuses requests addressed to any other name, which stops
+  websites from reaching it by pointing their own name at the computer.
+- Every action needs a random token made at each start. It is sent in a header, never a cookie, so
+  other sites and other local programs never receive it. The browser is opened through a private
+  file, because other users can see program arguments. The browser's history may keep the address;
+  it is worthless once the dashboard stops.
+- The page loads nothing from elsewhere and shows names and messages only as text.
+- Rules are previewed first. What is applied must match the preview exactly, or it is refused.
+- Approving by code means typing the code the device shows. The page does not show it, because
+  comparing two codes on one screen proves nothing.
+- Approving a person applies to the exact request that was shown. If the device asks for something
+  else meanwhile, it is refused.
+- Whether a device is online comes from announcements it signed. The server can hide these but not
+  invent them. The page warns if a device was given a different history, or has changes that this
+  computer was not given.
+- The dashboard and other commands can run at once. The saved log only ever grows, so a server
+  cannot use one of them to make this computer forget a removed device.
+
+Someone who can run programs as the admin's user can read the admin key anyway; the dashboard does
+not protect against that.
+
+## Signing in
+
+People can sign in with an OpenID Connect provider when adding a device through a join link. This
+shows the admin a verified email address, which is recorded as the device's owner.
+
+The server is not trusted with any of it:
+
+1. The join link names the exact log entry with the provider's address, so the server cannot
+   give a new device another provider. After `knock sign-in set`, make new links. An older link still
+   works with the code, but names the old provider, so a hostile server can still send people there;
+   the admin's computer accepts only the current one.
+2. The device signs in directly with the provider (authorization code with PKCE). The answer returns
+   to a port on the same device, so a link sent to someone else gains its sender nothing.
+3. The provider signs a statement that includes a hash of the device's own join request.
+4. The server passes the statement on. The **admin's computer** gets the provider's keys itself and
+   checks the statement. A statement copied to another device does not match that device.
+
+So an admin can approve by email address without comparing a code. Approval is never automatic: with
+a public provider anyone can sign in, and only the admin knows who belongs.
+
+- The email address must be marked as verified by the provider. Otherwise the code is needed.
+- A statement counts for 24 hours, not only for its own short lifetime, because it is bound to one
+  device key and opens no session here.
+- The server receives the provider's whole statement, also for people who are never approved: their
+  email address and whatever else the provider includes. It could show the statement to another
+  program that uses the same client ID and does not check the hash. Register a client ID for this
+  network and use it for nothing else.
+- Signing in happens once. Closing someone's account at the provider does not remove their devices;
+  revoke those here.
+- Every device can see owners' email addresses. The log keeps them even after a device is removed,
+  because nothing can be taken out of it.
+- Versions of knock from before this feature reject a log that uses it, so update every device first.
+- Only RS256 and ES256 signatures are accepted.
 
 ## Transport
 
@@ -198,7 +260,7 @@ It reads no input, so local users cannot re-enroll or reconfigure the device thr
 2. NAT traversal, encrypted relay (done)
 3. Signed policies, deny by default, reachability explanations (done)
 4. Private names, networks behind devices (done)
-5. Dashboard, OIDC sign-in
+5. Dashboard, OIDC sign-in (done)
 6. Three-node clustering with Raft
 
 Also needed before production use: never signing two entries for one log position after a failed

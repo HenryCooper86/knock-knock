@@ -22,13 +22,16 @@ Admin commands (run as yourself; the admin key stays on this computer):
                                              make a secret link that enrolls a device
   knock link                                 show the public link for requesting approval
   knock pending                              list devices waiting for approval
-  knock approve <fingerprint> [--groups servers]
-                                             approve the device showing this fingerprint
+  knock approve <code> [--groups servers]    approve the device showing this code
+  knock sign-in set <provider> <client ID>   let people sign in to show whose device is waiting
+  knock sign-in show | off
   knock devices                              list devices and their groups
   knock group <device> <groups>              set a device's groups: servers,web or none
   knock revoke <name>                        remove a device permanently
   knock invites                              list usable invites
   knock revoke-invite <id>                   cancel an invite
+
+  knock dashboard [--port N] [--no-open]     manage all of this in your browser
 
 Access commands (nothing is allowed until a policy allows it):
   knock policy show                          print the current policy as a file
@@ -43,7 +46,8 @@ Networks behind a device, such as an office or a printer:
   knock route list
 
 Device commands:
-  sudo knock join <link> [--name laptop]     enroll this device; use "-" to paste a secret link
+  sudo knock join <link> [--name laptop] [--no-sign-in]
+                                             enroll this device; use "-" to paste a secret link
   sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--no-names]
                                              --router lets this device forward for routes (Linux)
                                              --no-names leaves /etc/hosts alone
@@ -59,7 +63,7 @@ var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "dashboard": {0, dashboard}, "sign-in": {-1, signInCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status},
 }
 

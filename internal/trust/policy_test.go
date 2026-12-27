@@ -22,6 +22,9 @@ func TestOnlyAdminsSetPolicyAndGroups(t *testing.T) {
 	}
 	_, req2 := join(t, l, "b", 2)
 	refuse(t, l, must[Signed](t)(l.SignDevice(inv, req2, "admins")), "cannot choose groups")
+	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(inv, req2, "boss@example.com")), "owner")
+	refuse(t, l, must[Signed](t)(l.SignOwnedDevice(admin, req2, "boss@example.com\n")), "owner")
+	refuse(t, l, must[Signed](t)(l.SignSignIn(inv, SignIn{Issuer: "https://id.example.com", ClientID: "x"})), "not an admin")
 	if l.Policy() != nil {
 		t.Fatal("policy exists")
 	}

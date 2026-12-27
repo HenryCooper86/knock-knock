@@ -30,6 +30,7 @@ const (
 	maxAdmin   = 512 << 10 // an admin may submit a large policy
 	maxPage    = 4 << 20   // log entries per response
 	maxPending = 100
+	maxToken   = 16 << 10
 	pendingTTL = time.Hour
 )
 
@@ -47,8 +48,8 @@ type announcement struct {
 }
 
 type pending struct {
-	signed trust.Signed
-	at     time.Time
+	api.JoinBody
+	at time.Time
 }
 
 // Server holds the log and passes messages between devices.
@@ -185,13 +186,15 @@ func fail(status int, format string, a ...any) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for pattern, h := range map[string]handler{
-		"POST /v1/claim":    s.handleClaim,
-		"GET /v1/log":       s.handleLog,
-		"POST /v1/entries":  s.handleSubmit,
-		"POST /v1/join":     s.handleJoin,
-		"GET /v1/pending":   s.handlePending,
-		"POST /v1/announce": s.handleAnnounce,
-		"GET /v1/sync":      s.handleSync,
+		"POST /v1/claim":        s.handleClaim,
+		"GET /v1/log":           s.handleLog,
+		"POST /v1/entries":      s.handleSubmit,
+		"POST /v1/join":         s.handleJoin,
+		"GET /v1/sign-in":       s.handleSignIn,
+		"GET /v1/pending":       s.handlePending,
+		"POST /v1/announce":     s.handleAnnounce,
+		"GET /v1/announcements": s.handleAnnouncements,
+		"GET /v1/sync":          s.handleSync,
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			var out any
@@ -397,9 +400,12 @@ func (s *Server) handleSubmit(who trust.Key, _ http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleJoin(who trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {
-	var in api.EntryRequest
+	var in api.JoinBody
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if len(in.IDToken) > maxToken {
+		return nil, fail(http.StatusBadRequest, "sign-in is too large")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -421,8 +427,20 @@ func (s *Server) handleJoin(who trust.Key, _ http.ResponseWriter, r *http.Reques
 	if _, ok := s.pending[who]; !ok && len(s.pending) >= maxPending {
 		return nil, fail(http.StatusTooManyRequests, "too many devices are waiting for approval; try later or use an invite")
 	}
-	s.pending[who] = pending{in.Entry, time.Now()}
+	s.pending[who] = pending{in, time.Now()}
 	return struct{}{}, nil
+}
+
+// handleSignIn answers anyone who has the current join link, which names the entry.
+func (s *Server) handleSignIn(_ trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.log != nil {
+		if _, e := s.log.SignIn(); e.Payload != nil && r.FormValue("id") == trust.EntryHash(e).String() {
+			return api.EntryRequest{Entry: e}, nil
+		}
+	}
+	return nil, fail(http.StatusNotFound, "signing in has changed since this link was made; ask for a new link")
 }
 
 func (s *Server) handlePending(who trust.Key, _ http.ResponseWriter, _ *http.Request) (any, error) {
@@ -431,10 +449,10 @@ func (s *Server) handlePending(who trust.Key, _ http.ResponseWriter, _ *http.Req
 	if err := s.require(who, admin); err != nil {
 		return nil, err
 	}
-	out := api.LogResponse{}
+	out := api.PendingResponse{}
 	for _, p := range s.pending {
 		if time.Since(p.at) <= pendingTTL {
-			out.Entries = append(out.Entries, p.signed)
+			out.Requests = append(out.Requests, p.JoinBody)
 		}
 	}
 	return out, nil
@@ -461,6 +479,19 @@ func (s *Server) handleAnnounce(who trust.Key, _ http.ResponseWriter, r *http.Re
 	s.ann[who] = announcement{in.Entry, a.Time, s.version}
 	s.notify()
 	return struct{}{}, nil
+}
+
+func (s *Server) handleAnnouncements(who trust.Key, _ http.ResponseWriter, _ *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.require(who, admin); err != nil {
+		return nil, err
+	}
+	out := api.LogResponse{}
+	for _, a := range s.ann {
+		out.Entries = append(out.Entries, a.signed)
+	}
+	return out, nil
 }
 
 func (s *Server) handleSync(who trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {

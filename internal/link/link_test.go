@@ -12,6 +12,7 @@ func TestRoundTrip(t *testing.T) {
 		{Kind: Claim, Addr: "vpn.example.com:8443", Server: trust.Key{1}, Secret: trust.Key{2}},
 		{Kind: Invite, Addr: "[2001:db8::1]:8443", Server: trust.Key{1}, Network: trust.Hash{3}, Secret: trust.Key{2}},
 		{Kind: Join, Addr: "10.0.0.1:8443", Server: trust.Key{1}, Network: trust.Hash{3}},
+		{Kind: Join, Addr: "10.0.0.1:8443", Server: trust.Key{1}, Network: trust.Hash{3}, SignIn: trust.Hash{4}},
 	} {
 		got, err := Parse(l.String())
 		if err != nil || got != l {

@@ -32,6 +32,16 @@ type EntryRequest struct {
 	Entry trust.Signed `json:"entry"`
 }
 
+// JoinBody asks for approval. IDToken shows who is asking, if they signed in.
+type JoinBody struct {
+	Entry   trust.Signed `json:"entry"`
+	IDToken string       `json:"id_token,omitempty"`
+}
+
+type PendingResponse struct {
+	Requests []JoinBody `json:"requests"`
+}
+
 type LogResponse struct {
 	Entries []trust.Signed `json:"entries"`
 }
@@ -153,15 +163,31 @@ func (c *Client) Submit(ctx context.Context, e trust.Signed) error {
 	return c.do(ctx, "POST", "/v1/entries", nil, EntryRequest{e}, nil)
 }
 
+// SignIn returns how people can sign in, from the log entry with this hash.
+func (c *Client) SignIn(ctx context.Context, id trust.Hash) (trust.SignIn, error) {
+	var r EntryRequest
+	if err := c.do(ctx, "GET", "/v1/sign-in", url.Values{"id": {id.String()}}, nil, &r); err != nil {
+		return trust.SignIn{}, err
+	}
+	return trust.OpenSignIn(id, r.Entry)
+}
+
 // RequestJoin asks an admin to approve this device.
-func (c *Client) RequestJoin(ctx context.Context, req trust.Signed) error {
-	return c.do(ctx, "POST", "/v1/join", nil, EntryRequest{req}, nil)
+func (c *Client) RequestJoin(ctx context.Context, req trust.Signed, idToken string) error {
+	return c.do(ctx, "POST", "/v1/join", nil, JoinBody{req, idToken}, nil)
 }
 
 // Pending lists devices waiting for approval.
-func (c *Client) Pending(ctx context.Context) ([]trust.Signed, error) {
-	var r LogResponse
+func (c *Client) Pending(ctx context.Context) ([]JoinBody, error) {
+	var r PendingResponse
 	err := c.do(ctx, "GET", "/v1/pending", nil, nil, &r)
+	return r.Requests, err
+}
+
+// Announcements lists the latest signed announcement of each device, for admins.
+func (c *Client) Announcements(ctx context.Context) ([]trust.Signed, error) {
+	var r LogResponse
+	err := c.do(ctx, "GET", "/v1/announcements", nil, nil, &r)
 	return r.Entries, err
 }
 

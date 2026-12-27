@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,10 +14,14 @@ import (
 	"knock-knock/internal/trust"
 )
 
+// SignInFunc has a person sign in and returns a statement that includes nonce.
+type SignInFunc func(ctx context.Context, s trust.SignIn, nonce string) (string, error)
+
 // Join enrolls this device. It is safe to rerun after an interruption: the same
 // keys are reused, so a used-up invite is not needed twice. waiting is called
-// with the fingerprint if an admin has to approve.
-func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, waiting func(string)) (trust.Device, error) {
+// with the fingerprint if an admin has to approve. Meanwhile signIn may show who
+// is asking; if it is nil or fails, only the fingerprint does.
+func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, signIn SignInFunc, waiting func(string)) (trust.Device, error) {
 	var none trust.Device
 	unlock, err := dir.Lock()
 	if err != nil {
@@ -70,15 +75,39 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 		return finish(ctx, dir, id, self)
 	}
 
-	if err := self.RequestJoin(ctx, req); err != nil {
+	token := ""
+	if err := self.RequestJoin(ctx, req, token); err != nil {
 		return none, err
 	}
 	waiting(trust.JoinFingerprint(req))
 	refresh := time.Now()
+
+	// Nobody has to sign in: the admin can use the code meanwhile.
+	signedIn := make(chan string, 1)
+	if signIn != nil && l.SignIn != (trust.Hash{}) {
+		sctx, stop := context.WithCancel(ctx)
+		done := make(chan struct{})
+		defer func() { stop(); <-done }()
+		go func() {
+			defer close(done)
+			s, err := self.SignIn(sctx, l.SignIn)
+			if err == nil {
+				var t string
+				if t, err = signIn(sctx, s, trust.JoinNonce(req)); err == nil {
+					signedIn <- t
+				}
+			}
+			if err != nil && sctx.Err() == nil {
+				slog.Warn("not signed in; the code still works", "err", err)
+			}
+		}()
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return none, ctx.Err()
+		case token = <-signedIn:
+			refresh = time.Time{} // ask again, now with a name
 		case <-time.After(2 * time.Second):
 		}
 		d, err := finish(ctx, dir, id, self)
@@ -91,7 +120,7 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 		}
 		// Requests expire on the server and are lost if it restarts.
 		if time.Since(refresh) > time.Minute {
-			if self.RequestJoin(ctx, req) == nil {
+			if self.RequestJoin(ctx, req, token) == nil {
 				refresh = time.Now()
 			}
 		}

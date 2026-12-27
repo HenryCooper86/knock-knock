@@ -114,7 +114,7 @@ func (n *network) link(kind string) link.Link {
 func (n *network) join(name string) Dir {
 	n.Helper()
 	dir := Dir(n.TempDir())
-	_, err := Join(n.Context(), dir, n.link(link.Invite), name, -1, nil)
+	_, err := Join(n.Context(), dir, n.link(link.Invite), name, -1, nil, nil)
 	n.ok(err)
 	return dir
 }
@@ -270,21 +270,54 @@ func TestApproval(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		d, err := Join(context.Background(), dir, n.link(link.Join), "laptop", -1, func(f string) { shown <- f })
+		d, err := Join(context.Background(), dir, n.link(link.Join), "laptop", -1, nil, func(f string) { shown <- f })
 		done <- result{d, err}
 	}()
 	fp := <-shown
 	reqs, err := n.client.Pending(t.Context())
 	n.ok(err)
-	if len(reqs) != 1 || trust.JoinFingerprint(reqs[0]) != fp {
+	if len(reqs) != 1 || trust.JoinFingerprint(reqs[0].Entry) != fp {
 		t.Fatal("the admin sees a different fingerprint")
 	}
-	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(n.admin, reqs[0]) })
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(n.admin, reqs[0].Entry) })
 	if r := <-done; r.err != nil || r.d.Name != "laptop" {
 		t.Fatalf("%+v", r)
 	}
-	if _, err := Join(t.Context(), dir, n.link(link.Join), "laptop", -1, nil); err == nil {
+	if _, err := Join(t.Context(), dir, n.link(link.Join), "laptop", -1, nil, nil); err == nil {
 		t.Fatal("enrolled twice")
+	}
+}
+
+// A device without a browser can never finish signing in. Its code still works.
+func TestApprovalWhileSigningIn(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	want := trust.SignIn{Issuer: "https://id.example.com", ClientID: "x"}
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignSignIn(n.admin, want) })
+	_, e := n.log.SignIn()
+	l := n.link(link.Join)
+	l.SignIn = trust.EntryHash(e)
+	asked, ended, done := make(chan trust.SignIn, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, err := Join(context.Background(), Dir(t.TempDir()), l, "server", -1, func(ctx context.Context, s trust.SignIn, _ string) (string, error) {
+			asked <- s
+			<-ctx.Done()
+			close(ended)
+			return "", ctx.Err()
+		}, func(string) {})
+		done <- err
+	}()
+	if got := <-asked; got != want {
+		t.Errorf("%+v", got)
+	}
+	reqs, err := n.client.Pending(t.Context())
+	n.ok(err)
+	n.submit(func(l *trust.Log) (trust.Signed, error) { return l.SignDevice(n.admin, reqs[0].Entry) })
+	n.ok(<-done)
+	select {
+	case <-ended:
+	default:
+		t.Error("still signing in after approval")
 	}
 }
 
@@ -301,11 +334,11 @@ func TestInterruptedInviteResumes(t *testing.T) {
 		}
 	}
 	n.tamper.Store(&cut)
-	if _, err := Join(t.Context(), dir, l, "a", -1, nil); err == nil {
+	if _, err := Join(t.Context(), dir, l, "a", -1, nil, nil); err == nil {
 		t.Fatal("expected the first attempt to fail")
 	}
 	n.tamper.Store(nil)
-	if _, err := Join(t.Context(), dir, l, "a", -1, nil); err != nil {
+	if _, err := Join(t.Context(), dir, l, "a", -1, nil, nil); err != nil {
 		t.Fatalf("used invite could not be resumed: %v", err)
 	}
 }
@@ -345,7 +378,7 @@ func TestHostileServerCannotAddDevice(t *testing.T) {
 	n.tamper.Store(nil)
 	l := n.link(link.Invite)
 	n.tamper.Store(&inject)
-	if _, err := Join(t.Context(), Dir(t.TempDir()), l, "b", -1, nil); err == nil {
+	if _, err := Join(t.Context(), Dir(t.TempDir()), l, "b", -1, nil, nil); err == nil {
 		t.Fatal("enrolled using a forged log")
 	}
 }
@@ -806,7 +839,7 @@ func TestHostileServerCannotFillMemory(t *testing.T) {
 	n.tamper.Store(&endless)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, err := Join(ctx, Dir(t.TempDir()), l, "a", -1, nil); err == nil || ctx.Err() != nil {
+	if _, err := Join(ctx, Dir(t.TempDir()), l, "a", -1, nil, nil); err == nil || ctx.Err() != nil {
 		t.Fatalf("kept downloading: %v", err)
 	}
 }

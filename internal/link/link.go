@@ -25,6 +25,9 @@ type Link struct {
 	Server  trust.Key
 	Network trust.Hash // Invite and Join
 	Secret  trust.Key  // claim code, or Ed25519 seed of the invite key
+	// SignIn is the log entry that says how people sign in, for Join. A new
+	// device cannot tell whether the server gives it an outdated one.
+	SignIn trust.Hash
 }
 
 func (l Link) String() string {
@@ -34,6 +37,8 @@ func (l Link) String() string {
 	}
 	if l.Kind != Join {
 		s += "/" + l.Secret.String()
+	} else if l.SignIn != (trust.Hash{}) {
+		s += "/" + l.SignIn.String()
 	}
 	return s
 }
@@ -48,6 +53,9 @@ func Parse(s string) (l Link, err error) {
 	}
 	l.Addr, l.Kind = p[0], p[1]
 	want := map[string]int{Claim: 4, Join: 4, Invite: 5}[l.Kind]
+	if l.Kind == Join && len(p) == 5 {
+		want = 5
+	}
 	if host, port, e := net.SplitHostPort(l.Addr); e != nil || host == "" || port == "" || len(p) != want {
 		return l, bad
 	}
@@ -63,6 +71,10 @@ func Parse(s string) (l Link, err error) {
 	}
 	if l.Kind != Join {
 		if l.Secret, err = trust.ParseKey(p[0]); err != nil {
+			return l, bad
+		}
+	} else if len(p) > 0 {
+		if l.SignIn, err = trust.ParseHash(p[0]); err != nil {
 			return l, bad
 		}
 	}

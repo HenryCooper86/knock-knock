@@ -165,7 +165,7 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
 		// What was shown and confirmed must be exactly what gets signed.
 		again, _, err := policy.Parse(string(text), l.Devices(), l.Routes())
-		if err != nil || !reflect.DeepEqual(again, p) || l.Policy() != before.Policy || !slices.Equal(l.Routes(), before.Routes) {
+		if err != nil || !reflect.DeepEqual(again, p) || !reflect.DeepEqual(l.Policy(), before.Policy) || !slices.Equal(l.Routes(), before.Routes) {
 			return trust.Signed{}, errors.New("the network changed in the meantime; run the command again")
 		}
 		return l.SignPolicy(s.key, p)
