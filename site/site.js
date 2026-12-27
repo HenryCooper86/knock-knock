@@ -7,54 +7,87 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // watch calls fn with whether el is on screen, each time that changes.
 const watch = (el, fn, part = 0.35) => new IntersectionObserver((es) => es.forEach((e) => fn(e.isIntersecting)), { threshold: part }).observe(el);
 
-// The first screen: what each device answers to a server that was taken over.
+// On a small screen the links in the top bar are behind a button.
+const menu = document.querySelector(".menu"), nav = document.getElementById("nav");
+if (menu) {
+  const open = (on) => { nav.classList.toggle("open", on); menu.setAttribute("aria-expanded", String(on)); };
+  menu.addEventListener("click", () => open(!nav.classList.contains("open")));
+  nav.addEventListener("click", (e) => { if (e.target.closest("a")) open(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && nav.classList.contains("open")) { open(false); menu.focus(); } });
+}
+// One main button in view: the one in the top bar takes over when the first has scrolled away.
+const links = document.querySelector(".hero .links");
+if (links) watch(links, (on) => document.documentElement.classList.toggle("past", !on), 0);
+
+// The first screen: what the devices answer to a server that was taken over.
+// #n is the next place in the list of changes. A refused entry never takes it.
 const moves = {
-  add: { what: "#14  Add device “visitor” at 100.64.0.9", sig: "signed by: nobody", ok: false, says: "refused: no signature",
-    moral: "Refused three times. The server can send whatever it likes, but only an admin's signature makes a device." },
-  move: { what: "#14  nas is now at 203.0.113.66", sig: "signed by: the server", ok: false, says: "refused: not nas's key",
+  add: { tag: "visitor", what: (n) => `#${n}  Add device “visitor” at 100.80.0.9`, sig: "signed by: nobody", says: "refused: no valid signature",
+    moral: "Refused by all five devices. The server can send whatever it likes, but only an admin's signature makes a device." },
+  move: { tag: "nas", what: (n) => `#${n}  nas is now at 203.0.113.66`, sig: "signed by: the server", says: "refused: not the nas's key",
     moral: "Refused. Each device signs where it can be reached, and WireGuard checks who answers there." },
-  open: { what: "#14  allow * -> nas: any", sig: "signed by: the server", ok: false, says: "refused: not an admin",
+  open: { tag: "a door", what: (n) => `#${n}  allow * -> nas: any`, sig: "signed by: the server", says: "refused: not an admin's key",
     moral: "Refused. Rules are signed too, and every device enforces them itself, so there is no central switch to flip." },
-  admin: { what: "#14  Add device “tablet” at 100.64.0.9", sig: "signed by: ana (owner) ✓", ok: true, says: "accepted",
-    moral: "Accepted by all three. The same message, with a signature from a key that never left the admin's computer." },
+  admin: { tag: "a door", ok: true, what: (n) => `#${n}  allow nas -> laptop: tcp/22`, sig: "signed by: ana (owner)", says: "accepted: an admin's key",
+    moral: "Accepted by all five: the nas may now open SSH on the laptop. Same server, but signed with a key that never left the admin's computer." },
+  shut: { tag: "a rule", ok: true, what: (n) => `#${n}  remove: allow nas -> laptop: tcp/22`, sig: "signed by: ana (owner)", says: "accepted: an admin's key",
+    moral: "Accepted, and the door is shut again. Taking access away is a signed change like any other." },
 };
 const demo = document.getElementById("demo");
 if (demo) {
-  const entry = document.getElementById("entry"), moral = document.getElementById("moral");
-  const houses = [...demo.querySelectorAll(".houses li")], buttons = [...demo.querySelectorAll("[data-move]")];
-  const wires = demo.querySelector(".wires"), packets = [...demo.querySelectorAll("animateMotion")];
-  let run = 0, auto = null, shown = false, touched = false;
-  const play = (b) => {
-    const m = moves[b.dataset.move], mine = ++run, quick = still.matches;
-    for (const x of buttons) x.setAttribute("aria-pressed", String(x === b));
-    entry.className = "entry";
-    entry.querySelector(".what").textContent = m.what;
-    entry.querySelector(".sig").textContent = m.sig;
-    moral.textContent = "";
-    wires.setAttribute("class", quick ? "wires" : "wires sent");
-    if (!quick) for (const p of packets) { try { p.beginElement(); } catch { /* no SMIL: the doors still answer */ } }
-    for (const h of houses) { h.className = "checking"; h.querySelector(".says").textContent = "checking"; }
-    houses.forEach((h, i) => setTimeout(() => {
+  const $ = (id) => document.getElementById(id);
+  const packet = $("packet"), devs = [...demo.querySelectorAll(".devs .dev")], buttons = [...demo.querySelectorAll("[data-move]")];
+  const admin = demo.querySelector("[data-move=admin]");
+  let run = 0, next = 14, signed = false, touched = false;
+  // The way from the server to the building: along, then up to the wall.
+  const way = [[190, 414], [330, 414], [330, 366]], inside = [330, 292];
+  const put = ([x, y]) => packet.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+  const slide = (from, to, ms, mine) => new Promise((done) => {
+    const t0 = performance.now();
+    const step = (t) => {
+      if (mine !== run) return done();
+      const k = Math.min(1, Math.max(0, (t - t0) / ms)), e = k * k * (3 - 2 * k);
+      put([from[0] + (to[0] - from[0]) * e, from[1] + (to[1] - from[1]) * e]);
+      k < 1 ? requestAnimationFrame(step) : done();
+    };
+    requestAnimationFrame(step);
+  });
+  const play = async (name) => {
+    const m = moves[name === "admin" && signed ? "shut" : name], mine = ++run, quick = still.matches;
+    const late = async (ms) => { if (!quick) await wait(ms); return mine !== run; };
+    const state = (...c) => { demo.className = ["sheet", signed && "signed", m.ok && "by-admin", ...c].filter(Boolean).join(" "); };
+    for (const x of buttons) x.setAttribute("aria-pressed", String(x.dataset.move === name));
+    for (const d of devs) d.setAttribute("class", "dev asked");
+    packet.querySelector("text").textContent = m.tag;
+    $("what").textContent = m.what(next); $("sig").textContent = m.sig;
+    $("ask").textContent = m.ok ? "Now you are the admin. Your key signs the change." : "You have taken over the server. Try to break in.";
+    $("verdict").textContent = m.says; $("moral").textContent = "";
+    put(quick ? way[2] : way[0]);
+    state("sending");
+    if (await late(350)) return;
+    if (!quick) {
+      await slide(way[0], way[1], 700, mine);
+      await slide(way[1], way[2], 380, mine);
+      if (m.ok) await slide(way[2], inside, 480, mine);
       if (mine !== run) return;
-      h.className = m.ok ? "yes" : "no";
-      h.querySelector(".says").textContent = m.says;
-      if (i < houses.length - 1) return;
-      entry.className = "entry " + (m.ok ? "yes" : "no");
-      wires.setAttribute("class", "wires " + (m.ok ? "yes" : "no"));
-      moral.textContent = m.moral;
-    }, quick ? 0 : 800 + i * 320));
+    }
+    state(m.ok ? "accepted" : "refused", name);
+    for (const d of devs) {
+      if (await late(110)) return;
+      d.setAttribute("class", "dev " + (m.ok ? "yes" : "no"));
+    }
+    if (m.ok) {
+      // Two knocks, and the door opens.
+      if (!signed) { state("accepted", "knock"); if (await late(950)) return; }
+      signed = !signed; next++;
+      admin.textContent = signed ? "Shut it again" : "Be the admin";
+      state("accepted");
+    }
+    $("moral").textContent = m.moral;
   };
-  for (const b of buttons) b.addEventListener("click", () => { touched = true; clearInterval(auto); play(b); });
-  // Until somebody picks one, it plays through them by itself.
-  const cycle = () => {
-    clearInterval(auto);
-    if (!shown || touched || still.matches || document.hidden) return;
-    let i = buttons.findIndex((b) => b.getAttribute("aria-pressed") === "true");
-    auto = setInterval(() => play(buttons[i = (i + 1) % buttons.length]), 5200);
-    if (i < 0) play(buttons[i = 0]);
-  };
-  watch(demo, (on) => { shown = on; cycle(); });
-  document.addEventListener("visibilitychange", cycle);
+  for (const b of buttons) b.addEventListener("click", () => { touched = true; $("moral").setAttribute("aria-live", "polite"); play(b.dataset.move); });
+  // After the plan is drawn the server tries once by itself. The rest is up to the visitor.
+  if (!still.matches) setTimeout(() => { if (!touched && scrollY < innerHeight / 2) play("add"); }, 2900);
 }
 
 // The recordings. A narrow or tall screen gets the ones made at phone size.
@@ -63,6 +96,7 @@ if (tour) {
   const tabs = [...tour.querySelectorAll("[data-clip]")], screen = tour.querySelector(".screen"), video = screen.querySelector("video");
   const tall = matchMedia("(max-width: 760px), (max-aspect-ratio: 17/20)");
   let at = 0, shown = false, loaded = "";
+  const bar = (t, k) => t.querySelector(".bar rect").setAttribute("width", `${(k * 100).toFixed(1)}%`);
   const file = (ext) => `/assets/tour/${tabs[at].dataset.clip}-${tall.matches ? "tall" : "wide"}.${ext}`;
   const hold = (on) => { screen.classList.toggle("held", on); video.controls = on; };
   const start = () => {
@@ -73,7 +107,7 @@ if (tour) {
   };
   const pick = (i, user) => {
     at = (i + tabs.length) % tabs.length;
-    tabs.forEach((t, n) => { t.setAttribute("aria-selected", String(n === at)); t.style.setProperty("--p", 0); });
+    tabs.forEach((t, n) => { t.setAttribute("aria-selected", String(n === at)); bar(t, 0); });
     screen.setAttribute("aria-labelledby", tabs[at].id);
     video.width = tall.matches ? 780 : 1440; video.height = tall.matches ? 1440 : 900;
     video.poster = file("webp");
@@ -86,7 +120,7 @@ if (tour) {
     if (to === null) return;
     e.preventDefault(); pick(to, true); tabs[at].focus();
   }));
-  video.addEventListener("timeupdate", () => tabs[at].style.setProperty("--p", video.duration ? video.currentTime / video.duration : 0));
+  video.addEventListener("timeupdate", () => bar(tabs[at], video.duration ? video.currentTime / video.duration : 0));
   video.addEventListener("ended", () => { if (!still.matches) pick(at + 1); });
   screen.querySelector(".play").addEventListener("click", () => video.play().then(() => hold(false), () => { }));
   tall.addEventListener("change", () => pick(at));
@@ -96,7 +130,7 @@ if (tour) {
   pick(0);
 }
 
-// How it works: four states of one picture.
+// How it works: four states of one picture, shown once in order.
 const flow = document.getElementById("flow");
 if (flow) {
   const steps = [...flow.querySelectorAll("[data-step]")];
@@ -110,7 +144,7 @@ if (flow) {
   const cycle = () => {
     clearInterval(timer);
     if (!shown || touched || still.matches) return;
-    timer = setInterval(() => show(Number(flow.dataset.step) % steps.length + 1), 3600);
+    timer = setInterval(() => { const n = Number(flow.dataset.step); n < steps.length ? show(n + 1) : clearInterval(timer); }, 3600);
   };
   for (const s of steps) s.addEventListener("click", () => { touched = true; clearInterval(timer); show(Number(s.dataset.step), true); });
   watch(flow.querySelector(".scene"), (on) => { shown = on; cycle(); }, 0.5);
@@ -150,19 +184,7 @@ if (term) {
     }
     if (mine !== run) return;
     out.append(caret);
-    if (quick || touched) return;
-    await wait(4200);
-    if (mine === run && shown) play((i + 1) % tabs.length);
   };
   tabs.forEach((t, i) => t.addEventListener("click", () => { touched = true; play(i); }));
   watch(term, (on) => { const first = on && !shown && !touched; shown = on; if (first) play(at); else if (!on && !touched) run++; });
 }
-
-// Things that come in as they are reached, a few at a time.
-const seen = new IntersectionObserver((es) => {
-  let n = 0;
-  for (const e of es) if (e.isIntersecting) { e.target.style.setProperty("--d", n++); e.target.classList.add("in"); seen.unobserve(e.target); }
-}, { threshold: 0.15, rootMargin: "0px 0px -6% 0px" });
-for (const e of document.querySelectorAll("[data-reveal], .tally")) seen.observe(e);
-// The small animations in "What you get" run only while they can be seen.
-for (const t of document.querySelectorAll("[data-live]")) watch(t, (on) => t.classList.toggle("live", on), 0.2);

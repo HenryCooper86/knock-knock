@@ -12,7 +12,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/site.webmanifest">
-<meta name="theme-color" content="#0c0d11">
+<meta name="theme-color" content="#0b1018">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://knock.bionicloud.net/">
 <meta property="og:title" content="knock-knock: a private network whose server cannot let anyone in">
@@ -24,16 +24,16 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<div class="glow" aria-hidden="true"></div>
 <header class="top">
   <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt=""><span>knock-knock</span></a>
-  <nav aria-label="Sections">
+  <button type="button" class="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+  <nav id="nav" aria-label="Sections">
     <a href="#tour">See it work</a>
     <a href="#how">How it works</a>
     <a href="#server">Limits</a>
     <a href="#features">What you get</a>
-    <a href="#setup">Set it up</a>
     <a href="#status">Status</a>
+    <a class="button" href="#setup">Draw your network</a>
   </nav>
 </header>
 
@@ -41,36 +41,68 @@
 <section class="hero">
   <div class="pitch">
     <h1>A private network whose server cannot let anyone in.</h1>
-    <p>WireGuard between your laptops, phones and servers. You run the server and you do not have to trust it: an admin signs every change, and every device checks.</p>
-    <p class="links"><a class="button main" href="#tour">Watch it work</a><a class="button" href="#setup">Set it up</a></p>
+    <p class="lead"><b>WireGuard between your laptops, phones and servers.</b> You run the server and you do not have to trust it: an admin signs every change, and every device checks.</p>
+    <p class="links"><a class="button main" href="#setup">Set it up</a><a class="button" href="#tour">Watch it work</a></p>
   </div>
 
-  <div class="stage" id="demo">
-    <p class="pill hot"><i></i>You have taken over the server. Try to break in.</p>
-    <div class="entry" id="entry" aria-live="polite">
-      <svg class="i srv" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" /></svg>
-      <span class="what">The server can send anything it likes.</span>
-      <span class="sig"></span>
+  <div class="sheet" id="demo">
+    <svg class="plan" viewBox="0 0 480 452" role="img" aria-labelledby="plan-t">
+      <title id="plan-t">Floor plan of a small network. The rooms are the groups @family, @shared and @guests. A door is open from @family to @shared for everything, and one from @guests to @shared for web and printing. The wall between @guests and @family never opens. The server stands outside the building and holds no key.</title>
+      <path class="wire" d="M146 414H330V348"/>
+      <g class="walls">
+        <path pathLength="1" d="M232 16H16V216H232"/><path pathLength="1" d="M232 16H464V216H318"/><path pathLength="1" d="M268 216H232"/>
+        <path pathLength="1" d="M232 16V56"/><path pathLength="1" d="M232 106V216"/>
+        <path pathLength="1" d="M110 216V346H410V216"/>
+      </g>
+      <path class="gap" d="M232 136V180"/>
+      <g class="door d1"><path class="arc" pathLength="1" d="M232 106A50 50 0 0 0 282 56"/><path class="leaf" d="M232 56H282"/></g>
+      <g class="door d2"><path class="arc" pathLength="1" d="M318 216A50 50 0 0 0 268 166"/><path class="leaf" d="M268 216V166"/></g>
+      <g class="door d3"><path class="arc" pathLength="1" d="M232 180A44 44 0 0 1 188 136"/><path class="leaf" d="M232 136H188"/></g>
+      <g class="never"><path d="M163 208l16 16M179 208l-16 16"/><text x="171" y="201" text-anchor="middle">never</text></g>
+      <g class="room"><text x="30" y="43">@family</text><text x="246" y="43">@shared</text><text x="124" y="243">@guests</text></g>
+      <g class="devs"><g class="dev"><rect x="30" y="58" width="80" height="28"/><text x="39" y="76.5">laptop</text><rect class="mark" x="97" y="69" width="6" height="6"/></g><g class="dev"><rect x="30" y="96" width="80" height="28"/><text x="39" y="114.5">phone</text><rect class="mark" x="97" y="107" width="6" height="6"/></g><g class="dev"><rect x="370" y="58" width="80" height="28"/><text x="379" y="76.5">nas</text><rect class="mark" x="437" y="69" width="6" height="6"/></g><g class="dev"><rect x="370" y="96" width="80" height="28"/><text x="379" y="114.5">tv</text><rect class="mark" x="437" y="107" width="6" height="6"/></g><g class="dev"><rect x="124" y="258" width="80" height="28"/><text x="133" y="276.5">tablet</text><rect class="mark" x="191" y="269" width="6" height="6"/></g></g>
+      <g class="rule"><text x="244" y="127">everything</text><text x="327" y="187">web, printing</text><text class="ssh" x="181" y="152" text-anchor="end">ssh</text></g>
+      <g transform="translate(275.5 140.6) scale(-.82 .82)"><g class="bird"><g transform="translate(51.1 20.4) scale(-0.36 0.36) rotate(-31 3 52)"><clipPath id="bird-shape"><path d="M63.4 0.06C63.2 0 62.4 0.2 61.6 0.31C59 0.6 59.2 0.5 52.9 3.63C49.4 5.3 49.1 5.4 46.6 5.47C44.9 5.5 44.4 5.4 42 5.21C40.4 5 38.3 4.8 37.2 4.70C36.1 4.5 34.8 4.4 34.2 4.35C32.3 4 30.7 4.1 29.7 4.73C29 5 29 5.3 29.6 5.98C30.2 6.5 30.7 6.7 33.2 7.35C35.1 7.8 39.9 9.3 40.8 9.76C41 9.9 41.7 10.3 42.2 10.86C44.1 12.4 45.5 13.5 49.8 16.45C52.3 18.1 53.9 19.7 53.9 20.54C53.9 21 53.2 22 52.7 22.45C48.2 25.7 44.7 28.5 43.3 29.77C42.1 30.9 39.2 33.9 38.3 35.03C36.3 37.5 34.4 40.8 32.7 44.95C31.8 47 30.5 50.3 30.1 51.30C29.7 52.4 29.4 52.9 28.7 53.57C27.7 54.3 27.2 54.5 26.1 54.69C24.5 54.8 22.2 54.9 21.7 54.81C21.1 54.6 18.4 53.2 16.4 52.04C14.6 50.8 13.5 50 12.2 48.67C9.9 46.1 9 45.3 7 44.38C6.2 44 6 43.9 5.3 43.92C4.6 43.8 4.3 43.9 3.7 44.09C3.4 44.2 3.1 44.3 3.1 44.39C3.2 44.4 3.6 44.6 4.1 44.79C5.4 45.2 7.2 46.1 7.9 46.64C8.8 47.2 9.6 48.1 9.9 48.92C10.1 49.2 10.2 49.5 10.2 49.59C10.1 49.6 9.4 49.1 8.7 48.50C7.6 47.5 6.5 46.6 5.7 46.33C4.7 45.8 3.2 45.4 2.1 45.47C1.3 45.4 1.2 45.4 0.8 45.72C0.4 45.9 -0 46.7 0 46.88C0 46.9 0.4 46.8 0.7 46.80C2.2 46.5 4.4 47.1 6 48.23C6.6 48.6 8.4 50.1 9 50.70C9.3 51 9.5 51.4 9.8 52.15C10.5 53.5 10.5 53.8 10 55.30C9.7 55.9 9.4 56.9 9.3 57.64C9.1 58.6 9.1 58.9 9.2 59.38C9.3 60.1 9.3 60.6 9.1 60.93C9.1 61 8.8 61.3 8.5 61.67C8 62.2 8 62.2 8.3 62.20C8.8 62.2 9.3 61.9 10 61.19C10.8 60.4 11.3 59.4 11.6 58.20C11.7 57.7 11.9 56.8 12 56.26C12.3 54.8 12.7 54 13.2 53.70L13.6 53.46L14.1 53.73C14.8 54.1 15.9 54.9 18.3 57.16C23.6 61.9 23.5 61.8 26.1 62.60C26.9 62.8 27.8 63.1 28 63.20C28.5 63.4 28.5 63.3 28.6 65.03C28.7 65.8 29.2 69 29.5 70.15C29.9 71.6 32.3 75.6 36 80.90C39.6 86 42.2 89.9 43.1 91.35C44 92.6 48.5 100.2 49 101.22C49.3 101.8 49.3 102.5 49.2 112.83C49 123.2 48.9 128.6 48.5 132.25C48.5 132.9 48.4 134 48.4 134.75L48.4 136.05L49.3 137.72C50.4 139.8 50.6 140.1 52 141.76C53.3 143.3 53.6 143.8 54 145.72C54.4 147.6 54.5 147.9 55.1 149.37C56 151 57.6 153.6 57.7 153.46C57.8 153.3 58 152.1 58.1 151.51C58.1 151.1 57.8 149.7 57.6 148.31C57.2 146 56.9 143.6 57 143.35C57 143.3 57.1 141.5 57.2 139.45C57.2 137.3 57.4 134.1 57.5 132.20C57.6 130.3 57.7 127 57.8 124.90C57.9 122.7 58 121 58.1 120.97C58.1 120.9 58.3 121.1 58.4 121.37L58.8 121.83L59.1 121.06L59.5 120.28L60 121.07C60.2 121.5 60.7 122.3 61 122.92C61.3 123.5 61.5 124 61.6 124.00C61.7 124 62.6 123.2 62.8 122.87C63.4 121.8 63.9 118.9 63.9 116.10C63.9 114.3 63.7 113.2 63.4 111.69C63 110.1 63.1 109.6 64.1 108.19C65.1 106.6 67 100.8 67.9 96.49C68.2 95 68.6 92.1 68.8 89.60C69.6 81 70 77.2 70.7 71.30C71.3 67 71.4 65.9 71.8 62.45C71.9 61.1 72.1 59.4 72.3 58.55C72.6 56.3 72.5 54.3 72.1 52.20C71.7 50.2 71.5 48.8 71 45.60C70.3 40.6 69.8 38.1 68.8 35.83C68.4 34.6 68.3 34.4 68.3 33.67C68.2 32.6 68.5 31.5 69.1 29.75C69.7 28 72.3 21.8 73.8 18.75C74.6 17.2 75.7 14.7 76.4 13.30C78.5 8.4 78.5 8.5 79.5 7.63C81 6.1 82 5.6 83.7 5.28C84.1 5.2 84.4 5.1 84.4 5.10C84.4 5 81.9 3.7 81.1 3.50C78.8 2.6 70.8 0.7 67.6 0.30C66.2 0.1 63.9 -0 63.4 0.06Z"/></clipPath><path d="M63.4 0.06C63.2 0 62.4 0.2 61.6 0.31C59 0.6 59.2 0.5 52.9 3.63C49.4 5.3 49.1 5.4 46.6 5.47C44.9 5.5 44.4 5.4 42 5.21C40.4 5 38.3 4.8 37.2 4.70C36.1 4.5 34.8 4.4 34.2 4.35C32.3 4 30.7 4.1 29.7 4.73C29 5 29 5.3 29.6 5.98C30.2 6.5 30.7 6.7 33.2 7.35C35.1 7.8 39.9 9.3 40.8 9.76C41 9.9 41.7 10.3 42.2 10.86C44.1 12.4 45.5 13.5 49.8 16.45C52.3 18.1 53.9 19.7 53.9 20.54C53.9 21 53.2 22 52.7 22.45C48.2 25.7 44.7 28.5 43.3 29.77C42.1 30.9 39.2 33.9 38.3 35.03C36.3 37.5 34.4 40.8 32.7 44.95C31.8 47 30.5 50.3 30.1 51.30C29.7 52.4 29.4 52.9 28.7 53.57C27.7 54.3 27.2 54.5 26.1 54.69C24.5 54.8 22.2 54.9 21.7 54.81C21.1 54.6 18.4 53.2 16.4 52.04C14.6 50.8 13.5 50 12.2 48.67C9.9 46.1 9 45.3 7 44.38C6.2 44 6 43.9 5.3 43.92C4.6 43.8 4.3 43.9 3.7 44.09C3.4 44.2 3.1 44.3 3.1 44.39C3.2 44.4 3.6 44.6 4.1 44.79C5.4 45.2 7.2 46.1 7.9 46.64C8.8 47.2 9.6 48.1 9.9 48.92C10.1 49.2 10.2 49.5 10.2 49.59C10.1 49.6 9.4 49.1 8.7 48.50C7.6 47.5 6.5 46.6 5.7 46.33C4.7 45.8 3.2 45.4 2.1 45.47C1.3 45.4 1.2 45.4 0.8 45.72C0.4 45.9 -0 46.7 0 46.88C0 46.9 0.4 46.8 0.7 46.80C2.2 46.5 4.4 47.1 6 48.23C6.6 48.6 8.4 50.1 9 50.70C9.3 51 9.5 51.4 9.8 52.15C10.5 53.5 10.5 53.8 10 55.30C9.7 55.9 9.4 56.9 9.3 57.64C9.1 58.6 9.1 58.9 9.2 59.38C9.3 60.1 9.3 60.6 9.1 60.93C9.1 61 8.8 61.3 8.5 61.67C8 62.2 8 62.2 8.3 62.20C8.8 62.2 9.3 61.9 10 61.19C10.8 60.4 11.3 59.4 11.6 58.20C11.7 57.7 11.9 56.8 12 56.26C12.3 54.8 12.7 54 13.2 53.70L13.6 53.46L14.1 53.73C14.8 54.1 15.9 54.9 18.3 57.16C23.6 61.9 23.5 61.8 26.1 62.60C26.9 62.8 27.8 63.1 28 63.20C28.5 63.4 28.5 63.3 28.6 65.03C28.7 65.8 29.2 69 29.5 70.15C29.9 71.6 32.3 75.6 36 80.90C39.6 86 42.2 89.9 43.1 91.35C44 92.6 48.5 100.2 49 101.22C49.3 101.8 49.3 102.5 49.2 112.83C49 123.2 48.9 128.6 48.5 132.25C48.5 132.9 48.4 134 48.4 134.75L48.4 136.05L49.3 137.72C50.4 139.8 50.6 140.1 52 141.76C53.3 143.3 53.6 143.8 54 145.72C54.4 147.6 54.5 147.9 55.1 149.37C56 151 57.6 153.6 57.7 153.46C57.8 153.3 58 152.1 58.1 151.51C58.1 151.1 57.8 149.7 57.6 148.31C57.2 146 56.9 143.6 57 143.35C57 143.3 57.1 141.5 57.2 139.45C57.2 137.3 57.4 134.1 57.5 132.20C57.6 130.3 57.7 127 57.8 124.90C57.9 122.7 58 121 58.1 120.97C58.1 120.9 58.3 121.1 58.4 121.37L58.8 121.83L59.1 121.06L59.5 120.28L60 121.07C60.2 121.5 60.7 122.3 61 122.92C61.3 123.5 61.5 124 61.6 124.00C61.7 124 62.6 123.2 62.8 122.87C63.4 121.8 63.9 118.9 63.9 116.10C63.9 114.3 63.7 113.2 63.4 111.69C63 110.1 63.1 109.6 64.1 108.19C65.1 106.6 67 100.8 67.9 96.49C68.2 95 68.6 92.1 68.8 89.60C69.6 81 70 77.2 70.7 71.30C71.3 67 71.4 65.9 71.8 62.45C71.9 61.1 72.1 59.4 72.3 58.55C72.6 56.3 72.5 54.3 72.1 52.20C71.7 50.2 71.5 48.8 71 45.60C70.3 40.6 69.8 38.1 68.8 35.83C68.4 34.6 68.3 34.4 68.3 33.67C68.2 32.6 68.5 31.5 69.1 29.75C69.7 28 72.3 21.8 73.8 18.75C74.6 17.2 75.7 14.7 76.4 13.30C78.5 8.4 78.5 8.5 79.5 7.63C81 6.1 82 5.6 83.7 5.28C84.1 5.2 84.4 5.1 84.4 5.10C84.4 5 81.9 3.7 81.1 3.50C78.8 2.6 70.8 0.7 67.6 0.30C66.2 0.1 63.9 -0 63.4 0.06Z"/><path class="crest" d="M50 -3h40v16L69 26z" clip-path="url(#bird-shape)"/></g></g></g>
+      <g class="outside"><rect x="16" y="388" width="130" height="52"/><text x="27" y="409">the server</text><text class="dim" x="27" y="429">holds no key</text></g>
+      <g class="ghost-door"><path d="M330 346V302M330 302A44 44 0 0 1 374 346"/></g>
+      <g class="packet" id="packet" transform="translate(190 414)"><rect x="-42" y="-14" width="84" height="28"/><text y="5" text-anchor="middle">visitor</text></g>
+      <g class="stop"><path d="M322 338l16 16M338 338l-16 16"/></g>
+      <text class="verdict" id="verdict" x="160" y="442"></text>
+    </svg>
+    <div class="try">
+      <p class="ask" id="ask">You have taken over the server. Try to break in.</p>
+      <div class="moves" role="group" aria-label="What to try">
+        <button type="button" data-move="add">Add a device</button>
+        <button type="button" data-move="move">Move the nas</button>
+        <button type="button" data-move="open">Open a door</button>
+        <button type="button" data-move="admin" class="key">Be the admin</button>
+      </div>
+      <div class="log" id="log">
+        <p class="entry"><code id="what">The server can send anything it likes.</code><code id="sig"></code></p>
+        <p id="moral">Five devices are on the network. Each one decides for itself.</p>
+      </div>
+      <noscript><p class="quiet">Trying it needs JavaScript. The list under “Limits” says the same in words.</p></noscript>
     </div>
-    <svg class="wires" viewBox="0 0 400 90" aria-hidden="true"><path class="wire" d="M200 0C200 60 67 30 67 90"/><path class="wire" d="M200 0V90"/><path class="wire" d="M200 0C200 60 333 30 333 90"/><circle class="pkt" r="5"><animateMotion dur="0.75s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .2 1" path="M200 0C200 60 67 30 67 90"/></circle><circle class="pkt" r="5"><animateMotion dur="0.75s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .2 1" path="M200 0V90"/></circle><circle class="pkt" r="5"><animateMotion dur="0.75s" begin="indefinite" fill="freeze" calcMode="spline" keyTimes="0;1" keySplines=".4 0 .2 1" path="M200 0C200 60 333 30 333 90"/></circle></svg>
-    <ul class="houses" aria-label="Devices"><li data-name="laptop"><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>laptop</strong><span class="says">waiting</span></li><li data-name="nas"><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>nas</strong><span class="says">waiting</span></li><li data-name="phone"><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>phone</strong><span class="says">waiting</span></li></ul>
-    <div class="moves" role="group" aria-label="What to try">
-      <button type="button" data-move="add">Add a device</button>
-      <button type="button" data-move="move">Move the nas</button>
-      <button type="button" data-move="open">Open a door</button>
-      <button type="button" data-move="admin" class="main">Be the admin</button>
-    </div>
-    <p class="moral" id="moral" aria-live="polite">Three devices are on the network. Each one decides for itself.</p>
-    <noscript><p class="quiet">This demonstration needs JavaScript. The list under “Limits” says the same in words.</p></noscript>
   </div>
+
+  <dl class="facts">
+    <div><dt>Nothing is open</dt><dd>unless a door opens it.</dd></div>
+    <div><dt>Every change is signed</dt><dd>with a key the server never has.</dd></div>
+    <div><dt>Each device enforces</dt><dd>the rules itself.</dd></div>
+  </dl>
 </section>
 
 <section id="tour" class="band">
   <div class="head"><h2>See it work</h2><p class="lede">Recorded from the dashboard, which runs on your own computer and nowhere else.</p></div>
   <div class="tour">
-    <div class="chapters" role="tablist" aria-label="Recordings"><button type="button" role="tab" id="tab-rule" data-clip="rule" aria-selected="true" aria-controls="screen"><strong>Open a door</strong><span>Pick who, what and where. See who gains what before anything changes.</span><i class="bar"></i></button><button type="button" role="tab" id="tab-why" data-clip="why" aria-selected="false" aria-controls="screen"><strong>Ask why</strong><span>Get the answer, and the rule behind it, before you try it for real.</span><i class="bar"></i></button><button type="button" role="tab" id="tab-share" data-clip="share" aria-selected="false" aria-controls="screen"><strong>Share one device</strong><span>A link for someone outside: one service, one device, one week.</span><i class="bar"></i></button><button type="button" role="tab" id="tab-approve" data-clip="approve" aria-selected="false" aria-controls="screen"><strong>Let a device in</strong><span>Type the code its screen shows. A name proves nothing.</span><i class="bar"></i></button></div>
+    <div class="chapters" role="tablist" aria-label="Recordings">
+      <button type="button" role="tab" id="tab-rule" data-clip="rule" aria-selected="true" aria-controls="screen"><strong>Open a door</strong><span>Pick who, what and where. See who gains what before anything changes.</span><svg class="bar" aria-hidden="true"><rect width="0" height="100%"/></svg></button>
+      <button type="button" role="tab" id="tab-why" data-clip="why" aria-selected="false" aria-controls="screen"><strong>Ask why</strong><span>Get the answer, and the rule behind it, before you try it for real.</span><svg class="bar" aria-hidden="true"><rect width="0" height="100%"/></svg></button>
+      <button type="button" role="tab" id="tab-share" data-clip="share" aria-selected="false" aria-controls="screen"><strong>Share one device</strong><span>A link for someone outside: one service, one device, one week.</span><svg class="bar" aria-hidden="true"><rect width="0" height="100%"/></svg></button>
+      <button type="button" role="tab" id="tab-approve" data-clip="approve" aria-selected="false" aria-controls="screen"><strong>Let a device in</strong><span>Type the code its screen shows. A name proves nothing.</span><svg class="bar" aria-hidden="true"><rect width="0" height="100%"/></svg></button>
+    </div>
     <figure class="screen" id="screen" role="tabpanel" aria-labelledby="tab-rule">
-      <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1</span></div>
+      <div class="chrome" aria-hidden="true"><span>127.0.0.1</span></div>
       <video muted playsinline controls preload="none" src="/assets/tour/rule-wide.mp4" poster="/assets/tour/rule-wide.webp" width="1440" height="900" aria-label="A recording of the dashboard"></video>
       <button type="button" class="play" aria-label="Play the recording"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21H2" /><path d="M10 3H7a2 2 0 0 0-2 2v16" /><path d="M14 12h.01" /><path d="M19 21V5a2 2 0 0 0-1.675-1.974l-6.163-1.013A1 1 0 0 0 10 3v18a1 1 0 0 0 1.124.992z" /><path d="M22 21h-3" /></svg><span>Play</span></button>
     </figure>
@@ -78,70 +110,95 @@
 </section>
 
 <section id="how" class="band">
-  <div class="head"><h2>How it works</h2><p class="lede">In most mesh networks, whoever controls the server controls the network. Here the server only passes messages on.</p></div>
+  <div class="head"><h2>How it works</h2><p class="lede"><b>In most mesh networks, whoever controls the server controls the network.</b> Here the server only passes messages on.</p></div>
   <div class="flow" id="flow" data-step="1">
-    <ol class="flow-steps"><li><button type="button" data-step="1" aria-current="step"><h3>You hold the key</h3><p>Creating a network makes an admin key on your own computer. It never goes to a server.</p></button></li><li><button type="button" data-step="2"><h3>Every change is signed</h3><p>A new device, a rule, a DNS server: each is an entry signed with that key and chained to the one before.</p></button></li><li><button type="button" data-step="3"><h3>Every device checks</h3><p>A device keeps the whole list and accepts an entry only if the signature is right.</p></button></li><li><button type="button" data-step="4"><h3>Traffic goes direct</h3><p>Devices connect to each other with WireGuard. When they cannot, a relay carries packets it cannot read.</p></button></li></ol>
-    <div class="scene" aria-hidden="true">
-      <div class="who you"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></svg></span><b>you</b><small>the admin key</small></div>
-      <div class="who relay"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" /></svg></span><b>server</b><small>passes messages on</small></div>
-      <div class="who devs"><span class="pair"><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><i class="line"></i><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg></span><b>devices</b><small>check every entry</small></div>
-      <div class="chain"><span class="link">#12</span><span class="link">#13</span><span class="link new"><code>#14 allow laptop -&gt; nas: tcp/22</code><em>signed: ana ✓</em></span></div>
-    </div>
+    <ol class="flow-steps">
+      <li><button type="button" data-step="1" aria-current="step"><h3>You hold the key</h3><p>Creating a network makes an admin key on your own computer. It never goes to a server.</p></button></li>
+      <li><button type="button" data-step="2"><h3>Every change is signed</h3><p>A new device, a rule, a DNS server: each is an entry signed with that key and chained to the one before.</p></button></li>
+      <li><button type="button" data-step="3"><h3>Every device checks</h3><p>A device keeps the whole list and accepts an entry only if the signature is right.</p></button></li>
+      <li><button type="button" data-step="4"><h3>Traffic goes direct</h3><p>Devices connect to each other with WireGuard. When they cannot, a relay carries packets it cannot read.</p></button></li>
+    </ol>
+    <svg class="scene" viewBox="0 0 480 330" aria-hidden="true">
+      <path class="wire" d="M136 62H344"/>
+      <g class="walls"><path d="M136 46V16H16V108H136V78"/><path d="M344 46V16H464V108H344M344 78V200H464V108"/></g>
+      <g class="room"><text x="30" y="42">you</text></g>
+      <g class="adminkey"><circle cx="37" cy="66" r="6.500"/><path d="M43.500 66H70M63 66V73M70 66V73"/><text x="30" y="95">admin key</text></g>
+      <g class="outside"><rect x="180" y="36" width="122" height="52"/><text x="191" y="57">the server</text><text class="dim" x="191" y="77">passes it on</text></g>
+      <g class="dev"><rect x="368" y="36" width="82" height="28"/><text x="377" y="54.5">laptop</text><rect class="mark" x="437" y="47" width="6" height="6"/></g><g class="dev"><rect x="368" y="160" width="82" height="28"/><text x="377" y="178.5">nas</text><rect class="mark" x="437" y="171" width="6" height="6"/></g>
+      <path class="gap" d="M370 108H414"/>
+      <g class="door"><path class="arc" d="M414 108A44 44 0 0 1 370 152"/><path class="leaf" d="M370 108V152"/></g>
+      <path class="direct" d="M392 64V160"/>
+      <g class="chain"><path d="M72 258H88M144 258H160"/><rect x="16" y="244" width="56" height="28"/><rect x="88" y="244" width="56" height="28"/><text x="44" y="263" text-anchor="middle">#12</text><text x="116" y="263" text-anchor="middle">#13</text>
+        <g class="new"><rect x="160" y="244" width="56" height="28"/><text x="188" y="263" text-anchor="middle">#14</text><text class="what" x="16" y="298">allow laptop -&gt; nas: tcp/22</text><text class="by" x="16" y="319">signed by ana</text></g></g>
+      <g class="token"><rect x="-20" y="-12" width="40" height="24"/><text y="5" text-anchor="middle">#14</text></g>
+    </svg>
   </div>
 </section>
 
 <section id="server" class="band">
-  <div class="head"><h2>What a server that has been taken over can do</h2><p class="lede">A design is only as honest as its list of limits. This is ours, in full.</p></div>
-  <div class="tally" id="tally" role="img" aria-label="Of nine things an attacker can try, six are refused and three are not prevented">
-    <div class="meter"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <p><strong>6</strong> refused<span>·</span><strong class="warn">3</strong> not prevented</p>
-  </div>
+  <div class="head"><h2>What a server that has been taken over can do</h2><p class="lede"><b>A design is only as honest as its list of limits.</b> This is ours, in full.</p></div>
+  <div class="wall" role="img" aria-label="Of nine things an attacker can try, six are refused and three are not prevented"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="verdicts">
-    <div class="col no"><h3 class="colhead">The attacker tries to…</h3><ul><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Add a device, or change a key or an address</h3><p><b>Refused.</b> There is no valid signature.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Open a door in the rules</h3><p><b>Refused.</b> Rules are signed, and each device enforces them itself.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Rewrite or roll back history</h3><p><b>Refused.</b> Devices keep the list and only ever extend it.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Send a device to a false address</h3><p><b>Refused.</b> Devices sign what they announce, and WireGuard checks the other end anyway.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Swap the DNS servers</h3><p><b>Refused.</b> They are signed like everything else.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><div><h3>Read your traffic</h3><p><b>Refused.</b> It never passes through the server in readable form, and private keys never leave the devices.</p></div></li></ul></div>
-    <div class="col yes"><h3 class="colhead">…and what still works for them</h3><ul><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg><div><h3>Hide a new change, such as a removed device</h3><p><b>Not prevented.</b> Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg><div><h3>See who talks to whom</h3><p><b>Not prevented.</b> It sees names, addresses inside the network, where devices connect from, and when.</p></div></li><li data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg><div><h3>Stop working</h3><p><b>Not prevented.</b> Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</p></div></li></ul></div>
+    <div class="no"><h3><b>6 refused</b> The attacker tries to…</h3><ul>
+      <li><h4>Add a device, or change a key or an address</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>There is no valid signature.</p></li>
+      <li><h4>Open a door in the rules</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Rules are signed, and each device enforces them itself.</p></li>
+      <li><h4>Rewrite or roll back history</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Devices keep the list and only ever extend it.</p></li>
+      <li><h4>Send a device to a false address</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Devices sign what they announce, and WireGuard checks the other end anyway.</p></li>
+      <li><h4>Swap the DNS servers</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>They are signed like everything else.</p></li>
+      <li><h4>Read your traffic</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>It never passes through the server in readable form, and private keys never leave the devices.</p></li>
+    </ul></div>
+    <div class="yes"><h3><b>3 not prevented</b> …and what still works for them</h3><ul>
+      <li><h4>Hide a new change, such as a removed device</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</p></li>
+      <li><h4>See who talks to whom</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It sees names, addresses inside the network, where devices connect from, and when.</p></li>
+      <li><h4>Stop working</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</p></li>
+    </ul></div>
   </div>
 </section>
 
 <section id="features" class="band">
   <div class="head"><h2>What you get</h2></div>
-  <div class="bento">
-    <div class="tile big t-rule" data-live>
-      <div class="art" aria-hidden="true"><code class="typed">allow laptop -&gt; nas: tcp/22</code><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg></div>
-      <h3>Nothing is open until you say so</h3><p>A new device can reach nothing. A rule opens one door, in one direction.</p>
-    </div>
-    <div class="tile big t-ends" data-live>
-      <div class="art" aria-hidden="true"><svg class="ring" viewBox="0 0 48 48"><circle class="track" cx="24" cy="24" r="20"/><circle class="left" cx="24" cy="24" r="20" pathLength="100"/></svg><span class="days"><b>7 days</b><small>then it shuts</small></span><svg class="door" viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg></div>
-      <h3>Access that ends by itself</h3><p>A rule can stop on a date and a device can expire. Each device checks with its own clock, also with the server down.</p>
-    </div>
-    <div class="tile big t-two" data-live>
-      <div class="art" aria-hidden="true"><code>remove admin “kim”</code><span class="sigs"><span class="chipk a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>ana</span><span class="chipk b"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>sam</span><span class="chipk done">applied</span></span></div>
-      <h3>Two people for what matters</h3><p>Choose which changes need a second admin's signature. One stolen key is then not enough.</p>
-    </div>
-    <div class="tile big t-check" data-live>
-      <div class="art" aria-hidden="true"><code class="promise"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg>check not @guests -&gt; @servers</code><code class="attempt">allow @guests -&gt; @servers: any<em>cannot be signed</em></code></div>
-      <h3>Promises the rules must keep</h3><p>Write a check once. No later change that breaks it can be signed.</p>
-    </div>
+  <div class="figures">
+    <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><g class="walls"><path d="M200 8V50M200 110V162"/></g><g class="door"><path class="arc" d="M200 110A60 60 0 0 0 260 50"/><path class="leaf" d="M200 50H260"/></g><g class="dev"><rect x="28" y="71" width="84" height="28"/><text x="37" y="89.5">laptop</text><rect class="mark" x="99" y="82" width="6" height="6"/></g><g class="dev"><rect x="300" y="71" width="72" height="28"/><text x="309" y="89.5">nas</text><rect class="mark" x="359" y="82" width="6" height="6"/></g><path class="go" d="M124 85H290M284 79l6 6-6 6"/></svg><div><h3>Nothing is open until you say so</h3><p>A new device can reach nothing. A rule opens one door, in one direction.</p><code>allow laptop -&gt; nas: tcp/22</code></div></article>
+    <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><g class="walls"><path d="M8 84H40M92 84H392"/></g><g class="door"><path class="arc" d="M40 32A52 52 0 0 1 92 84"/><path class="leaf" d="M40 84V32"/></g><path class="tick" d="M40 130H320M40 124v12M80 124v12M120 124v12M160 124v12M200 124v12M240 124v12M280 124v12M320 124v12"/><text x="40" y="156">today</text><text x="320" y="156" text-anchor="middle">7 days</text><text class="bright" x="320" y="66" text-anchor="middle">shut</text></svg><div><h3>Access that ends by itself</h3><p>A rule can stop on a date and a device can expire. Each device checks with its own clock, also with the server down.</p><code>allow laptop -&gt; db: tcp/5432 until 2027-01-10</code></div></article>
+    <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><g class="form"><path d="M8 20H392V150H8ZM8 66H392M200 66V150"/></g><text class="bright" x="24" y="48">remove admin “kim”</text><g class="hand"><path d="M30 112c8-24 18-24 13-4s8 8 14-3 9-9 8 1 9 6 15-4 10-7 9 1 14 4 34-5"/><path d="M222 110c16-28 24-20 10-8s6 14 16 1 11-7 9 2 9 4 13-5 8-7 7 2 8-11 13-4 16 4 34-2"/></g><path class="tick" d="M24 122H184M216 122H376"/><text x="24" y="141">ana</text><text x="216" y="141">sam</text></svg><div><h3>Two people for what matters</h3><p>Choose which changes need a second admin's signature. One stolen key is then not enough.</p></div></article>
+    <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><g class="walls"><path d="M200 8V162"/></g><g class="never"><path d="M190 75l20 20M210 75l-20 20"/></g><text class="bright" x="28" y="34">@guests</text><text class="bright" x="228" y="34">@servers</text><path class="go refused" d="M28 85H176M170 79l6 6-6 6"/><text class="red" x="28" y="112">cannot be</text><text class="red" x="28" y="130">signed</text></svg><div><h3>Promises the rules must keep</h3><p>Write a check once. No later change that breaks it can be signed.</p><code>check not @guests -&gt; @servers</code></div></article>
   </div>
-  <div class="bento more"><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h8" /><path d="M13 12h8" /><path d="M13 19h8" /><path d="m3 17 2 2 4-4" /><path d="m3 7 2 2 4-4" /></svg><h3>See a change before you make it</h3><p>Every rule change shows who gains and who loses what. Only what you saw can be applied.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></svg><h3>Ask why</h3><p>“Can the laptop open SSH on the nas?” has an answer, and it names the rule.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" /></svg><h3>Names that just work</h3><p><code>ssh nas</code> from anywhere. No DNS server to run.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="14" rx="2" /><path d="M6.01 18H6" /><path d="M10.01 18H10" /><path d="M15 10v4" /><path d="M17.84 7.17a4 4 0 0 0-5.66 0" /><path d="M20.66 4.34a8 8 0 0 0-11.31 0" /></svg><h3>Reach what cannot run it</h3><p>A printer, a camera or a whole office network, through a Linux device next to it.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></svg><h3>Leave through home</h3><p>Send a device's internet traffic through another one, with its consent and yours.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><path d="M16 3.128a4 4 0 0 1 0 7.744" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><circle cx="9" cy="7" r="4" /></svg><h3>Several admins, with limits</h3><p>Owners, managers and enrollers each sign with a key of their own.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /><line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></svg><h3>Share one device with a guest</h3><p>One service on one device for someone outside. It ends by itself.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m4.93 4.93 4.24 4.24" /><path d="m14.83 9.17 4.24-4.24" /><path d="m14.83 14.83 4.24 4.24" /><path d="m9.17 14.83-4.24 4.24" /><circle cx="12" cy="12" r="4" /></svg><h3>A plan for a lost computer</h3><p>A recovery kit to keep offline takes over and removes the lost key.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></svg><h3>It says what is wrong</h3><p><code>knock doctor nas</code> names the reason two devices do not talk.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="16" r="1" /><rect x="3" y="10" width="18" height="12" rx="2" /><path d="M7 10V7a5 5 0 0 1 10 0v3" /></svg><h3>A history nobody can edit</h3><p>The list of signed changes is the audit trail.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="9" x="3" y="3" rx="1" /><rect width="7" height="5" x="14" y="3" rx="1" /><rect width="7" height="9" x="14" y="12" rx="1" /><rect width="7" height="5" x="3" y="16" rx="1" /></svg><h3>A dashboard on your computer</h3><p>Not on the server, because a page from the server could take your key.</p></div><div class="tile" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" /></svg><h3>Three servers, any one may fail</h3><p>And you decide which machines are servers, by signature.</p></div></div>
+  <dl class="schedule">
+    <div><dt>See a change before you make it</dt><dd>Every rule change shows who gains and who loses what. Only what you saw can be applied.</dd></div>
+    <div><dt>Ask why</dt><dd>“Can the laptop open SSH on the nas?” has an answer, and it names the rule.</dd></div>
+    <div><dt>Names that just work</dt><dd><code>ssh nas</code> from anywhere. No DNS server to run.</dd></div>
+    <div><dt>Reach what cannot run it</dt><dd>A printer, a camera or a whole office network, through a Linux device next to it.</dd></div>
+    <div><dt>Leave through home</dt><dd>Send a device's internet traffic through another one, with its consent and yours.</dd></div>
+    <div><dt>Several admins, with limits</dt><dd>Owners, managers and enrollers each sign with a key of their own.</dd></div>
+    <div><dt>Share one device with a guest</dt><dd>One service on one device for someone outside. It ends by itself.</dd></div>
+    <div><dt>A plan for a lost computer</dt><dd>A recovery kit to keep offline takes over and removes the lost key.</dd></div>
+    <div><dt>It says what is wrong</dt><dd><code>knock doctor nas</code> names the reason two devices do not talk.</dd></div>
+    <div><dt>Only devices that are up to date</dt><dd>Require a system or a version of knock. Each device says what it runs, and the others refuse one that falls short. It is the device's word, not proof.</dd></div>
+    <div><dt>Draw it before you build it</dt><dd>A canvas with groups as rooms and rules as doors. Plan the whole network, then build it step by step.</dd></div>
+    <div><dt>A history nobody can edit</dt><dd>The list of signed changes is the audit trail.</dd></div>
+    <div><dt>A dashboard on your computer</dt><dd>Not on the server, because a page from the server could take your key.</dd></div>
+    <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
+  </dl>
 </section>
 
 <section id="setup" class="band">
-  <div class="head"><h2>Set it up</h2><p class="lede">Three places, a few commands each. No ports need to be open on devices.</p></div>
+  <div class="head"><h2>Set it up</h2><p class="lede"><b>Three places, a few commands each.</b> No ports need to be open on devices.</p></div>
   <div class="setup">
-    <ol class="stepper">
-      <li><h3>On a Linux server</h3><p>Open TCP and UDP port 8443. It prints a private claim link.</p><code>sudo knock-server --advertise vpn.example.com:8443</code></li>
-      <li><h3>On your own computer</h3><p>This makes the admin key and a recovery kit.</p><code>knock create -</code><code>knock dashboard</code></li>
-      <li><h3>On each device</h3><p>It shows a code. Type the code into the dashboard to let the device in.</p><code>sudo knock join knock://…</code><code>sudo knock up</code></li>
-      <li><h3>Open the first door</h3><p>In the dashboard, or as a line of text.</p><code>allow laptop -&gt; nas: tcp/22, tcp/443</code></li>
-    </ol>
+    <div class="work">
+      <div class="first"><h3>New to this? Draw it first</h3><p>A drawing board opens in your browser, also before any network exists. Put your devices in groups and draw the doors. The list beside it gives you the command for each step below.</p><code>knock canvas</code></div>
+      <ol class="stepper">
+        <li><h3>On a Linux server</h3><p>Open TCP and UDP port 8443. It prints a private claim link.</p><code>sudo knock-server --advertise vpn.example.com:8443</code></li>
+        <li><h3>On your own computer</h3><p>This makes the admin key and a recovery kit.</p><code>knock create -</code><code>knock dashboard</code></li>
+        <li><h3>On each device</h3><p>It shows a code. Type the code into the dashboard to let the device in.</p><code>sudo knock join knock://…</code><code>sudo knock up</code></li>
+        <li><h3>Open the first door</h3><p>In the dashboard, or as a line of text.</p><code>allow laptop -&gt; nas: tcp/22, tcp/443</code></li>
+      </ol>
+    </div>
     <div class="term" id="term">
-      <div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-        <div class="term-tabs" role="tablist" aria-label="Commands">
-          <button type="button" role="tab" data-run="create" aria-selected="true">create</button>
-          <button type="button" role="tab" data-run="rules" aria-selected="false">rules</button>
-          <button type="button" role="tab" data-run="share" aria-selected="false">share</button>
-          <button type="button" role="tab" data-run="doctor" aria-selected="false">doctor</button>
-        </div>
+      <div class="term-tabs" role="tablist" aria-label="Commands">
+        <button type="button" role="tab" data-run="create" aria-selected="true">create</button>
+        <button type="button" role="tab" data-run="rules" aria-selected="false">rules</button>
+        <button type="button" role="tab" data-run="share" aria-selected="false">share</button>
+        <button type="button" role="tab" data-run="doctor" aria-selected="false">doctor</button>
       </div>
       <pre class="term-body" tabindex="0"><code id="term-out"><b>$ knock create -</b>
 Created network "home" (100.80.0.0/16).
@@ -155,18 +212,22 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
 </section>
 
 <section id="status" class="band">
-  <div class="head"><h2>Status</h2><p class="lede">knock-knock works, and it is not ready to protect anything that matters yet.</p></div>
-  <ul class="facts">
-    <li class="ok" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" /><path d="M20.054 15.987H3.946" /></svg><p>It runs on Linux and macOS. The server runs on Linux. There are no Windows or phone apps.</p></li>
-    <li class="ok" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" /></svg><p>It is tested with real programs in containers on every change: joining, rules, names, routers, exits, lost servers and several kinds of home router.</p></li>
-    <li class="warn" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></svg><p>It has had no independent security review. Until it has, do not rely on it.</p></li>
-    <li class="warn" data-reveal><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="16" r="1" /><rect x="3" y="10" width="18" height="12" rx="2" /><path d="M7 10V7a5 5 0 0 1 10 0v3" /></svg><p>The source code is not public yet. It will be published here with a license, releases and install instructions.</p></li>
-  </ul>
+  <div class="head"><h2>Status</h2><p class="lede"><b>knock-knock works, and it is not ready to protect anything that matters yet.</b></p></div>
+  <div class="state">
+    <div class="ok"><h3>Works today</h3><ul>
+      <li>It runs on Linux and macOS. The server runs on Linux. There are no Windows or phone apps.</li>
+      <li>It is tested with real programs in containers on every change: joining, rules, names, routers, exits, lost servers and several kinds of home router.</li>
+    </ul></div>
+    <div class="warn"><h3>Not yet</h3><ul>
+      <li>It has had no independent security review. Until it has, do not rely on it.</li>
+      <li>The source code is not public yet. It will be published here with a license, releases and install instructions.</li>
+    </ul></div>
+  </div>
 </section>
 </main>
 
 <footer>
-  <a class="brand" href="/"><img src="/assets/mark.svg" width="28" height="28" alt=""><span>knock-knock</span></a>
+  <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt=""><span>knock-knock</span></a>
   <p>WireGuard is a registered trademark of Jason A. Donenfeld. Icons are from <a href="/assets/lucide-license.txt">Lucide</a>. This page loads nothing from other sites and sets no cookies.</p>
 </footer>
 </body>
