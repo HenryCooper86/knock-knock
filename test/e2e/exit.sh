@@ -14,7 +14,7 @@ cleanup() {
   code=$?
   if [ $code -ne 0 ]; then for c in a g c; do echo "--- $c"; docker exec $id-$c knock status 2>&1 || true; docker exec $id-$c tail -8 /tmp/up.log 2>/dev/null || true; done; fi
   # What a's name lookups say, through knock and from the server Docker gave it.
-  if [ $code -ne 0 ]; then docker exec $id-a sh -c "cat /etc/resolv.conf; echo; cat /tmp/resolv; for s in '' 127.0.0.11; do echo \"--- nslookup $id-srv \$s\"; time nslookup $id-srv \$s; done; echo; ip rule; iptables-save -t nat" 2>&1 || true; fi
+  if [ $code -ne 0 ]; then docker exec $id-a sh -c "cat /etc/resolv.conf; for s in '' 127.0.0.11; do echo \"--- nslookup $id-srv. \$s\"; nslookup $id-srv. \$s; done" 2>&1 || true; fi
   if [ -n "${KNOCK_E2E_KEEP:-}" ]; then echo "kept: $id"; return; fi # for looking around after a failure
   docker rm -f $id-srv $id-a $id-g $id-c $id-w $id-p >/dev/null 2>&1 || true
   docker network rm $id $id-wan $id-priv >/dev/null 2>&1 || true
@@ -51,8 +51,10 @@ up() { docker exec -d $id-$1 sh -c "exec knock up ${2:-} >>/tmp/up.log 2>&1"; wa
 stop() { in_ $1 pkill ${2:-} -x knock; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knock"; }
 apply() { printf "$1\n" | docker exec -i $id-a knock policy apply - --yes; }
 tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep hello >/dev/null; }
-# nslookup also asks for an IPv6 address and fails if that has no answer.
-name() { { sh_ $1 "nslookup $2 2>&1" || true; } | grep -F "Address: $3" >/dev/null; }
+# nslookup also asks for an IPv6 address and fails if that has no answer. The
+# dot makes it ask for the name as it is: where the host has a search domain,
+# as CI machines do, it would otherwise ask only for the name inside that.
+name() { { sh_ $1 "nslookup ${2%.}. 2>&1" || true; } | grep -F "Address: $3" >/dev/null; }
 ip_on() { docker inspect -f "{{(index .NetworkSettings.Networks \"$2\").IPAddress}}" $id-$1; }
 W=$(ip_on w $id-wan); P=$(ip_on p $id-priv); S=$(ip_on srv $id)
 untouched() { ! in_ $1 ip rule | grep -E '2750[01]' && ! in_ $1 iptables-save | grep KNOCK && in_ $1 cmp /etc/resolv.conf /tmp/resolv && [ -z "$(in_ $1 ip route show table 27502 2>/dev/null)" ]; }
