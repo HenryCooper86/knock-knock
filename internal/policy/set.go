@@ -257,6 +257,28 @@ func To(p *trust.Policy, from trust.Device, to Target) (s Set) {
 	return
 }
 
+func needs(p *trust.Policy) []trust.Need {
+	if p == nil {
+		return nil
+	}
+	return p.Needs
+}
+
+// Unmet lists, in words, the requirements d does not meet with what it reports
+// about itself. A device with any may open nothing: To and Between give what
+// the rules allow and leave this to the caller, who knows the report.
+func Unmet(p *trust.Policy, d trust.Device, r trust.Report) (out []string) {
+	for _, n := range needs(p) {
+		if n.Covers(d) {
+			out = append(out, n.Unmet(r)...)
+		}
+	}
+	return
+}
+
+// Fit reports whether d meets every requirement for it.
+func Fit(p *trust.Policy, d trust.Device, r trust.Report) bool { return len(Unmet(p, d, r)) == 0 }
+
 func rules(p *trust.Policy) []trust.Rule {
 	if p == nil {
 		return nil
@@ -310,10 +332,24 @@ type View struct {
 	Policy  *trust.Policy
 	Devices []trust.Device
 	Routes  []trust.Route
+	// Reports is what each device says it runs. Without it, the view is of
+	// the rules alone, as if every device met its requirements.
+	Reports map[trust.Key]trust.Report
+}
+
+// Open returns what from may open on a target in this view: what the rules
+// allow, or nothing for a device that does not meet a requirement.
+func (v View) Open(from trust.Device, to Target) Set {
+	if v.Reports != nil && !Fit(v.Policy, from, v.Reports[from.Identity]) {
+		return Set{}
+	}
+	return To(v.Policy, from, to)
 }
 
 // ViewOf returns the current state of a log.
-func ViewOf(l *trust.Log) View { return View{l.Policy(), l.Devices(), l.Routes()} }
+func ViewOf(l *trust.Log) View {
+	return View{Policy: l.Policy(), Devices: l.Devices(), Routes: l.Routes()}
+}
 
 // Diff lists how access changes from one view to another.
 func Diff(before, after View) (out []Change) {
@@ -338,9 +374,9 @@ func Diff(before, after View) (out []Change) {
 			}
 			var x Set
 			if f, ok := devices[from.Identity]; ok && existed {
-				x = To(before.Policy, f, old)
+				x = before.Open(f, old)
 			}
-			y := To(after.Policy, from, to)
+			y := after.Open(from, to)
 			if c := (Change{from, to, y.minus(x), x.minus(y), y}); !c.Gained.Empty() || !c.Lost.Empty() {
 				out = append(out, c)
 			}

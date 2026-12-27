@@ -83,7 +83,7 @@ func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAc
 				continue
 			}
 			via, ok := a.log.Device(x.Via)
-			if may := policy.To(p, self, to); ok && !via.Expired(time.Now()) && !may.Empty() && !skip[via.IP] {
+			if may := a.open(p, self, to); ok && !via.Expired(time.Now()) && !may.Empty() && !skip[via.IP] {
 				r.rules = append(r.rules, filter.Route{Name: x.Name, Prefix: x.Prefix, Peer: via.IP, Allow: may})
 				if x.Exit() {
 					r.exit = &x
@@ -103,7 +103,7 @@ func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAc
 			if d.Identity == self.Identity || skip[d.IP] {
 				continue
 			}
-			may := policy.To(p, d, to)
+			may := a.open(p, d, to)
 			// Refusals are listed too, so that they can be reported by name.
 			r.rules = append(r.rules, filter.Route{Name: x.Name, Prefix: x.Prefix, Peer: d.IP, Serve: true, Allow: may})
 			if !may.Empty() {

@@ -152,6 +152,9 @@ func (l *Log) describe(c *change) (kind, about, text string) {
 		if n := len(c.Policy.Checks); n > 0 {
 			text += fmt.Sprintf(" and %d %s", n, plural(n, "check"))
 		}
+		if n := len(c.Policy.Needs); n > 0 {
+			text += fmt.Sprintf(" and %d %s", n, plural(n, "requirement"))
+		}
 		return "policy", "", text
 	case c.SetExpiry != nil:
 		about = name(c.SetExpiry.Device)

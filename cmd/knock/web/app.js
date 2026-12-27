@@ -311,8 +311,10 @@ function why(v) {
 async function explain(from, to) {
   try {
     const v = await api("explain", { from, to });
+    const lacks = v.unmet?.length > 0;
     ask(`${from} to ${to}`, h("p", { className: v.allow ? "verdict yes" : "verdict no" }, v.allow ? `${from} can open ${v.allow === "any" ? "everything" : v.allow} on ${to}.` : `${from} cannot open anything on ${to}.`),
-      v.rules.length ? h("p", {}, "Because of:") : null, why(v),
+      lacks && [h("p", {}, `${from} does not meet a requirement, so it opens nothing anywhere until it does. It must run:`), h("ul", {}, v.unmet.map((u) => h("li", {}, u))), h("p", { className: "quiet" }, "That is what the device last said about itself.")],
+      v.rules.length ? h("p", {}, lacks ? "Once it does, these apply:" : "Because of:") : null, why(v),
       actions(h("button", { onclick: () => { $("dialog").close(); location.hash = "rules"; } }, "Edit rules"), cancel("Close")));
   } catch (e) {
     say(e.message, true);
@@ -385,7 +387,7 @@ function map(tall = 480) {
     return svg("g", { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
       "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
       onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
-    p.r ? svg("rect", { class: "door", x: -13, y: -13, width: 26, height: 26, rx: 7 }) : svg("circle", { class: "door", r: 14 }),
+    p.r ? svg("rect", { class: "door", x: -13, y: -13, width: 26, height: 26 }) : svg("rect", { class: "door", x: -14, y: -14, width: 28, height: 28 }),
     svg("g", { class: "glyph", transform: "translate(-7.200 -7.200) scale(.6)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : p.d.guest ? "guest" : "devices")),
     !p.r && svg("circle", { class: "lamp", cx: 10.500, cy: -10.500, r: 3.500 }),
     svg("text", { x: lx, y: ly, "text-anchor": side }, name), p.r && svg("text", { class: "sub", x: lx, y: ly + 14, "text-anchor": side }, p.r.prefix));
@@ -403,6 +405,7 @@ function attention() {
   if (names("ahead")) put("bad", `${names("ahead")} has changes this page has not received.`, "See devices", "#devices");
   for (const s of state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
   for (const c of state.checks.filter((c) => !c.ok)) put("bad", `A check in the rules no longer holds: ${c.why}.`, "See rules", "#rules");
+  for (const d of unfit()) put("warn", `${d.name} opens nothing, because it does not meet a requirement. It must run ${d.unmet.join("; ")}.`, "See devices", "#devices");
   if (state.kit.file) put("warn", "The recovery kit is still on this computer, where it protects nothing.", "What to do", "#admins");
   else if (!state.kit.admin && state.me.role === "owner") put("note", "No recovery kit was made on this computer. If its key is lost, the network may be too.", "Make one", "#admins");
   const mine = state.proposals.filter((p) => p.can_sign);
@@ -451,7 +454,7 @@ function overviewView() {
   const tile = (ic, look, n, text, sub, href, more) => h("a", { href, className: "tile " + look }, h("span", { className: "lab" }, h("span", { className: "ic" }, icon(ic)), text[0].toUpperCase() + text.slice(1)), h("strong", {}, String(n)), more, h("small", {}, sub));
   // One bar for all devices: online, offline, expired.
   const gone = state.devices.filter((d) => d.expired).length, all = state.devices.length || 1;
-  const part = (look, from, n) => n > 0 && svg("rect", { class: look, x: (from / all) * 100, y: 0, width: Math.max((n / all) * 100 - 1, 0.500), height: 4, rx: 2 });
+  const part = (look, from, n) => n > 0 && svg("rect", { class: look, x: (from / all) * 100, y: 0, width: Math.max((n / all) * 100 - 1, 0.500), height: 4 });
   const split = svg("svg", { class: "split", viewBox: "0 0 100 4", preserveAspectRatio: "none", "aria-hidden": "true" }, part("on", 0, online), part("off", online, all - online - gone), part("gone", all - gone, gone));
   const offline = state.devices.length - online;
   return [head(state.network, `Your private network. Devices on it reach each other from anywhere, and only where a rule allows it.`),
@@ -526,14 +529,33 @@ function accessView() {
     })))))))];
 }
 
-let query = "", only = "all";
+let query = "", only = "all", sortBy = "name", sortUp = true;
 const deviceList = h("div");
+// versions compares 1.10 and 1.9 as numbers.
+function versions(a, b) {
+  const x = (a ?? "").split("-")[0].split(".").map(Number), y = (b ?? "").split("-")[0].split(".").map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+// Each column's order. What a device has not said comes last.
+const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  ip: (a, b) => versions(a.ip, b.ip),
+  system: (a, b) => (a.system ?? "~").localeCompare(b.system ?? "~") || versions(a.release, b.release),
+  knock: (a, b) => (a.knock ? 0 : 1) - (b.knock ? 0 : 1) || versions(a.knock, b.knock),
+  state: (a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || new Date(b.seen ?? 0) - new Date(a.seen ?? 0),
+  expires: (a, b) => new Date(a.expires ?? 8e15) - new Date(b.expires ?? 8e15),
+};
 function drawDevices() {
   const q = query.trim().toLowerCase();
-  const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))));
-  deviceList.replaceChildren(list.length ? table(["Device", "Address", "Groups", "State", "Expires", ""], list.map((d) => [
+  const by = (key, text) => h("button", { type: "button", className: "sort", "aria-pressed": String(sortBy === key), title: `Sort by ${text.toLowerCase()}`, onclick: () => { sortUp = sortBy === key ? !sortUp : true; sortBy = key; drawDevices(); } }, text, sortBy === key && h("span", { "aria-hidden": "true" }, sortUp ? " ↑" : " ↓"));
+  const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))))
+    .sort((a, b) => (SORTS[sortBy](a, b) || a.name.localeCompare(b.name)) * (sortUp ? 1 : -1));
+  deviceList.replaceChildren(list.length ? table([by("name", "Device"), by("ip", "Address"), "Groups", by("system", "System"), by("knock", "knock"), by("state", "State"), by("expires", "Expires"), ""], list.map((d) => [
     h("button", { className: "name", onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
-    h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups), dot(d), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
+    h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups),
+    runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
+    h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
       d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", onclick: () => removeDialog(d) }, "Remove")]]), "rows")
     : h("p", { className: "quiet pad" }, `No device matches. There are ${state.devices.length} in all.`));
 }
@@ -564,6 +586,7 @@ async function deviceDrawer(name) {
   const past = events.list.filter((e) => e.about === name);
   const routes = state.routes.filter((r) => r.via === name);
   const dlg = ask(d.name, h("p", {}, dot(d)),
+    d.unmet?.length > 0 && h("p", { className: "banner warn" }, `It opens nothing until it meets what the rules require. It must run ${d.unmet.join("; ")}. What may be opened on it stays as it is.`),
     d.guest && h("p", { className: "banner note" }, `A guest from outside. It may open ${d.guest}, and nothing else. No rule applies to it, and nothing here can open anything on it.`),
     d.guest ? actions(h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Change when it leaves"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove"))
       : actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ from: d.name }); } }, "Write a rule for it"), h("button", { onclick: () => groupsDialog(d) }, "Set groups"), h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Set expiry"),
@@ -571,6 +594,7 @@ async function deviceDrawer(name) {
     h("h3", {}, "Can open"), doors(out, "to"), h("h3", {}, "Can be opened by"), doors(into, "from"),
     h("h3", {}, "Details"),
     h("dl", { className: "facts" }, row("Address", h("span", { className: "num" }, d.ip)), row("Name on the network", `${d.name}.${state.network}.internal`), row("Owner", d.owner ?? "Nobody signed in"), d.guest ? row("Guest", "May open " + d.guest) : row("Groups", chips(d.groups)), row("Added", when(d.added)), row("Expires", d.expires ? [when(d.expires), " (", until(d.expires), ")"] : "Never"),
+      row("System", runs(d) ? [runs(d), d.system === "linux" && h("small", {}, "the version of its kernel")] : "It has not said"), row("knock", d.knock ? h("span", { className: "num" }, d.knock) : "It has not said"),
       row("Reachable at", d.endpoints.length ? h("span", { className: "num" }, d.endpoints.join(", ")) : "Not announced"),
       routes.length ? row("Leads to", routes.map((r) => `${r.name} (${r.prefix})`).join(", ")) : null,
       row("WireGuard key", [h("code", { title: d.key }, short(d.key)), " ", copy(d.key)]), row("Identity key", [h("code", { title: d.id }, short(d.id)), " ", copy(d.id)])),
@@ -713,19 +737,33 @@ function networksView() {
 // Rules can be written without knowing how they are spelled.
 let draft; // unsaved rules survive switching sections
 let preset = {}; // what the builder starts with
-const previewed = h("div"), ruleList = h("div"), checkList = h("div");
+const previewed = h("div"), ruleList = h("div"), checkList = h("div"), needList = h("div");
 const checkText = (c) => [h("strong", {}, whoText(c.from)), c.not ? " must never open " : " must always be able to open ", h("em", {}, c.what ? whatText(c.what).toLowerCase() : "anything"), " on ", h("strong", {}, whoText(c.to))];
 function writeRule(start = {}) {
   preset = start;
   if (location.hash === "#rules") render(true); else location.hash = "rules";
   setTimeout(() => document.querySelector(".builder select")?.focus(), 50);
 }
+// What a device says it runs, and what a requirement asks for, in words.
+const SYSTEMS = { macos: "macOS", linux: "Linux", windows: "Windows", ios: "iOS", android: "Android", freebsd: "FreeBSD" };
+const runs = (d) => (d.system ? `${SYSTEMS[d.system] ?? d.system}${d.release ? " " + d.release.split("-")[0] : ""}` : "");
+function needWords(what) {
+  const least = (v) => (v ?? "").replace(/\+$/, "");
+  return what.split(",").map((p) => p.trim().split(/\s+/)).map(([k, ...v]) => (k === "system" ? v.map((x) => SYSTEMS[x] ?? x).join(" or ")
+    : k === "knock" ? `knock ${least(v[0])} or newer` : `${SYSTEMS[k] ?? k} ${least(v[0])} or newer if it is on ${SYSTEMS[k] ?? k}`)).join(", and ");
+}
+const unfit = () => state.devices.filter((d) => d.unmet?.length);
+// unfitNote names the devices a preview says would open nothing.
+const unfitNote = (v) => v.unfit?.length > 0 && [h("p", { className: "banner warn" }, `With these rules, ${v.unfit.map((u) => u.name).join(", ")} would open nothing, because of what ${v.unfit.length === 1 ? "it says it runs" : "they say they run"}.`),
+  h("ul", { className: "held" }, v.unfit.map((u) => h("li", { className: "no" }, icon("bad"), h("span", {}, h("strong", {}, u.name), h("small", {}, "It must run " + u.unmet.join("; ") + ".")))))];
 function readRules(text) {
   return text.split("\n").map((line, i) => {
     const [rule, ...note] = line.split("#");
     const m = rule.trim().match(/^allow\s+(.+?)\s*->\s*(.+?)\s*:\s*(.+?)(?:\s+until\s+(\S+))?$/);
     const c = rule.trim().match(/^check\s+(not\s+)?(.+?)\s*->\s*([^:]+?)\s*(?::\s*(.+))?$/);
     if (c) return { i, check: true, not: !!c[1], from: c[2], to: c[3], what: c[4], note: note.join("#").trim() };
+    const q = rule.trim().match(/^require\s+([^:]+?)\s*:\s*(.+)$/);
+    if (q) return { i, need: true, who: q[1], what: q[2], note: note.join("#").trim() };
     return m ? { i, from: m[1], to: m[2], what: m[3], until: m[4], note: note.join("#").trim() } : rule.trim() ? { i, raw: line } : null;
   }).filter(Boolean);
 }
@@ -736,7 +774,13 @@ function rulesView() {
   if (draft === undefined) previewed.replaceChildren();
   const edit = (now) => { text.value = now; text.dispatchEvent(new Event("input")); };
   const drawRules = () => {
-    const all = readRules(text.value), list = all.filter((r) => !r.check), checks = all.filter((r) => r.check);
+    const all = readRules(text.value), list = all.filter((r) => !r.check && !r.need), checks = all.filter((r) => r.check), needs = all.filter((r) => r.need);
+    needList.replaceChildren(...[needs.length ? h("ol", { className: "rulelist" }, needs.map((n, i) => h("li", {},
+      h("span", { className: "mark" }, icon("devices")),
+      h("span", {}, h("strong", {}, n.who === "*" ? "Every device" : whoText(n.who)), " must run ", h("em", {}, needWords(n.what)), n.note && h("small", {}, n.note)),
+      h("button", { className: "small remove", "aria-label": `Delete requirement ${i + 1}`, onclick: () => drop(n) }, "Delete"))))
+      : h("p", { className: "quiet" }, "No requirements. One could say: every device must run a recent knock."),
+    draft === undefined && unfit().length > 0 && h("ul", { className: "held" }, unfit().map((d) => h("li", { className: "no" }, icon("bad"), h("span", {}, h("strong", {}, d.name), " opens nothing now.", h("small", {}, "It must run " + d.unmet.join("; ") + ".")))))].filter(Boolean));
     const drop = (r) => edit(text.value.split("\n").filter((_, i) => i !== r.i).join("\n"));
     // The answers are for the rules in force, so they show only while nothing is edited.
     const holds = (n) => (draft === undefined ? state.checks[n] : null);
@@ -764,6 +808,7 @@ function rulesView() {
       previewed.replaceChildren(card("What would change", v.notes.map((n) => h("p", { className: "banner warn" }, "Note: " + n)), changes(v.changes),
         v.checks.length > 0 && h("ul", { className: "held" }, v.checks.map((c) => h("li", { className: c.ok ? "yes" : "no" }, icon(c.ok ? "ok" : "bad"),
           h("span", {}, h("code", {}, c.text), h("small", {}, c.ok ? "Still holds." : `Would break: ${c.why}.`))))),
+        unfitNote(v),
         broken.length > 0 && h("p", { className: "banner bad" }, `These rules cannot be applied, because they break ${broken.length === 1 ? "a check" : "checks"}. Change the rule, or delete the check if it no longer says what you want.`),
         actions(h("button", { className: "main", disabled: broken.length > 0, onclick: (e) => run(e.target, "policy-apply", { text: checked, id: v.id }, () => { reset(); return "Applied the rules. Devices enforce them as soon as they receive them."; }) }, "Apply these rules"))));
       previewed.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -798,6 +843,19 @@ function rulesView() {
     choose("What", "what", [["any", "Anything"], ...SERVICES.slice(1)], "any"),
     h("span", { className: "join" }, "on"), choose("Where", "to", where, state.devices[0]?.name ?? "*"), h("button", {}, icon("plus"), "Add check")));
   checker.className = "builder";
+  const newest = state.devices.map((d) => d.knock).filter(Boolean).sort((a, b) => versions(b, a))[0];
+  const needer = form("needer", (v, b) => {
+    const least = (x) => x.trim().replace(/\+$/, "");
+    const parts = [least(v.knock) && `knock ${least(v.knock)}+`, v.system && `system ${v.system}`, least(v.macos) && `macos ${least(v.macos)}+`, least(v.linux) && `linux ${least(v.linux)}+`].filter(Boolean);
+    if (!parts.length) return needer.querySelector("input").focus();
+    edit(text.value.replace(/\n*$/, text.value.trim() ? "\n" : "") + `require ${v.who}: ${parts.join(", ")}\n`);
+    check(b);
+  },
+  lede("Fill in what matters and leave the rest empty."),
+  h("div", { className: "row" }, choose("Who", "who", who, "*"), h("span", { className: "join" }, "must run"),
+    field("knock, at least", "knock", { placeholder: newest ?? "0.1.0" }), choose("System", "system", [["", "Any system"], ["macos", "macOS"], ["linux", "Linux"], ["macos linux", "macOS or Linux"]], "")),
+  h("div", { className: "row" }, field("macOS, at least", "macos", { placeholder: "14" }), field("Linux kernel, at least", "linux", { placeholder: "6.1" }), h("button", {}, icon("plus"), "Add requirement")));
+  needer.className = "builder";
   const useTemplate = (t) => sure(`Start from “${t.name}”?`, "Use this template", "main", (b) => { $("dialog").close(); edit(t.text); check(b); },
     lede(t.about), h("p", {}, "It replaces the rules shown now, and nothing changes until you have previewed and applied it. Its groups are ", h("strong", {}, t.groups.map((g) => "@" + g).join(", ")), ": afterwards, put each device in the one that fits, on the Devices page."));
   const templates = h("div", { className: "choices" }, state.templates.map((t) => h("button", { type: "button", className: "choice", onclick: () => useTemplate(t) }, icon("template"), h("strong", {}, t.name), h("span", {}, t.about))));
@@ -809,11 +867,15 @@ function rulesView() {
       panel(["Checks", h("span", { className: "n" }, String(readRules(text.value).filter((r) => r.check).length))], null,
         lede("A check is a promise the rules must keep. No change that breaks one can be signed: not new rules, not a group, not a shared device."), checkList,
         h("details", {}, h("summary", {}, "Add a check"), checker)),
+      panel(["Requirements", h("span", { className: "n" }, String(readRules(text.value).filter((r) => r.need).length))], null,
+        lede("What a device must run to open anything at all. One that does not keeps its place and opens nothing until it does. A device says these things about itself, so this stops an outdated or forgotten device, not one that lies."), needList,
+        h("details", {}, h("summary", {}, "Add a requirement"), needer)),
       !fresh && h("section", { className: "card" }, h("details", {}, h("summary", {}, "Start again from a template"), templates)), previewed],
       [h("section", { className: "card" }, h("details", { open: draft !== undefined && !readRules(draft).length }, h("summary", {}, "Edit as text"),
         lede("The same rules, one per line. Edit here if you prefer typing."), text,
         h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"),
-          h("dt", {}, "check"), h("dd", {}, h("code", {}, "check not who -> where"), " must stay impossible; ", h("code", {}, "check who -> where: what"), " must stay possible")))),
+          h("dt", {}, "check"), h("dd", {}, h("code", {}, "check not who -> where"), " must stay impossible; ", h("code", {}, "check who -> where: what"), " must stay possible"),
+          h("dt", {}, "require"), h("dd", {}, h("code", {}, "require who: knock 0.4+, system macos linux, macos 14+"), " is what those devices must run to open anything")))),
       help("How rules work", "A rule opens a door in one direction. If the laptop may open the server, the server still cannot open the laptop.",
         "Every device checks the rules itself, so a server cannot open a door.", "Use a group instead of a device and the rule covers everything in it, now and later.")])];
 }

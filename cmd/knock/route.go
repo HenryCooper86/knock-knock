@@ -125,7 +125,7 @@ func (s *session) routeGrants(r trust.Route) ([]policy.Change, error) {
 	if _, err := s.log.SignSetRoute(s.key, r); err != nil {
 		return nil, err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	after := before
 	after.Routes = append(slices.Clone(before.Routes), r)
 	return policy.Diff(before, after), nil
@@ -161,18 +161,18 @@ func removeRoute(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	before := policy.ViewOf(s.log)
+	before := s.viewOf(s.log)
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRemoveRoute(s.key, name) }); err != nil {
 		return err
 	}
 	fmt.Printf("Removed %s. Rules that name it stay in the policy, as comments in 'knock policy show', and would apply again to a new route with this name.\n", name)
-	printLosses(before, s.log)
+	printLosses(before, s.viewOf(s.log))
 	return nil
 }
 
 // printLosses shows other access that went with something removed.
-func printLosses(before policy.View, l *trust.Log) {
-	if cs := policy.Diff(before, policy.ViewOf(l)); len(cs) > 0 {
+func printLosses(before, after policy.View) {
+	if cs := policy.Diff(before, after); len(cs) > 0 {
 		fmt.Println("\nThis also changed:")
 		printChanges(cs)
 	}

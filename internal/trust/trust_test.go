@@ -260,3 +260,71 @@ func TestFingerprint(t *testing.T) {
 		t.Fatal("fingerprint")
 	}
 }
+
+func TestVersionsAndNeeds(t *testing.T) {
+	for _, c := range []struct {
+		have, want string
+		ok         bool
+	}{
+		{"1.2.3", "1.2.3", true}, {"1.2.3", "1.2", true}, {"1.2", "1.2.1", false}, {"1.10", "1.9", true}, {"2", "1.99.99", true},
+		{"6.8.0-45-generic", "6.8", true}, {"0.4.0-rc1", "0.4", true}, {"0.3.9", "0.4", false},
+		{"", "1", false}, {"abc", "1", false}, {"1..2", "1", false}, {"1", "", false}, {"-1", "0", false}, {"99999999999", "1", false},
+	} {
+		if got := AtLeast(c.have, c.want); got != c.ok {
+			t.Errorf("AtLeast(%q, %q) = %v", c.have, c.want, got)
+		}
+	}
+	need := Need{Knock: "0.4", Systems: []string{"macos", "linux"}, Least: []Least{{"macos", "14"}, {"linux", "6.1"}}}
+	for _, c := range []struct {
+		r     Report
+		unmet int
+	}{
+		{Report{"macos", "15.3.1", "0.4.0"}, 0},
+		{Report{"linux", "6.8.0-45-generic", "1.0"}, 0},
+		{Report{"macos", "13.6", "0.4"}, 1},
+		{Report{"linux", "5.15.0", "0.3"}, 2},
+		{Report{"windows", "11", "0.4"}, 1},
+		// One that says nothing fails everything it could be asked.
+		{Report{}, 4},
+		{Report{System: "linux"}, 2},
+	} {
+		if got := need.Unmet(c.r); len(got) != c.unmet {
+			t.Errorf("%+v: unmet %q", c.r, got)
+		}
+	}
+	for _, bad := range []Need{{}, {Knock: "new"}, {Systems: []string{"beos"}}, {Least: []Least{{"macos", "x"}}}, {Least: []Least{{"amiga", "1"}}}, {Knock: "1", Who: Subject{Route: "office"}}} {
+		if err := (&Policy{Rules: []Rule{}, Needs: []Need{bad}}).Check(); err == nil {
+			t.Errorf("accepted the requirement %+v", bad)
+		}
+	}
+	if err := (&Policy{Rules: []Rule{}, Needs: []Need{need}}).Check(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAnnouncementCarriesAReport(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	network := Hash{1}
+	say := func(r Report) error {
+		s, err := SignAnnouncement(priv, Announcement{Network: network, Time: 1, Report: r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := OpenAnnouncement(s, network)
+		if err == nil && a.Report != r {
+			t.Fatalf("said %+v, heard %+v", r, a.Report)
+		}
+		return err
+	}
+	for _, r := range []Report{{}, {"linux", "6.8.0-45-generic", "0.1.0"}, {"macos", "15.3.1", "1.2.3-rc1+build_5"}} {
+		if err := say(r); err != nil {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+	// What a device says is shown to admins and printed, so it is plain and short.
+	for _, r := range []Report{{System: "Linux"}, {System: "my own"}, {Release: "6.8 <b>"}, {Knock: "1.0\n"}, {Knock: strings.Repeat("1", 33)}, {Release: "１４"}} {
+		if say(r) == nil {
+			t.Errorf("accepted the report %+v", r)
+		}
+	}
+}

@@ -28,6 +28,16 @@ const Example = `# Nothing is allowed unless a line here allows it.
 #   check <who> -> <where>: <services>     must be able to open them
 #   check not <who> -> <where>             must not be able to open anything
 #
+# A requirement says what devices must run to open anything at all:
+#
+#   require <who>: knock 0.4+, system macos linux, macos 14+
+#
+# knock 0.4+           knock version 0.4 or newer
+# system macos linux   one of these systems
+# macos 14+            for a device on macOS, version 14 or newer
+# A device says these things about itself, so this stops an outdated or
+# forgotten device. It does not stop a device that lies.
+#
 # allow @admins -> @servers: tcp/22, icmp   # administration
 # allow * -> dns: udp/53, tcp/53
 # check not @guests -> @servers
@@ -96,6 +106,25 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 				out = append(out, x)
 			}
 			return
+		}
+		if body, ok := strings.CutPrefix(line, "require "); ok {
+			who, wants, ok := strings.Cut(body, ":")
+			from := subjects(who, false)
+			if !ok || len(from) != 1 {
+				if !ok || strings.Contains(who, ",") {
+					bad("expected 'require <who>: <what>' with one device, one @group or *, for example 'require @staff: knock 0.4+'")
+				}
+				continue
+			}
+			need, err := parseNeed(wants)
+			if err != nil {
+				bad("%v", err)
+				continue
+			}
+			need.Who, need.Note = from[0], strings.TrimSpace(note)
+			warnings = append(warnings, warned...)
+			p.Needs = append(p.Needs, need)
+			continue
 		}
 		if body, ok := strings.CutPrefix(line, "check "); ok {
 			c := trust.Check{Note: strings.TrimSpace(note)}
@@ -210,6 +239,65 @@ func FormatCheck(c trust.Check, devices []trust.Device) string {
 	return s
 }
 
+// parseNeed reads what a requirement asks for: "knock 0.4+, system macos linux, macos 14+".
+func parseNeed(s string) (n trust.Need, err error) {
+	least := func(w string) (string, error) {
+		v, ok := strings.CutSuffix(w, "+")
+		if !ok || v == "" {
+			return "", fmt.Errorf("%q is not a least version; write it with a plus, as in 14+", w)
+		}
+		return v, nil
+	}
+	for _, part := range strings.Split(s, ",") {
+		f := strings.Fields(part)
+		switch {
+		case len(f) == 0:
+			return n, errors.New("something is missing between the commas")
+		case f[0] == "system" && len(f) > 1:
+			for _, x := range f[1:] {
+				if !slices.Contains(trust.Systems, x) {
+					return n, fmt.Errorf("%q is not a system; the systems are %s", x, strings.Join(trust.Systems, ", "))
+				}
+				if !slices.Contains(n.Systems, x) {
+					n.Systems = append(n.Systems, x)
+				}
+			}
+		case f[0] == "knock" && len(f) == 2 && n.Knock == "":
+			if n.Knock, err = least(f[1]); err != nil {
+				return n, err
+			}
+		case slices.Contains(trust.Systems, f[0]) && len(f) == 2 && !slices.ContainsFunc(n.Least, func(l trust.Least) bool { return l.System == f[0] }):
+			v, err := least(f[1])
+			if err != nil {
+				return n, err
+			}
+			n.Least = append(n.Least, trust.Least{System: f[0], Version: v})
+		default:
+			return n, fmt.Errorf("%q is not something a device can be required to run; write knock 0.4+, system macos linux, or macos 14+", strings.TrimSpace(part))
+		}
+	}
+	return n, nil
+}
+
+// FormatNeed writes a requirement as it would appear in a file.
+func FormatNeed(n trust.Need, devices []trust.Device) string {
+	var parts []string
+	if n.Knock != "" {
+		parts = append(parts, "knock "+n.Knock+"+")
+	}
+	if len(n.Systems) > 0 {
+		parts = append(parts, "system "+strings.Join(n.Systems, " "))
+	}
+	for _, l := range n.Least {
+		parts = append(parts, l.System+" "+l.Version+"+")
+	}
+	s := "require " + names([]trust.Subject{n.Who}, devices) + ": " + strings.Join(parts, ", ")
+	if n.Note != "" {
+		s += "   # " + n.Note
+	}
+	return s
+}
+
 // names writes subjects as a file would: devices by the name they have now.
 func names(ss []trust.Subject, devices []trust.Device) string {
 	var out []string
@@ -298,6 +386,11 @@ func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) strin
 			b.WriteString("# applies again if a route gets this name: " + FormatCheck(c, devices) + "\n")
 		default:
 			b.WriteString(FormatCheck(c, devices) + "\n")
+		}
+	}
+	for _, n := range needs(p) {
+		if known(n.Who) {
+			b.WriteString(FormatNeed(n, devices) + "\n")
 		}
 	}
 	return b.String()

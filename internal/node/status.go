@@ -28,8 +28,12 @@ type Status struct {
 	ServerError string     `json:"server_error,omitempty"`
 	Entries     int        `json:"entries"`
 	// Expires is when this device stops being a member unless it is renewed.
-	Expires time.Time    `json:"expires,omitzero"`
-	Peers   []PeerStatus `json:"peers"`
+	Expires time.Time `json:"expires,omitzero"`
+	// Report is what this device tells the others it runs, and Unmet what
+	// the rules require of it that it lacks. With any, it can open nothing.
+	Report trust.Report `json:"report"`
+	Unmet  []string     `json:"unmet,omitempty"`
+	Peers  []PeerStatus `json:"peers"`
 	// Policy is false until an admin has set one, when nothing is allowed.
 	Policy bool          `json:"policy"`
 	Routes []RouteStatus `json:"routes"`
@@ -65,9 +69,12 @@ type PeerStatus struct {
 	Connected bool       `json:"connected"`
 	// In and Out are what the policy lets each side open on the other. If both
 	// are "nothing", the devices are not connected at all.
-	In     string `json:"in"`
-	Out    string `json:"out"`
-	Linked bool   `json:"linked"`
+	In  string `json:"in"`
+	Out string `json:"out"`
+	// Unmet is what the rules require of the peer that it does not say it
+	// runs. With any, this device lets it open nothing.
+	Unmet  []string `json:"unmet,omitempty"`
+	Linked bool     `json:"linked"`
 	// Path is "direct", "relay" or empty when there is no way to reach the peer.
 	Path      string    `json:"path"`
 	Endpoint  string    `json:"endpoint,omitempty"`
@@ -95,11 +102,12 @@ func (a *Agent) Status() (Status, error) {
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
 	s.Expires = self.Expires
+	s.Report, s.Unmet = a.report, policy.Unmet(a.log.Policy(), self, a.report)
 	for id, p := range a.peers {
 		st := stats[p.device.WireGuard]
 		ps := PeerStatus{
 			Name: p.device.Name, IP: p.device.IP, Handshake: st.Handshake, Linked: p.linked,
-			In: policy.Between(a.log.Policy(), p.device, self).String(), Out: policy.Between(a.log.Policy(), self, p.device).String(), Rx: st.Rx, Tx: st.Tx,
+			In: a.open(a.log.Policy(), p.device, policy.Target{Device: self}).String(), Out: a.open(a.log.Policy(), self, policy.Target{Device: p.device}).String(), Unmet: policy.Unmet(a.log.Policy(), p.device, a.said(p.device)), Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),
@@ -116,7 +124,7 @@ func (a *Agent) Status() (Status, error) {
 		via, _ := a.log.Device(x.Via)
 		rs := RouteStatus{Name: x.Name, Prefix: x.Prefix, Via: via.Name, Serve: x.Via == self.Identity, Problem: a.routeProblems[x.Name]}
 		if !rs.Serve {
-			rs.Allow = policy.To(a.log.Policy(), self, policy.RouteTarget(x, a.log.Routes())).String()
+			rs.Allow = a.open(a.log.Policy(), self, policy.RouteTarget(x, a.log.Routes())).String()
 		}
 		s.Routes = append(s.Routes, rs)
 	}
@@ -124,7 +132,7 @@ func (a *Agent) Status() (Status, error) {
 		s.Exit = &RouteStatus{Name: a.opt.Exit, Prefix: trust.Internet, Problem: a.exitProblem}
 		if x := r.exit; x != nil {
 			via, _ := a.log.Device(x.Via)
-			s.Exit.Via, s.Exit.Allow = via.Name, policy.To(a.log.Policy(), self, policy.RouteTarget(*x, a.log.Routes())).String()
+			s.Exit.Via, s.Exit.Allow = via.Name, a.open(a.log.Policy(), self, policy.RouteTarget(*x, a.log.Routes())).String()
 		}
 	}
 	for _, z := range a.dnsZones {

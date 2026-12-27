@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -179,6 +180,9 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		}
 		if !s.Policy {
 			fmt.Print("No policy has been applied, so nothing is allowed. An admin can run 'knock policy apply'.\n\n")
+		}
+		if len(s.Unmet) > 0 {
+			fmt.Printf("This device does not meet what the rules require, so the others let it open nothing. It must run:\n  %s\nIt tells them: system %s %s, knock %s.\n\n", strings.Join(s.Unmet, "\n  "), cmp.Or(s.Report.System, "unknown"), s.Report.Release, cmp.Or(s.Report.Knock, "unknown"))
 		}
 		w := table()
 		fmt.Fprintln(w, "PEER\tADDRESS\tSTATE\tPATH\tLAST HANDSHAKE")

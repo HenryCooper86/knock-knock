@@ -23,7 +23,7 @@ var routes = []trust.Route{
 	{Name: "printer", Prefix: netip.MustParsePrefix("10.0.0.5/32"), Via: trust.Key{99}},
 }
 
-func view(p *trust.Policy) View { return View{p, devs, routes} }
+func view(p *trust.Policy) View { return View{Policy: p, Devices: devs, Routes: routes} }
 
 func parse(t *testing.T, s string) *trust.Policy {
 	t.Helper()
@@ -309,7 +309,7 @@ check not @guests -> office
 	}
 	old := slices.Clone(devs)
 	old[0].Expires = time.Unix(1, 0)
-	if rs := Checks(View{parse(t, "check laptop -> nas: tcp/22"), old, nil}); !rs[0].OK {
+	if rs := Checks(View{Policy: parse(t, "check laptop -> nas: tcp/22"), Devices: old, Routes: nil}); !rs[0].OK {
 		t.Error("an expired device broke a check")
 	}
 	for _, bad := range []string{"check laptop -> nas", "check laptop, phone -> nas: tcp/22", "check office -> nas: tcp/22", "check not laptop nas", "check nobody -> nas: tcp/22"} {
@@ -328,15 +328,15 @@ check not @guests -> office
 	one[1].Groups, two[1].Groups = []string{"servers", "admins"}, []string{"servers", "admins"}
 	two[0].Groups = []string{"admins", "servers"}
 	pol := parse(t, text)
-	if b := Broken(View{pol, one, nil}, View{pol, one, nil}); len(b) != 0 {
+	if b := Broken(View{Policy: pol, Devices: one, Routes: nil}, View{Policy: pol, Devices: one, Routes: nil}); len(b) != 0 {
 		t.Errorf("what was broken already stops a change: %+v", b)
 	}
-	if b := Broken(View{pol, one, nil}, View{pol, two, nil}); len(b) != 1 || b[0].Why != "laptop can open tcp/22 on web" {
+	if b := Broken(View{Policy: pol, Devices: one, Routes: nil}, View{Policy: pol, Devices: two, Routes: nil}); len(b) != 1 || b[0].Why != "laptop can open tcp/22 on web" {
 		t.Errorf("a new way to break a check: %+v", b)
 	}
 	// A device that leads to a network is not asked to open it.
 	gw := append(slices.Clone(devs), trust.Device{Name: "gw", Identity: trust.Key{99}, Groups: []string{"admins"}})
-	if rs := Checks(View{parse(t, "allow @admins -> office: tcp/443\ncheck @admins -> office: tcp/443"), gw, routes}); !rs[0].OK {
+	if rs := Checks(View{Policy: parse(t, "allow @admins -> office: tcp/443\ncheck @admins -> office: tcp/443"), Devices: gw, Routes: routes}); !rs[0].OK {
 		t.Errorf("a router checked against its own network: %s", rs[0].Why)
 	}
 	// A mistyped group would make a check say nothing, so it is noted.
@@ -389,7 +389,7 @@ func TestGuest(t *testing.T) {
 	}
 	// "Nobody" in a check includes guests.
 	c := parse(t, "check not * -> nas: tcp/22\ncheck not * -> web\ncheck not @admins -> web")
-	rs := Checks(View{c, all, routes})
+	rs := Checks(View{Policy: c, Devices: all, Routes: routes})
 	if rs[0].OK || rs[0].Why != "visitor can open tcp/22 on nas" || !rs[1].OK || !rs[2].OK {
 		t.Errorf("%+v", rs)
 	}
@@ -408,7 +408,7 @@ func TestTemplates(t *testing.T) {
 			t.Errorf("%s: %v %v", tp.ID, err, notes)
 			continue
 		}
-		for _, r := range Checks(View{&p, ds, nil}) {
+		for _, r := range Checks(View{Policy: &p, Devices: ds, Routes: nil}) {
 			if !r.OK {
 				t.Errorf("%s: %s: %s", tp.ID, r.Text, r.Why)
 			}
@@ -416,5 +416,74 @@ func TestTemplates(t *testing.T) {
 		if _, _, err := Parse(tp.Text, nil, nil); err != nil {
 			t.Errorf("%s on an empty network: %v", tp.ID, err)
 		}
+	}
+}
+
+func TestRequirements(t *testing.T) {
+	text := "allow laptop -> nas: tcp/22\nrequire @admins: knock 0.4+, system macos linux, macos 14+, linux 6.1+   # kept up to date\nrequire *: knock 0.2+\nrequire laptop: system macos\n"
+	p, warnings, err := Parse(text, devs, routes)
+	if err != nil || len(warnings) != 0 || len(p.Needs) != 3 {
+		t.Fatalf("%v %v %+v", err, warnings, p.Needs)
+	}
+	if got := Format(&p, devs, routes); got != text {
+		t.Fatalf("written back as:\n%s", got)
+	}
+	for _, bad := range []string{
+		"require @admins", "require @admins:", "require @admins: knock 0.4", "require @admins: knock", "require @admins: knock new+",
+		"require @admins: system", "require @admins: system beos", "require @admins: beos 5+", "require @admins: macos 14+, macos 15+",
+		"require @admins: knock 1+, knock 2+", "require @admins, laptop: knock 1+", "require office: knock 1+", "require nobody: knock 1+",
+		"require @admins: knock 1+,", "require @admins: disk encrypted",
+	} {
+		if _, _, err := Parse(bad, devs, routes); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	laptop, nas := devs[0], devs[1]
+	if laptop.Name != "laptop" || nas.Name != "nas" {
+		t.Fatal("the test devices changed")
+	}
+	old, fine := trust.Report{System: "macos", Release: "15.0", Knock: "0.1"}, trust.Report{System: "macos", Release: "15.0", Knock: "0.5"}
+	if u := Unmet(&p, laptop, old); len(u) == 0 || Fit(&p, laptop, old) {
+		t.Fatal("an old knock passes")
+	}
+	if u := Unmet(&p, laptop, fine); len(u) != 0 {
+		t.Fatalf("unmet: %q", u)
+	}
+	if Fit(&p, laptop, trust.Report{}) {
+		t.Fatal("a device that says nothing passes")
+	}
+	if Fit(nil, laptop, trust.Report{}) != true {
+		t.Fatal("with no policy there is nothing to meet")
+	}
+	// A view of the rules alone ignores what devices run; one with reports does not.
+	v := view(&p)
+	to := Target{Device: nas}
+	if v.Open(laptop, to).Empty() {
+		t.Fatal("the rules alone refuse")
+	}
+	v.Reports = map[trust.Key]trust.Report{laptop.Identity: old}
+	if !v.Open(laptop, to).Empty() {
+		t.Fatal("an unfit device opens a door")
+	}
+	v.Reports[laptop.Identity] = fine
+	if v.Open(laptop, to).Empty() {
+		t.Fatal("a fit device is refused")
+	}
+	// Signing a requirement that a device does not meet shows as its loss.
+	plain, _, err := Parse("allow laptop -> nas: tcp/22", devs, routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after := view(&plain), view(&p)
+	before.Reports = map[trust.Key]trust.Report{laptop.Identity: old}
+	after.Reports = before.Reports
+	cs := Diff(before, after)
+	if len(cs) != 1 || cs[0].From.Name != "laptop" || cs[0].Lost.Empty() || !cs[0].Gained.Empty() {
+		t.Fatalf("changes: %v", cs)
+	}
+	// Everyone includes a guest; a group never does.
+	guest := trust.Device{Name: "visitor", Identity: trust.Key{9}, Guest: &trust.Guest{To: nas.Identity}}
+	if Fit(&p, guest, old) || !Fit(&p, guest, fine) {
+		t.Fatal("a requirement for everyone must cover a guest, and no other does")
 	}
 }
