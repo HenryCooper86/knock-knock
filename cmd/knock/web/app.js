@@ -484,7 +484,7 @@ function accessView() {
         const r = await api("explain", { from: v.from, to: v.to, service });
         const what = service ? whatText(service).toLowerCase() : "anything";
         tested.replaceChildren(h("p", { className: r.allowed ? "verdict yes" : "verdict no" }, r.allowed ? `Yes. ${v.from} can open ${what} on ${v.to}.` : `No. ${v.from} cannot open ${what} on ${v.to}.`),
-          r.allowed ? [h("p", {}, "Because of:"), why(r)] : [h("p", {}, r.allow ? `It can open ${r.allow} there.` : "No rule connects them in this direction."), h("button", { onclick: () => writeRule({ from: v.from, to: v.to }) }, "Write a rule that allows it")]);
+          ...(r.allowed ? [h("p", {}, "Because of:"), why(r)] : [h("p", {}, r.allow ? `It can open ${r.allow} there.` : "No rule connects them in this direction."), h("button", { onclick: () => writeRule({ from: v.from, to: v.to }) }, "Write a rule that allows it")]));
       } catch (e) { tested.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message)); } finally { b.disabled = false; }
     };
     const custom = field("Which service", "custom", { placeholder: "tcp/8080" }, "A protocol and a port, such as tcp/8080.");
