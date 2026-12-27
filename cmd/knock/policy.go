@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+
+	"knock-knock/internal/policy"
+	"knock-knock/internal/trust"
+)
+
+// parseGroups reads "servers,@web" or "none".
+func parseGroups(s string) ([]string, error) {
+	out := []string{}
+	if s == "none" {
+		return out, nil
+	}
+	for _, g := range strings.Split(s, ",") {
+		g = strings.TrimPrefix(strings.TrimSpace(g), "@")
+		if !trust.ValidName(g) {
+			return nil, fmt.Errorf("%q is not a valid group; use a-z, 0-9 and hyphens, or 'none'", g)
+		}
+		out = append(out, g)
+	}
+	return out, nil
+}
+
+func formatGroups(gs []string) string {
+	if len(gs) == 0 {
+		return "-"
+	}
+	return "@" + strings.Join(gs, " @")
+}
+
+func findDevice(l *trust.Log, name string) (trust.Device, error) {
+	for _, d := range l.Devices() {
+		if d.Name == name {
+			return d, nil
+		}
+	}
+	return trust.Device{}, fmt.Errorf("no device is named %q; see 'knock devices'", name)
+}
+
+func setGroups(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+	return func(args []string) error {
+		groups, err := parseGroups(args[1])
+		if err != nil {
+			return err
+		}
+		s, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		d, err := findDevice(s.log, args[0])
+		if err != nil {
+			return err
+		}
+		before := policy.ViewOf(s.log)
+		if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetGroups(s.key, d.Identity, groups) }); err != nil {
+			return err
+		}
+		fmt.Printf("%s is now in: %s\n", d.Name, formatGroups(groups))
+		printChanges(policy.Diff(before, policy.ViewOf(s.log)))
+		return nil
+	}
+}
+
+func printChanges(cs []policy.Change) {
+	if len(cs) == 0 {
+		fmt.Println("No device's access changes.")
+		return
+	}
+	w := table()
+	fmt.Fprintln(w, "FROM\tTO\tGAINS\tLOSES\tRESULT")
+	const most = 50
+	for _, c := range cs[:min(len(cs), most)] {
+		gains, loses := "-", "-"
+		if !c.Gained.Empty() {
+			gains = c.Gained.String()
+		}
+		if !c.Lost.Empty() {
+			loses = c.Lost.String()
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", c.From.Name, c.To.Name(), gains, loses, c.Now)
+	}
+	w.Flush()
+	if len(cs) > most {
+		fmt.Printf("...and %d more\n", len(cs)-most)
+	}
+}
+
+func policyCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	yes := fs.Bool("yes", false, "apply without asking")
+	return func(args []string) error {
+		switch {
+		case len(args) == 1 && args[0] == "show":
+			return showPolicy(ctx)
+		case len(args) == 2 && (args[0] == "check" || args[0] == "apply"):
+			return changePolicy(ctx, args[1], args[0] == "apply", *yes)
+		}
+		return errors.New("use 'knock policy show', 'knock policy check <file>' or 'knock policy apply <file>'")
+	}
+}
+
+func showPolicy(ctx context.Context) error {
+	s, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	if p := s.log.Policy(); p != nil && len(p.Rules) > 0 {
+		fmt.Print(policy.Format(p, s.log.Devices(), s.log.Routes()))
+		return nil
+	}
+	fmt.Print(policy.Example)
+	fmt.Fprintln(os.Stderr, "\nNothing is allowed yet. Save the text above to a file, add rules, then run 'knock policy apply <file>'.")
+	return nil
+}
+
+func changePolicy(ctx context.Context, file string, apply, yes bool) error {
+	var text []byte
+	var err error
+	if file == "-" {
+		if apply && !yes {
+			return errors.New("add --yes to apply a policy from standard input")
+		}
+		text, err = io.ReadAll(os.Stdin)
+	} else {
+		text, err = os.ReadFile(file)
+	}
+	if err != nil {
+		return err
+	}
+	s, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	p, warnings, err := policy.Parse(string(text), s.log.Devices(), s.log.Routes())
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Println("Note:", w)
+	}
+	before := policy.ViewOf(s.log)
+	after := before
+	after.Policy = &p
+	printChanges(policy.Diff(before, after))
+	if !apply {
+		return nil
+	}
+	if !yes {
+		if err := confirm("\nApply this policy?"); err != nil {
+			return err
+		}
+	}
+	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		// What was shown and confirmed must be exactly what gets signed.
+		again, _, err := policy.Parse(string(text), l.Devices(), l.Routes())
+		if err != nil || !reflect.DeepEqual(again, p) || !reflect.DeepEqual(l.Policy(), before.Policy) || !slices.Equal(l.Routes(), before.Routes) {
+			return trust.Signed{}, errors.New("the network changed in the meantime; run the command again")
+		}
+		return l.SignPolicy(s.key, p)
+	}); err != nil {
+		return err
+	}
+	fmt.Println("Policy applied. Devices enforce it as soon as they receive it.")
+	return nil
+}
+
+func explain(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+	return func(args []string) error {
+		if len(args) != 2 && len(args) != 3 {
+			return errors.New("use 'knock explain <from> <to> [service]', for example 'knock explain laptop nas tcp/22'")
+		}
+		var a *trust.Access
+		if len(args) == 3 {
+			x, err := trust.ParseAccess(args[2])
+			if err != nil {
+				return err
+			}
+			a = &x
+		}
+		s, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		from, err := findDevice(s.log, args[0])
+		if err != nil {
+			return err
+		}
+		to, err := findTarget(s.log, args[1])
+		if err != nil {
+			return err
+		}
+		if from.Identity == to.Identity {
+			return errors.New("a device can always reach itself")
+		}
+		if from.Identity == to.Route.Via {
+			return fmt.Errorf("%s is on the same network as %s and reaches it directly, so policies do not apply", from.Name, to.Name())
+		}
+		p := s.log.Policy()
+		ok, why := policy.Explain(p, from, to, a)
+		switch {
+		case a == nil:
+			fmt.Printf("%s can open on %s: %s\n", from.Name, to.Name(), policy.To(p, from, to))
+		case ok:
+			fmt.Printf("Allowed: %s can open %s on %s.\n", from.Name, a, to.Name())
+		default:
+			fmt.Printf("Denied: no rule lets %s open %s on %s.\n", from.Name, a, to.Name())
+			if all := policy.To(p, from, to); !all.Empty() {
+				fmt.Printf("It can open: %s\n", all)
+			}
+		}
+		for _, r := range why {
+			fmt.Printf("  rule %d: %s\n", r.Number, policy.FormatRule(r.Rule, s.log.Devices()))
+		}
+		fmt.Printf("\n%s is in: %s\n", from.Name, formatGroups(from.Groups))
+		if r := to.Route; r.Name != "" {
+			via, _ := s.log.Device(r.Via)
+			fmt.Printf("%s is %s, reached through %s\n", r.Name, formatPrefix(r.Prefix), via.Name)
+		} else {
+			fmt.Printf("%s is in: %s\n", to.Name(), formatGroups(to.Groups))
+		}
+		return nil
+	}
+}

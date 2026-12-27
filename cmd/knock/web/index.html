@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>knock-knock</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="network">knock-knock</h1>
+  <p id="summary"></p>
+  <nav aria-label="Sections">
+    <a href="#access">Access</a>
+    <a href="#devices">Devices</a>
+    <a href="#networks">Networks</a>
+    <a href="#invites">Invites</a>
+    <a href="#rules">Rules</a>
+  </nav>
+</header>
+<p id="warning" class="alarm" role="alert"></p>
+<p id="message" role="status"></p>
+<section id="waiting" aria-label="Devices waiting for approval" hidden></section>
+<main id="view" tabindex="-1"></main>
+<dialog id="dialog"></dialog>
+<noscript>The dashboard needs JavaScript. Every action is also a command: see "knock help".</noscript>
+<script src="app.js" type="module"></script>
+</body>
+</html>

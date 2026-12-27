@@ -1,0 +1,262 @@
+package trust
+
+import (
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+)
+
+func must[T any](t *testing.T) func(T, error) T {
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func newNet(t *testing.T) (*Log, ed25519.PrivateKey) {
+	admin := NewSigningKey()
+	return must[*Log](t)(Create(admin, "home", netip.MustParsePrefix("100.80.0.0/16"))), admin
+}
+
+func wgKey(b byte) (k Key) { k[0] = b; return }
+
+func join(t *testing.T, l *Log, name string, wg byte) (ed25519.PrivateKey, Signed) {
+	id := NewSigningKey()
+	return id, must[Signed](t)(SignJoin(id, JoinRequest{Network: l.ID(), WireGuard: wgKey(wg), Name: name}))
+}
+
+func add(t *testing.T, l *Log, by ed25519.PrivateKey, name string, wg byte) Key {
+	t.Helper()
+	id, req := join(t, l, name, wg)
+	if err := l.Append(must[Signed](t)(l.SignDevice(by, req))); err != nil {
+		t.Fatal(err)
+	}
+	return PublicKey(id)
+}
+
+func invite(t *testing.T, l *Log, admin ed25519.PrivateKey, uses int) ed25519.PrivateKey {
+	k := NewSigningKey()
+	e := must[Signed](t)(l.SignInvite(admin, Invite{Key: PublicKey(k), Uses: uses, Expires: time.Now().Add(time.Hour).Unix()}))
+	if err := l.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// refuse checks e is rejected for the expected reason and leaves l untouched.
+func refuse(t *testing.T, l *Log, e Signed, want string) {
+	t.Helper()
+	n, head, devs := l.Len(), l.head, len(l.devices)
+	err := l.Append(e)
+	if err == nil {
+		t.Fatalf("accepted; want rejection for %q", want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("rejected with %q; want %q", err, want)
+	}
+	if l.Len() != n || l.head != head || len(l.devices) != devs {
+		t.Fatal("rejected entry changed the log")
+	}
+}
+
+func TestReplay(t *testing.T) {
+	l, admin := newNet(t)
+	a := add(t, l, admin, "a", 1)
+	b := add(t, l, invite(t, l, admin, 1), "b", 2)
+	if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, a))); err != nil {
+		t.Fatal(err)
+	}
+	got := must[*Log](t)(Load(l.ID(), l.Since(0)))
+	if d := got.Devices(); len(d) != 1 || d[0].Identity != b || d[0].IP.String() != "100.80.0.2" {
+		t.Fatalf("devices = %+v", d)
+	}
+	if _, err := Load(Hash{1}, l.Since(0)); err == nil {
+		t.Fatal("loaded under the wrong network ID")
+	}
+}
+
+func TestOutsiderCannotSign(t *testing.T) {
+	l, admin := newNet(t)
+	member, req := join(t, l, "a", 1)
+	if err := l.Append(must[Signed](t)(l.SignDevice(admin, req))); err != nil {
+		t.Fatal(err)
+	}
+	_, victim := join(t, l, "b", 2)
+	for name, k := range map[string]ed25519.PrivateKey{"stranger": NewSigningKey(), "member": member} {
+		t.Run(name, func(t *testing.T) {
+			refuse(t, l, must[Signed](t)(l.SignDevice(k, victim)), "neither an admin nor an invite")
+			refuse(t, l, must[Signed](t)(l.SignInvite(k, Invite{Key: wgKey(9), Uses: 1, Expires: time.Now().Unix() + 99})), "not an admin")
+			refuse(t, l, must[Signed](t)(l.SignRevokeDevice(k, PublicKey(member))), "not an admin")
+		})
+	}
+}
+
+func TestTampering(t *testing.T) {
+	l, admin := newNet(t)
+	_, req := join(t, l, "a", 1)
+	e := must[Signed](t)(l.SignDevice(admin, req))
+
+	bad := Signed{Payload: []byte(strings.Replace(string(e.Payload), "100.80.0.1", "100.80.0.9", 1)), Sig: e.Sig}
+	refuse(t, l, bad, "bad signature")
+
+	// A correctly signed entry with a feature this version lacks must stop the log.
+	var m map[string]any
+	if err := json.Unmarshal(e.Payload, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["future_rule"] = true
+	refuse(t, l, must[Signed](t)(sign(domainEntry, admin, m)), "newer version")
+	// Nobody else can make it look as if an update is needed.
+	refuse(t, l, must[Signed](t)(sign(domainEntry, NewSigningKey(), m)), "unknown field")
+	m["seq"] = 7
+	refuse(t, l, must[Signed](t)(sign(domainEntry, admin, m)), "unknown field")
+
+	// The admin's signature does not excuse a swapped join request.
+	r2 := req
+	r2.Payload = []byte(strings.Replace(string(req.Payload), `"a"`, `"z"`, 1))
+	refuse(t, l, must[Signed](t)(l.SignDevice(admin, r2)), "bad signature")
+
+	// A signature for one purpose is not valid for another.
+	refuse(t, l, must[Signed](t)(sign(domainJoin, admin, json.RawMessage(e.Payload))), "bad signature")
+}
+
+func TestReplayedAndReorderedEntries(t *testing.T) {
+	l, admin := newNet(t)
+	_, req := join(t, l, "a", 1)
+	e := must[Signed](t)(l.SignDevice(admin, req))
+	if err := l.Append(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Append(e); !errors.Is(err, ErrConflict) {
+		t.Fatalf("replayed entry: %v", err)
+	}
+	if _, err := Load(l.ID(), []Signed{l.entries[0], l.entries[0]}); err == nil {
+		t.Fatal("second genesis accepted")
+	}
+}
+
+func TestRevokedKeysNeverReturn(t *testing.T) {
+	l, admin := newNet(t)
+	_, req := join(t, l, "a", 1)
+	r := must[JoinRequest](t)(OpenJoin(req, l.ID()))
+	for _, sign := range []func() (Signed, error){
+		func() (Signed, error) { return l.SignDevice(admin, req) },
+		func() (Signed, error) { return l.SignRevokeDevice(admin, r.Identity) },
+	} {
+		if err := l.Append(must[Signed](t)(sign())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refuse(t, l, must[Signed](t)(l.SignDevice(admin, req)), "used before")
+	_, sameWG := join(t, l, "b", 1)
+	refuse(t, l, must[Signed](t)(l.SignDevice(admin, sameWG)), "used before")
+	if id := add(t, l, admin, "a", 3); l.devices[id].IP.String() != "100.80.0.2" {
+		t.Fatalf("reused the address: %v", l.devices[id].IP)
+	}
+}
+
+func TestInviteLimits(t *testing.T) {
+	l, admin := newNet(t)
+	once := invite(t, l, admin, 1)
+	add(t, l, once, "a", 1)
+	_, req := join(t, l, "b", 2)
+	refuse(t, l, must[Signed](t)(l.SignDevice(once, req)), "used up")
+
+	revoked := invite(t, l, admin, 5)
+	if err := l.Append(must[Signed](t)(l.SignRevokeInvite(admin, PublicKey(revoked)))); err != nil {
+		t.Fatal(err)
+	}
+	refuse(t, l, must[Signed](t)(l.SignDevice(revoked, req)), "revoked")
+
+	late := invite(t, l, admin, 1)
+	refuse(t, l, must[Signed](t)(sign(domainEntry, late, payload{
+		Seq: uint64(l.Len()), Prev: l.head, Signer: PublicKey(late), Time: time.Now().Add(2 * time.Hour).Unix(),
+		Device: &AddDevice{Request: req, IP: netip.MustParseAddr("100.80.0.9")},
+	})), "expired")
+	refuse(t, l, must[Signed](t)(l.SignInvite(late, Invite{Key: wgKey(9), Uses: 1, Expires: time.Now().Unix() + 99})), "not an admin")
+}
+
+func TestCollisions(t *testing.T) {
+	l, admin := newNet(t)
+	add(t, l, admin, "a", 1)
+	_, sameName := join(t, l, "a", 2)
+	refuse(t, l, must[Signed](t)(l.SignDevice(admin, sameName)), "is taken")
+	_, req := join(t, l, "b", 2)
+	for ip, want := range map[string]string{
+		"100.80.0.1": "is taken", "100.80.0.0": "outside", "100.80.255.255": "outside", "10.0.0.1": "outside", "::1": "outside",
+	} {
+		refuse(t, l, must[Signed](t)(l.signNext(admin, payload{Device: &AddDevice{Request: req, IP: netip.MustParseAddr(ip)}})), want)
+	}
+	refuse(t, l, must[Signed](t)(l.signNext(admin, payload{Device: &AddDevice{Request: req}})), "outside")
+}
+
+func TestAddressesRunOutAndWrap(t *testing.T) {
+	admin := NewSigningKey()
+	l := must[*Log](t)(Create(admin, "tiny", netip.MustParsePrefix("10.0.0.0/29")))
+	var ids []Key
+	for i := range 6 {
+		ids = append(ids, add(t, l, admin, "d"+string(rune('a'+i)), byte(i+1)))
+	}
+	_, req := join(t, l, "x", 99)
+	if _, err := l.SignDevice(admin, req); err == nil {
+		t.Fatal("assigned an address from a full range")
+	}
+	if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, ids[1]))); err != nil {
+		t.Fatal(err)
+	}
+	if id := add(t, l, admin, "y", 98); l.devices[id].IP.String() != "10.0.0.2" {
+		t.Fatalf("got %v", l.devices[id].IP)
+	}
+	// When the only free address is the newest one, it is still usable.
+	last := l.lastIP
+	for id, d := range l.devices {
+		if d.IP == last {
+			if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, id))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if id := add(t, l, admin, "z", 97); l.devices[id].IP != last {
+		t.Fatalf("got %v, want %v", l.devices[id].IP, last)
+	}
+}
+
+func TestCrossNetworkRequest(t *testing.T) {
+	l1, _ := newNet(t)
+	l2, admin2 := newNet(t)
+	_, req := join(t, l1, "a", 1)
+	refuse(t, l2, must[Signed](t)(l2.SignDevice(admin2, req)), "different network")
+}
+
+func TestAnnouncement(t *testing.T) {
+	l, _ := newNet(t)
+	k := NewSigningKey()
+	ok := must[Signed](t)(SignAnnouncement(k, Announcement{Network: l.ID(), Time: time.Now().UnixMilli()}))
+	if _, err := OpenAnnouncement(ok, l.ID()); err != nil {
+		t.Fatal(err)
+	}
+	future := must[Signed](t)(SignAnnouncement(k, Announcement{Network: l.ID(), Time: time.Now().Add(time.Hour).UnixMilli()}))
+	forged := must[Signed](t)(sign(domainAnnounce, NewSigningKey(), Announcement{Network: l.ID(), Identity: PublicKey(k)}))
+	for _, s := range []Signed{future, forged} {
+		if _, err := OpenAnnouncement(s, l.ID()); err == nil {
+			t.Fatal("accepted a bad announcement")
+		}
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	l, _ := newNet(t)
+	_, a := join(t, l, "a", 1)
+	_, b := join(t, l, "a", 1)
+	f := JoinFingerprint(a)
+	if f == JoinFingerprint(b) || NormalizeFingerprint(strings.ToLower(strings.ReplaceAll(f, "-", " "))) != f {
+		t.Fatal("fingerprint")
+	}
+}

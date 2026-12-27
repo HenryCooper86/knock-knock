@@ -1,0 +1,601 @@
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
+
+	"knock-knock/internal/api"
+	"knock-knock/internal/filter"
+	"knock-knock/internal/path"
+	"knock-knock/internal/policy"
+	"knock-knock/internal/trust"
+)
+
+const (
+	// WireGuard sessions expire after 180 seconds without a new handshake.
+	sessionLife     = 185 * time.Second
+	kickInterval    = 6 * time.Second // just over WireGuard's handshake rate limit
+	maxKickInterval = 90 * time.Second
+	announceEvery   = time.Minute
+	defaultPort     = 41820
+	maxRetryBackoff = 30 * time.Second
+	changeServer    = 5 * time.Minute    // see api.Client.Next
+	rememberAccess  = 7 * 24 * time.Hour // how long withdrawn access affects unknown connections
+)
+
+// ErrRevoked means an admin removed this device.
+var ErrRevoked = errors.New("this device was removed from the network by an admin")
+
+// Options configures an Agent.
+type Options struct {
+	Dir       Dir
+	Tun       tun.Device
+	Port      int              // 0 means the default, falling back to any free port
+	Endpoints []netip.AddrPort // extra addresses to announce, such as a port forward
+	Router    bool             // forward for routes that an admin assigns to this device
+	Names     bool             // make peers' names resolvable here
+	System    System           // nil changes nothing outside the interface
+	// allowLoopback lets tests run both ends on one machine.
+	allowLoopback bool
+	onlyEndpoints bool // tests: announce nothing else
+	noUDP         bool // tests: start with UDP blocked
+}
+
+type access struct{ in, out policy.Set }
+
+type peer struct {
+	device    trust.Device
+	linked    bool // the policy connects us, so WireGuard knows it
+	announced trust.Announcement
+	signed    trust.Signed
+	kicked    time.Time      // last handshake attempt
+	wait      time.Duration  // before the next one
+	nets      []netip.Prefix // networks reached through it
+}
+
+// Agent runs an enrolled device.
+type Agent struct {
+	opt    Options
+	id     Identity
+	self   trust.Device
+	client *api.Client
+	engine *engine
+	bind   *path.Bind
+	filter *filter.Filter
+	port   int
+	kick   chan struct{}
+	system chan struct{}
+
+	routing atomic.Pointer[routing]
+	servers atomic.Pointer[[]trust.Server] // listed by an admin, or from the link
+
+	mu        sync.Mutex
+	log       *trust.Log
+	dirty     bool // log changes not yet enforced and saved
+	peers     map[trust.Key]*peer
+	past      map[trust.Key]access // everything allowed recently, including now
+	connected bool
+	lastErr   string
+	announce  chan struct{}
+
+	routeProblems map[string]string // by route name
+}
+
+// NewAgent loads saved state and starts WireGuard. It does not need the server.
+func NewAgent(opt Options) (*Agent, error) {
+	id, err := opt.Dir.LoadIdentity()
+	if missing(err) {
+		return nil, errors.New("this device is not enrolled; run 'knock join <link>' first")
+	} else if err != nil {
+		return nil, err
+	}
+	l, err := opt.Dir.LoadLog(id.Network)
+	if missing(err) {
+		return nil, errors.New("enrollment did not finish; run 'knock join <link>' again")
+	} else if err != nil {
+		return nil, err
+	}
+	self, ok := l.Device(id.ID())
+	if !ok {
+		return nil, ErrRevoked
+	}
+	a := &Agent{opt: opt, id: id, self: self, log: l, peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
+	a.routing.Store(&routing{})
+	since := time.Now().Add(-rememberAccess)
+	if err := trust.Walk(id.Network, l.Since(0), func(l *trust.Log, changed time.Time) {
+		if self, ok := l.Device(id.ID()); ok && changed.After(since) {
+			for _, d := range l.Devices() {
+				a.remember(l.Policy(), self, d)
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	if a.client, err = api.NewClient(id.Key(), id.servers()...); err != nil {
+		return nil, err
+	}
+	if err := a.useServers(); err != nil {
+		return nil, err
+	}
+	a.bind = path.New(path.Config{
+		Identity: id.Key(), Servers: func() []trust.Server { return *a.servers.Load() }, Allowed: a.dialable(l.Prefix()),
+		OnChange: a.announceSoon, OnPath: func() { signal(a.kick) },
+	})
+	a.bind.DisableUDP(opt.noUDP)
+	// The filter refuses everything until reconcile gives it the rules.
+	a.filter = filter.New(opt.Tun, self.IP)
+	port := opt.Port
+	if port == 0 {
+		port = defaultPort
+	}
+	if a.engine, err = newEngine(a.filter, a.bind, id.WireGuard, port); err != nil {
+		return nil, err
+	}
+	if a.port, _, err = a.engine.stats(); err == nil {
+		err = a.reconcile()
+	}
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
+	// Saved endpoints let devices reconnect while the server is down.
+	var saved []trust.Signed
+	if err := opt.Dir.Load(fileEndpoints, &saved); err != nil && !missing(err) {
+		slog.Warn("ignoring saved endpoints", "err", err)
+	}
+	for _, s := range saved {
+		a.hear(s)
+	}
+	return a, nil
+}
+
+// Self returns this device's record.
+func (a *Agent) Self() trust.Device { return a.self }
+
+// Prefix returns the overlay address range.
+func (a *Agent) Prefix() netip.Prefix { return a.log.Prefix() }
+
+// Close stops WireGuard and closes the interface.
+func (a *Agent) Close() {
+	a.engine.close()
+	a.client.Close()
+}
+
+// Run keeps the device up to date until ctx ends or the device is revoked.
+func (a *Agent) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop,
+		func(ctx context.Context) error { a.bind.Run(ctx); return nil }} {
+		wg.Go(func() {
+			if err := loop(ctx); err != nil {
+				cancel(err)
+			}
+		})
+	}
+	select {
+	case <-ctx.Done():
+	case <-a.engine.dev.Wait():
+		cancel(errors.New("the network interface was closed or removed"))
+	}
+	wg.Wait()
+	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+func (a *Agent) syncLoop(ctx context.Context) error {
+	var epoch string
+	var cursor uint64
+	backoff := time.Second
+	since := time.Now()
+	for ctx.Err() == nil {
+		if time.Since(since) > changeServer {
+			a.client.Next()
+			since = time.Now()
+		}
+		a.mu.Lock()
+		n := a.log.Len()
+		a.mu.Unlock()
+		r, err := a.client.Sync(ctx, n, epoch, cursor)
+		if err == nil {
+			err = a.apply(r)
+		}
+		// Retry even when the server is unreachable or sent nothing new.
+		a.mu.Lock()
+		err = errors.Join(err, a.flush())
+		a.mu.Unlock()
+		if errors.Is(err, ErrRevoked) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		a.setServerError(err)
+		if err != nil {
+			a.client.Next()
+			// Jitter keeps devices from all returning at once after an outage.
+			if !sleep(ctx, backoff/2+rand.N(backoff/2)) {
+				return nil
+			}
+			backoff = min(backoff*2, maxRetryBackoff)
+			continue
+		}
+		backoff = time.Second
+		if r.Epoch != epoch {
+			a.announceSoon() // a restarted server has forgotten us
+		}
+		epoch, cursor = r.Epoch, r.Cursor
+	}
+	return nil
+}
+
+func (a *Agent) setServerError(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.connected = err == nil
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+		if api.IsStatus(err, http.StatusForbidden) {
+			msg = "the server says this device is not authorized; it may have been removed"
+		}
+	}
+	if msg != a.lastErr && msg != "" {
+		slog.Warn("cannot sync; existing connections continue", "err", msg)
+	} else if msg == "" && a.lastErr != "" {
+		slog.Info("sync restored")
+	}
+	a.lastErr = msg
+}
+
+// useServers follows the admin's list of servers. Callers hold a.mu, except
+// before the agent runs.
+func (a *Agent) useServers() error {
+	list := a.log.Servers()
+	if len(list) == 0 {
+		list = a.id.servers()
+	}
+	if old := a.servers.Swap(&list); old != nil && slices.Equal(*old, list) {
+		return nil
+	}
+	return a.client.SetServers(list)
+}
+
+// apply verifies what the server sent. Valid entries before a bad one are kept.
+func (a *Agent) apply(r api.SyncResponse) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var bad error
+	for _, e := range r.Entries {
+		if err := a.log.Append(e); err != nil {
+			bad = fmt.Errorf("server sent an invalid %w", err)
+			break
+		}
+		a.dirty = true
+	}
+	changed := a.dirty
+	if err := errors.Join(bad, a.flush()); err != nil {
+		return err
+	}
+	if changed {
+		a.announceSoon()
+	}
+	heard := false
+	for _, s := range r.Announcements {
+		heard = a.hear(s) || heard
+	}
+	if heard {
+		var all []trust.Signed
+		for _, p := range a.peers {
+			if p.signed.Payload != nil {
+				all = append(all, p.signed)
+			}
+		}
+		return a.opt.Dir.Save(fileEndpoints, all)
+	}
+	return nil
+}
+
+// flush enforces and saves log changes. If either fails, the next call retries,
+// so a revocation is not forgotten when the device restarts.
+func (a *Agent) flush() error {
+	if !a.dirty {
+		return nil
+	}
+	// Enforce first: a full disk must not delay a revocation.
+	err := errors.Join(a.reconcile(), a.useServers())
+	if serr := a.opt.Dir.SaveLog(a.log); serr != nil {
+		err = errors.Join(err, fmt.Errorf("cannot save network changes on this device: %w", serr))
+	}
+	a.dirty = err != nil
+	return err
+}
+
+// reconcile makes the filter and WireGuard's peers match the log. Devices the
+// policy does not connect to this one are left out of WireGuard entirely, so
+// they cannot even complete a handshake.
+func (a *Agent) reconcile() error {
+	self, ok := a.log.Device(a.id.ID())
+	if !ok {
+		a.filter.Set(filter.Rules{})
+		for _, p := range a.peers {
+			a.unlink(p)
+		}
+		clear(a.peers)
+		return ErrRevoked
+	}
+	var errs error
+	// Removed devices go first, before another device's rules can apply to
+	// their address.
+	stuck := map[netip.Addr]bool{}
+	for id, p := range a.peers {
+		if _, exists := a.log.Device(id); exists {
+			continue
+		}
+		if err := a.unlink(p); err != nil {
+			errs = errors.Join(errs, err)
+			stuck[p.device.IP] = true
+			continue
+		}
+		slog.Info("peer removed", "name", p.device.Name)
+		delete(a.peers, id)
+	}
+	rules := map[netip.Addr]filter.Peer{}
+	current := a.log.Devices()
+	for _, d := range current {
+		if d.Identity != self.Identity && !stuck[d.IP] {
+			now := a.remember(a.log.Policy(), self, d)
+			was := a.past[d.Identity]
+			// Unconnected devices stay in the filter so refusals can name them.
+			rules[d.IP] = filter.Peer{ID: d.Identity, Name: d.Name, In: now.in, Out: now.out, WasIn: was.in, WasOut: was.out}
+		}
+	}
+	routes := a.routeAccess(self, stuck)
+	a.filter.Set(filter.Rules{Peers: rules, Routes: routes.rules})
+	defer signal(a.system)
+	needed := func(d trust.Device) bool {
+		r := rules[d.IP]
+		return !r.In.Empty() || !r.Out.Empty() || routes.peers[d.Identity]
+	}
+
+	for id, p := range a.peers {
+		if _, exists := a.log.Device(id); !exists || !p.linked {
+			continue
+		}
+		if !needed(p.device) {
+			if err := a.unlink(p); err != nil {
+				errs = errors.Join(errs, err)
+				continue
+			}
+			slog.Info("peer disconnected by policy", "name", p.device.Name)
+		}
+	}
+	for _, d := range current {
+		if d.Identity == self.Identity {
+			continue
+		}
+		p := a.peers[d.Identity]
+		if p == nil {
+			p = &peer{device: d}
+			a.peers[d.Identity] = p
+		}
+		p.device = d // groups may have changed
+		nets := routes.nets[d.Identity]
+		if !needed(d) || p.linked && slices.Equal(p.nets, nets) {
+			continue
+		}
+		if err := a.engine.add(d.WireGuard, d.IP, nets, a.bind.AddPeer(d.Identity, d.IP)); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		p.nets = nets
+		if p.linked {
+			continue
+		}
+		p.linked, p.wait = true, 0
+		if p.signed.Payload != nil {
+			a.bind.SetCandidates(d.Identity, p.announced.ProbeKey, p.announced.Endpoints)
+		}
+		slog.Info("peer connected by policy", "name", d.Name, "ip", d.IP)
+	}
+	return errs
+}
+
+// remember returns what a policy allows between this device and d, and adds it
+// to what was allowed recently.
+func (a *Agent) remember(p *trust.Policy, self, d trust.Device) access {
+	now := access{in: policy.Between(p, d, self), out: policy.Between(p, self, d)}
+	was := a.past[d.Identity]
+	a.past[d.Identity] = access{was.in.Union(now.in), was.out.Union(now.out)}
+	return now
+}
+
+func (a *Agent) unlink(p *peer) error {
+	if !p.linked {
+		return nil
+	}
+	if err := a.engine.remove(p.device.WireGuard); err != nil {
+		return err
+	}
+	a.bind.RemovePeer(p.device.Identity)
+	p.linked = false
+	return nil
+}
+
+// hear records a peer's announcement if it is genuine and newer.
+func (a *Agent) hear(s trust.Signed) bool {
+	ann, err := trust.OpenAnnouncement(s, a.id.Network)
+	if err != nil {
+		slog.Warn("ignoring announcement", "err", err)
+		return false
+	}
+	p := a.peers[ann.Identity]
+	if p == nil || ann.Time <= p.announced.Time {
+		return false
+	}
+	p.announced, p.signed = ann, s
+	p.wait = 0 // it is online, so try soon
+	a.bind.SetCandidates(ann.Identity, ann.ProbeKey, ann.Endpoints)
+	return true
+}
+
+// dialable returns a filter for addresses that are safe and useful to send to.
+func (a *Agent) dialable(overlay netip.Prefix) func(netip.AddrPort) bool {
+	return func(ep netip.AddrPort) bool {
+		ip := ep.Addr().Unmap()
+		return ep.IsValid() && ep.Port() != 0 && !ip.IsUnspecified() && !ip.IsMulticast() && ip.Zone() == "" &&
+			(!ip.IsLoopback() || a.opt.allowLoopback) &&
+			!overlay.Contains(ip) && !a.routing.Load().tunneled(ip) // would route the tunnel through itself
+	}
+}
+
+func localPrefixes() (out []netip.Prefix) {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if p, err := netip.ParsePrefix(n.String()); err == nil && p.Addr().IsGlobalUnicast() {
+				out = append(out, p)
+			}
+		}
+	}
+	return
+}
+
+func (a *Agent) endpoints() []netip.AddrPort {
+	ok := a.dialable(a.log.Prefix())
+	var out []netip.AddrPort
+	add := func(ep netip.AddrPort) {
+		if ok(ep) && !slices.Contains(out, ep) {
+			out = append(out, ep)
+		}
+	}
+	for _, ep := range slices.Concat(a.opt.Endpoints, a.bind.Public()) {
+		add(ep)
+	}
+	for _, p := range localPrefixes() {
+		if a.opt.onlyEndpoints {
+			break
+		}
+		add(netip.AddrPortFrom(p.Addr(), uint16(a.port)))
+	}
+	return out[:min(len(out), trust.MaxEndpoints)]
+}
+
+func signal(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
+func (a *Agent) announceSoon() { signal(a.announce) }
+
+func (a *Agent) announceLoop(ctx context.Context) error {
+	var last trust.Announcement
+	var sent time.Time
+	probeKey := path.PublicProbeKey(path.ProbeKey(a.id.Key()))
+	local := localPrefixes()
+	for {
+		// Checking often notices network changes; unchanged state is sent rarely.
+		force := false
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-a.announce:
+			force = true
+		case <-time.After(2 * time.Second):
+		}
+		if l := localPrefixes(); !slices.Equal(l, local) {
+			slog.Info("network changed")
+			local = l
+			a.bind.NetworkChanged()
+			signal(a.system)
+		}
+		a.mu.Lock()
+		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head()}
+		a.mu.Unlock()
+		if !force && time.Since(sent) < announceEvery && slices.Equal(n.Endpoints, last.Endpoints) && n.Head == last.Head {
+			continue
+		}
+		s, err := trust.SignAnnouncement(a.id.Key(), n)
+		if err != nil {
+			return err
+		}
+		if err := a.client.Announce(ctx, s); err != nil {
+			slog.Debug("announcing", "err", err)
+			continue
+		}
+		last, sent = n, time.Now()
+	}
+}
+
+// kickLoop starts handshakes with peers that have no session, less and less
+// often while they stay silent.
+func (a *Agent) kickLoop(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-a.kick: // a path appeared
+			a.mu.Lock()
+			for _, p := range a.peers {
+				p.wait = 0
+			}
+			a.mu.Unlock()
+		case <-time.After(time.Second):
+		}
+		_, stats, err := a.engine.stats()
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		for id, p := range a.peers {
+			if !p.linked {
+				continue
+			}
+			st := a.bind.Status(id)
+			if time.Since(stats[p.device.WireGuard].Handshake) < sessionLife {
+				p.wait = 0
+				// A new path is proven by traffic, so provide some.
+				if st.Testing && time.Since(p.kicked) > time.Second {
+					p.kicked = time.Now()
+					a.engine.kick(p.device.WireGuard)
+				}
+				continue
+			}
+			if time.Since(p.kicked) < max(p.wait, kickInterval) || !st.Relay && !st.Testing && !st.Direct.IsValid() {
+				continue
+			}
+			p.kicked, p.wait = time.Now(), min(max(p.wait, kickInterval/2)*2, maxKickInterval)
+			a.bind.Doubt(id)
+			if err := a.engine.kick(p.device.WireGuard); err != nil {
+				slog.Warn("starting handshake", "peer", p.device.Name, "err", err)
+			}
+		}
+		a.mu.Unlock()
+	}
+}

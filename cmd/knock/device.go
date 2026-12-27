@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun"
+
+	"knock-knock/internal/link"
+	"knock-knock/internal/netif"
+	"knock-knock/internal/node"
+	"knock-knock/internal/trust"
+)
+
+const socketPath = "/var/run/knock-knock.sock"
+
+func stateDir() node.Dir {
+	if d := os.Getenv("KNOCK_STATE_DIR"); d != "" {
+		return node.Dir(d)
+	}
+	return "/var/lib/knock-knock"
+}
+
+func defaultName() string {
+	h, _ := os.Hostname()
+	h, _, _ = strings.Cut(strings.ToLower(h), ".")
+	h = strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(h, "-"), "-")
+	return strings.TrimRight(h[:min(len(h), 63)], "-")
+}
+
+func needRoot(cmd string) error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("this changes system networking; run it as 'sudo knock %s'", cmd)
+	}
+	return nil
+}
+
+func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	name := fs.String("name", defaultName(), "name for this device")
+	noSignIn := fs.Bool("no-sign-in", false, "do not sign in, even if the network offers it; be approved by code")
+	signInPort := fs.Int("sign-in-port", 0, "local port for signing in, if your provider needs a fixed one")
+	return func(args []string) error {
+		if err := needRoot("join"); err != nil {
+			return err
+		}
+		raw, err := readSecret(args[0])
+		if err != nil {
+			return err
+		}
+		l, err := link.Parse(raw)
+		if err != nil {
+			return err
+		}
+		if l.Kind == link.Claim {
+			return errors.New("this link creates a network; use 'knock create' with it")
+		}
+		if !trust.ValidName(*name) {
+			return errors.New("device names use a-z, 0-9 and hyphens, up to 63 characters; choose one with --name")
+		}
+		operator := -1
+		if uid, err := strconv.Atoi(os.Getenv("SUDO_UID")); err == nil {
+			operator = uid
+		}
+		signIn := signInHere(*signInPort)
+		if *noSignIn {
+			signIn = nil
+		}
+		d, err := node.Join(ctx, stateDir(), l, *name, operator, signIn, func(fp string) {
+			fmt.Printf("Waiting for approval. This device's code is %s\nThe admin can enter it in the dashboard, or run: knock approve %[1]s\n\n", fp)
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Enrolled as %s (%s). Start it with: sudo knock up\n", d.Name, d.IP)
+		return nil
+	}
+}
+
+func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	port := fs.Int("port", 0, "UDP port for WireGuard (default 41820, or any free port)")
+	router := fs.Bool("router", false, "forward for routes that an admin assigns to this device (Linux only)")
+	noNames := fs.Bool("no-names", false, "do not add other devices' names to "+netif.HostsFile)
+	var extra []netip.AddrPort
+	fs.Func("endpoint", "extra public IP:PORT where this device can be reached; repeatable", func(s string) error {
+		ep, err := netip.ParseAddrPort(s)
+		extra = append(extra, ep)
+		return err
+	})
+	return func([]string) error {
+		if err := needRoot("up"); err != nil {
+			return err
+		}
+		if *port < 0 || *port > 65535 {
+			return errors.New("--port must be between 1 and 65535")
+		}
+		if *router && !netif.CanForward {
+			return errors.New("only Linux devices can use --router")
+		}
+		ln, err := node.ListenStatus(socketPath)
+		if err != nil {
+			return err
+		}
+		defer ln.Close()
+		dev, err := tun.CreateTUN(netif.DefaultName, netif.MTU)
+		if err != nil {
+			return fmt.Errorf("creating network interface: %w", err)
+		}
+		sys := &netif.System{}
+		a, err := node.NewAgent(node.Options{Dir: stateDir(), Tun: dev, Port: *port, Endpoints: extra, Router: *router, Names: !*noNames, System: sys})
+		if err != nil {
+			dev.Close()
+			return err
+		}
+		defer a.Close()
+		ifname, err := dev.Name()
+		if err != nil {
+			return err
+		}
+		if err := netif.Configure(ifname, a.Self().IP, a.Prefix()); err != nil {
+			return err
+		}
+		sys.Interface, sys.Overlay = ifname, a.Prefix()
+		go a.ServeStatus(ctx, ln)
+		slog.Info("running", "name", a.Self().Name, "ip", a.Self().IP, "interface", ifname)
+		return a.Run(ctx)
+	}
+}
+
+func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
+	asJSON := fs.Bool("json", false, "print JSON")
+	return func([]string) error {
+		s, err := node.ReadStatus(socketPath)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			e := json.NewEncoder(os.Stdout)
+			e.SetIndent("", "  ")
+			return e.Encode(s)
+		}
+		server := "connected to " + s.Server
+		if !s.Connected {
+			server = "not connected"
+			if s.ServerError != "" {
+				server += ": " + s.ServerError
+			}
+		}
+		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
+		if !s.Policy {
+			fmt.Print("No policy has been applied, so nothing is allowed. An admin can run 'knock policy apply'.\n\n")
+		}
+		w := table()
+		fmt.Fprintln(w, "PEER\tADDRESS\tSTATE\tPATH\tLAST HANDSHAKE")
+		ahead, forked := false, ""
+		hidden := 0
+		for _, p := range s.Peers {
+			state, last := "unreachable", "never"
+			if p.Connected {
+				state = "connected"
+			}
+			route := p.Path
+			if p.Path == "direct" {
+				route = fmt.Sprintf("direct %s (%.1f ms)", p.Endpoint, p.RTTMillis)
+			} else if !p.Connected {
+				route = "-"
+			}
+			if !p.Handshake.IsZero() {
+				last = time.Since(p.Handshake).Round(time.Second).String() + " ago"
+			}
+			ahead = ahead || p.Ahead
+			if p.Forked {
+				forked = p.Name
+			}
+			if !p.Linked {
+				hidden++
+				continue
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", p.Name, p.IP, state, route, last)
+		}
+		w.Flush()
+		if hidden > 0 && s.Policy {
+			fmt.Printf("\nDevices with no access to or from this one: %d\n", hidden)
+		}
+		if len(s.Routes) > 0 {
+			fmt.Println("\nNetworks behind devices:")
+			r := table()
+			for _, x := range s.Routes {
+				state := "in use, may open: " + x.Allow
+				if x.Serve {
+					state = "forwarding"
+				}
+				if x.Problem != "" {
+					state = x.Problem
+				}
+				fmt.Fprintf(r, "  %s\t%s\tthrough %s\t%s\n", x.Name, formatPrefix(x.Prefix), x.Via, state)
+			}
+			r.Flush()
+		}
+		if len(s.Blocked) > 0 {
+			fmt.Println("\nRecently blocked:")
+			b := table()
+			for _, x := range s.Blocked[:min(len(s.Blocked), 5)] {
+				from, to := s.Name, x.Peer
+				if x.Inbound {
+					from, to = to, from
+				}
+				if x.Route != "" {
+					to = x.Route
+				}
+				fmt.Fprintf(b, "  %s -> %s\t%s\tpackets: %d\t%s ago\n", from, to, x.Service, x.Count, time.Since(x.Last).Round(time.Second))
+			}
+			b.Flush()
+		}
+		if forked != "" {
+			fmt.Printf("\nWARNING: %s has a different network history from this device. The server may be hiding a change, such as a removed device. Compare 'knock devices' with the peers above before trusting this network.\n", forked)
+		}
+		if ahead {
+			fmt.Println("\nWarning: another device has network changes this one has not received. If this message stays, the server may be withholding them.")
+		}
+		return nil
+	}
+}

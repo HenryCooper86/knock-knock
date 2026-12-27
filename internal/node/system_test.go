@@ -1,0 +1,330 @@
+package node
+
+import (
+	"errors"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/tun/tuntest"
+
+	"knock-knock/internal/filter"
+	"knock-knock/internal/netif"
+	"knock-knock/internal/trust"
+)
+
+// fakeSystem records what an agent asks of the operating system.
+type fakeSystem struct {
+	mu      sync.Mutex
+	routes  map[netip.Prefix]bool
+	forward []netip.Prefix
+	names   map[string]string
+	shorts  map[string]string
+	refuse  bool
+	foreign map[netip.Prefix]bool // routes that belong to something else
+	adds    int
+	blind   bool // looking up routes fails
+}
+
+func (f *fakeSystem) RouteOwner(p netip.Prefix) (netif.Owner, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.blind:
+		return netif.Nobody, errors.New("interrupted")
+	case f.foreign[p]:
+		return netif.Other, nil
+	case f.routes[p]:
+		return netif.Ours, nil
+	}
+	return netif.Nobody, nil
+}
+
+func (f *fakeSystem) AddRoute(p netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adds++
+	if f.refuse {
+		return errors.New("refused")
+	}
+	if f.routes == nil {
+		f.routes = map[netip.Prefix]bool{}
+	}
+	f.routes[p] = true
+	return nil
+}
+
+func (f *fakeSystem) RemoveRoute(p netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.routes, p)
+	return nil
+}
+
+func (f *fakeSystem) Forward(to []netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.forward = to
+	return nil
+}
+
+func (f *fakeSystem) SetNames(ns []netif.Name) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.names, f.shorts = map[string]string{}, map[string]string{}
+	for _, n := range ns {
+		f.names[n.Full], f.shorts[n.Full] = n.IP.String(), n.Short
+	}
+	return nil
+}
+
+func (f *fakeSystem) state() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for p := range f.routes {
+		out = append(out, "route "+p.String())
+	}
+	for _, p := range f.forward {
+		out = append(out, "forward "+p.String())
+	}
+	for _, n := range slices.Sorted(maps.Keys(f.names)) {
+		out = append(out, n+"="+f.names[n])
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+func (n *network) route(name, prefix string, via *running) {
+	n.Helper()
+	n.refresh()
+	n.submit(func(l *trust.Log) (trust.Signed, error) {
+		return l.SignSetRoute(n.admin, trust.Route{Name: name, Prefix: netip.MustParsePrefix(prefix), Via: via.self.Identity})
+	})
+}
+
+// carry reports whether a packet from src to dst entering at a leaves at b.
+func carry(a, b *running, src, dst string) bool {
+	return deliver(a, b, tuntest.Ping(netip.MustParseAddr(dst), netip.MustParseAddr(src)), 2e9)
+}
+
+func TestRoutes(t *testing.T) {
+	n := newNetwork(t)
+	sysA, sysB := &fakeSystem{}, &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.Names = sysA, true })
+	b := n.with(n.join("nas"), func(o *Options) { o.System, o.Router = sysB, true })
+	n.route("printer", "203.0.113.5/32", b)
+	n.route("office", "203.0.113.0/24", b)
+	eventually(t, "names", func() bool { return sysA.state() == "nas.home.internal=100.80.0.2" })
+	// The default test policy allows everything between devices, which must not
+	// include networks behind them.
+	if s, _ := a.Status(); len(s.Routes) != 0 {
+		t.Fatalf("* includes routes: %+v", s.Routes)
+	}
+
+	n.policy("allow laptop -> printer: icmp")
+	eventually(t, "the route", func() bool {
+		return sysA.state() == "nas.home.internal=100.80.0.2, printer.home.internal=203.0.113.5, route 203.0.113.5/32"
+	})
+	eventually(t, "forwarding", func() bool { return sysB.state() == "forward 203.0.113.0/24, forward 203.0.113.5/32" })
+	// The router must decide by itself: this laptop's own filter allows all.
+	a.filter.Set(filter.Rules{Peers: map[netip.Addr]filter.Peer{b.self.IP: {ID: b.self.Identity, In: allow(t), Out: allow(t)}},
+		Routes: []filter.Route{{Name: "x", Prefix: netip.MustParsePrefix("203.0.113.0/24"), Peer: b.self.IP, Allow: allow(t)}}})
+	a.mu.Lock()
+	n.ok(a.engine.add(b.self.WireGuard, b.self.IP, []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, a.bind.AddPeer(b.self.Identity, b.self.IP)))
+	a.mu.Unlock()
+	eventually(t, "a ping through the route", func() bool { return carry(a, b, "100.80.0.1", "203.0.113.5") })
+	if carry(a, b, "100.80.0.1", "203.0.113.6") {
+		t.Error("reached an address without a rule")
+	}
+	if carry(b, a, "203.0.113.5", "100.80.0.1") {
+		t.Error("the printer can reach the laptop")
+	}
+	if ping(a, b, 1e9) || ping(b, a, 1e9) {
+		t.Error("a route opens the device itself")
+	}
+	if s, _ := b.Status(); len(s.Routes) != 2 || !s.Routes[1].Serve || s.Routes[1].Problem != "" {
+		t.Errorf("router status: %+v", s.Routes)
+	}
+
+	n.policy("allow laptop -> nas: icmp")
+	eventually(t, "the route to go", func() bool { return sysA.state() == "nas.home.internal=100.80.0.2" })
+	eventually(t, "a ping to the device", func() bool { return ping(a, b, 1e9) })
+	if carry(a, b, "100.80.0.1", "203.0.113.5") {
+		t.Error("withdrawn route still works")
+	}
+	a.stop()
+	b.stop()
+	if s := sysA.state() + sysB.state(); s != "" {
+		t.Errorf("left behind: %s", s)
+	}
+}
+
+func TestRouterNeedsLocalConsent(t *testing.T) {
+	n := newNetwork(t)
+	sys := &fakeSystem{}
+	a := n.up(n.join("laptop"))
+	b := n.with(n.join("nas"), func(o *Options) { o.System = sys })
+	n.route("office", "203.0.113.0/24", b)
+	n.policy("allow laptop -> office: any\nallow laptop -> nas: icmp")
+	eventually(t, "a ping", func() bool { return ping(a, b, 1e9) })
+	eventually(t, "the hint", func() bool {
+		s, _ := b.Status()
+		return len(s.Routes) == 1 && strings.Contains(s.Routes[0].Problem, "--router")
+	})
+	if carry(a, b, "100.80.0.1", "203.0.113.5") || sys.state() != "" {
+		t.Error("forwards without --router")
+	}
+}
+
+func TestRoutesNeverCarryTheTunnel(t *testing.T) {
+	p, ip := netip.MustParsePrefix, netip.MustParseAddr
+	local := []netip.Prefix{p("192.168.1.7/24"), p("10.5.0.3/16")}
+	for _, c := range []struct{ route, server, want string }{
+		{"192.168.1.0/24", "", "own network"}, {"192.168.1.9/32", "", "own network"}, {"10.5.3.0/24", "", "own network"},
+		{"192.168.0.0/16", "1.1.1.1", ""}, {"192.168.2.0/24", "1.1.1.1", ""}, {"192.168.2.0/24", "", "waiting to find"}, {"10.0.0.0/8", "10.5.0.1", ""},
+		{"10.0.0.0/8", "10.6.0.1", "control server"}, {"198.51.100.0/24", "198.51.100.1", "control server"},
+	} {
+		server := map[string][]netip.Addr{}
+		if c.server != "" {
+			server["x"] = []netip.Addr{ip(c.server)}
+		}
+		if got := (&systemState{server: server}).unusable(p(c.route), local); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s with server %q: %q", c.route, c.server, got)
+		}
+	}
+	s := &systemState{server: map[string][]netip.Addr{"x": {ip("1.1.1.1")}}, dns: nameservers("# x\nsearch lan\nnameserver 10.6.0.53\nnameserver fe80::1%en0\n")}
+	if got := s.unusable(p("10.6.0.0/16"), local); !strings.Contains(got, "DNS server, 10.6.0.53") {
+		t.Errorf("a route over the DNS server: %q", got)
+	}
+	r := &routing{[]netip.Prefix{p("192.168.0.0/16"), p("192.168.1.9/32")}, local}
+	for a, want := range map[string]bool{"192.168.2.1": true, "192.168.1.1": false, "192.168.1.9": true, "10.5.0.1": false, "8.8.8.8": false} {
+		if r.tunneled(ip(a)) != want {
+			t.Errorf("tunneled(%s) = %v", a, !want)
+		}
+	}
+}
+
+// A device's own address may be inside a network it routes.
+func TestRouteOverPathInUse(t *testing.T) {
+	n := newNetwork(t)
+	sys := &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System = sys })
+	b := n.with(n.join("nas"), func(o *Options) { o.Router = true })
+	eventually(t, "a direct path", func() bool { return ping(a, b, 1e9) && a.pathTo("nas") == "direct" })
+	// Loopback stands in for the device's real address; admins cannot sign it.
+	a.setRouting(routing{tunnel: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}})
+	if a.pathTo("nas") != "relay" {
+		t.Fatal("still sends the tunnel into itself")
+	}
+	if !ping(a, b, 5e9) {
+		t.Fatal("lost the connection")
+	}
+	a.setRouting(routing{})
+	eventually(t, "direct again", func() bool { return ping(a, b, 1e9) && a.pathTo("nas") == "direct" })
+}
+
+func TestFailedRouteIsReported(t *testing.T) {
+	n := newNetwork(t)
+	sys := &fakeSystem{refuse: true}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System = sys })
+	b := n.up(n.join("nas"))
+	n.route("office", "203.0.113.0/24", b)
+	n.policy("allow laptop -> office: any")
+	problem := func() string {
+		if s, _ := a.Status(); len(s.Routes) == 1 {
+			return s.Routes[0].Problem
+		}
+		return "none"
+	}
+	eventually(t, "the problem", func() bool { return problem() == "refused" })
+	sys.mu.Lock()
+	sys.refuse = false
+	sys.mu.Unlock()
+	signal(a.system)
+	eventually(t, "recovery", func() bool { return problem() == "" && sys.state() == "route 203.0.113.0/24" })
+}
+
+func TestRouteUpkeep(t *testing.T) {
+	n := newNetwork(t)
+	office, lab := netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("198.51.100.0/24")
+	sys := &fakeSystem{foreign: map[netip.Prefix]bool{lab: true}}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System = sys })
+	b := n.up(n.join("nas"))
+	n.route("office", office.String(), b)
+	n.route("lab", lab.String(), b)
+	n.policy("allow laptop -> office, lab: any")
+	eventually(t, "the route", func() bool { return sys.state() == "route "+office.String() })
+	s, _ := a.Status()
+	if len(s.Routes) != 2 || !strings.Contains(s.Routes[0].Problem, "another route") || s.Routes[1].Problem != "" {
+		t.Errorf("took over or misreported another program's route: %+v", s.Routes)
+	}
+	// A pass that changes nothing must not disturb anything.
+	time.Sleep(300 * time.Millisecond)
+	adds, routing := sys.count(), a.routing.Load()
+	for len(a.announce) > 0 {
+		<-a.announce
+	}
+	var st systemState
+	a.updateSystem(t.Context(), &st)
+	if sys.count() != adds || len(a.announce) != 0 || !slices.Equal(a.routing.Load().tunnel, routing.tunnel) {
+		t.Error("an idle pass changed something")
+	}
+	// Failing to look is no reason to remove a working route.
+	sys.mu.Lock()
+	sys.blind = true
+	sys.mu.Unlock()
+	a.updateSystem(t.Context(), &st)
+	if sys.state() != "route "+office.String() || len(a.routing.Load().tunnel) != 1 {
+		t.Error("a failed lookup removed the route")
+	}
+	sys.mu.Lock()
+	sys.blind = false
+	sys.mu.Unlock()
+	// Something else removes our route: it comes back.
+	sys.RemoveRoute(office)
+	signal(a.system)
+	eventually(t, "the route to return", func() bool { return sys.state() == "route "+office.String() })
+	// Something else claims it: ours goes.
+	sys.mu.Lock()
+	sys.foreign[office] = true
+	sys.mu.Unlock()
+	signal(a.system)
+	eventually(t, "the route to yield", func() bool { return sys.state() == "" })
+}
+
+func (f *fakeSystem) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.adds
+}
+
+// A device's name must not lead others away from the control server.
+func TestNameOfTheServer(t *testing.T) {
+	n := newNetwork(t)
+	sys := &fakeSystem{}
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.Names = sys, true })
+	n.up(n.join("vault"))
+	eventually(t, "the name", func() bool { return sys.short("vault.home.internal") == "vault" })
+	for server, want := range map[string]string{"Vault:8443": "", "vault.:8443": "", "vault.home.internal:8443": "absent", "vault.example.com:8443": "vault"} {
+		a.stop()
+		a.servers.Store(&[]trust.Server{{Addr: "other.example.com:8443"}, {Addr: server}})
+		a.updateSystem(t.Context(), &systemState{})
+		if got := sys.short("vault.home.internal"); got != want {
+			t.Errorf("server %s: short name %q, want %q", server, got, want)
+		}
+	}
+}
+
+func (f *fakeSystem) short(full string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.shorts[full]; ok {
+		return s
+	}
+	return "absent"
+}
