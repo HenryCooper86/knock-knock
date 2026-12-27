@@ -39,6 +39,7 @@ const (
 	maxSources    = 4096            // addresses tracked for receipts
 	proofWait     = 3 * time.Second // data unconfirmed this long: also send via relay
 	proofFail     = 6 * time.Second // and this long: stop using the path
+	proofAnswers  = 4               // if it answered this many pings meanwhile
 	banFirst      = time.Minute
 	banMax        = 32 * time.Minute
 	maxCallGap    = 30 * time.Second

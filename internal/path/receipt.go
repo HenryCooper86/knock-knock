@@ -106,6 +106,7 @@ type sent struct {
 	proven  time.Time // send time of the newest confirmed sample; zero if none
 	waiting time.Time // send time of the oldest sample since then
 	count   int       // samples since then
+	answers int       // pings answered since then, without confirming any
 	session session   // of the newest packet sent
 }
 
@@ -159,9 +160,12 @@ func (s *sent) confirm(r receipt) {
 		}
 	})
 	if newest.IsZero() {
+		if !s.waiting.IsZero() {
+			s.answers++
+		}
 		return
 	}
-	s.proven, s.waiting, s.count = newest, time.Time{}, 0
+	s.proven, s.waiting, s.count, s.answers = newest, time.Time{}, 0, 0
 	// Only samples both sides are sure to pick can still be expected. The
 	// receiver may have skipped any of the recent ones.
 	for _, l := range s.level {
@@ -188,11 +192,12 @@ func (s *sent) current() session {
 }
 
 // state also reports whether samples are waiting for a receipt, and whether
-// they have waited so long that the path must be dropping them.
+// they have waited so long that the path must be dropping them. A path that is
+// down answers no pings either, and may be fine again later.
 func (s *sent) state(now time.Time) (ok, waiting, failed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ok(now), !s.waiting.IsZero(), s.count >= 3 && !s.waiting.IsZero() && now.Sub(s.waiting) > proofFail
+	return s.ok(now), !s.waiting.IsZero(), s.count >= 3 && s.answers >= proofAnswers && !s.waiting.IsZero() && now.Sub(s.waiting) > proofFail
 }
 
 // distrust makes a proven path earn trust again. A path already in doubt keeps
@@ -210,6 +215,6 @@ func (s *sent) distrust(now time.Time) {
 func (s *sent) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.proven, s.waiting, s.count = time.Time{}, time.Time{}, 0
+	s.proven, s.waiting, s.count, s.answers = time.Time{}, time.Time{}, 0, 0
 	s.level, s.recent = [levels][perLevel]sample{}, [recent]sample{}
 }
