@@ -15,8 +15,9 @@ func data(counter uint64) []byte {
 }
 
 // Simulates traffic at a given rate with a ping every second over a path that
-// takes rtt to answer, and reports the time spent unproven after the start.
-func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, pkt []byte) []byte) (unproven time.Duration, failed bool) {
+// takes rtt to answer, and reports the time spent unproven after the start. Pings
+// get lost while the path is down.
+func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, pkt []byte) []byte, down ...func(at time.Duration) bool) (unproven time.Duration, failed bool) {
 	start := time.Unix(1e9, 0)
 	var s sent
 	var r received
@@ -37,6 +38,9 @@ func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, p
 				r.note(p, now)
 			}
 			ping += time.Second
+			if len(down) > 0 && down[0](ping) {
+				continue
+			}
 			replies = append(replies, reply{ping + rtt, r.ping(s.current(), start.Add(ping))})
 		}
 		for len(replies) > 0 && replies[0].at <= t {
@@ -98,6 +102,26 @@ func TestReceipts(t *testing.T) {
 		for _, gap := range []time.Duration{100 * time.Microsecond, 250 * time.Millisecond} {
 			if bad, failed := simulate(gap, time.Millisecond, 0, f); bad < 10*time.Second || !failed {
 				t.Errorf("%s, gap %v: unproven only %v, failed=%v", name, gap, bad, failed)
+			}
+		}
+	}
+}
+
+// While a path is down it does not answer probes either. That is no reason to
+// avoid it once it is back.
+func TestOutageIsNotDistrusted(t *testing.T) {
+	for _, gap := range []time.Duration{time.Millisecond, 250 * time.Millisecond} {
+		for length := time.Second; length <= 12*time.Second; length += 1300 * time.Millisecond {
+			for start := 5 * time.Second; start < 6*time.Second; start += 330 * time.Millisecond {
+				down := func(at time.Duration) bool { return at >= start && at < start+length }
+				if _, failed := simulate(gap, 20*time.Millisecond, 0, func(at time.Duration, p []byte) []byte {
+					if down(at) {
+						return nil
+					}
+					return p
+				}, down); failed {
+					t.Errorf("gap %v: an outage of %v after %v counts as dropping traffic", gap, length, start)
+				}
 			}
 		}
 	}

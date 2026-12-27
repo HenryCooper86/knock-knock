@@ -213,8 +213,8 @@ travel, so changing path never interrupts a session:
 3. **Trust a path only with proof.** Answering probes is not enough, because a firewall or an
    attacker can pass probes and drop WireGuard. Each device returns receipts, hashes of the
    encrypted packets that arrived intact on that path. Until receipts match what was sent,
-   packets also go through the relay. A path that drops traffic for 6 seconds is not used for
-   a minute, then longer each time.
+   packets also go through the relay. A path that answers probes but drops traffic for
+   6 seconds is not used for a minute, then longer each time.
 4. **Fall back when a path fails.** Active direct paths are tested every second. After 2.5
    seconds without an answer packets also go through the relay; after 6 the path is dropped.
    A network change or waking from sleep triggers all of this immediately.
