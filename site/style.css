@@ -72,7 +72,7 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
 .wire { stroke: var(--faint); stroke-dasharray: 4 4; }
 
 /* First screen */
-.hero { display: grid; grid-template: "pitch sheet" 1fr "facts sheet" auto / minmax(0, 1fr) minmax(0, 36rem); gap: 2.5rem clamp(2rem, 4.5vw, 4.5rem); padding: clamp(2rem, 3.6vw, 3.4rem) var(--pad) clamp(4rem, 7vw, 6rem); }
+.hero { --gap: clamp(2rem, 4.5vw, 4.5rem); display: grid; grid-template: "pitch sheet" 1fr "facts sheet" auto / minmax(0, 1fr) minmax(0, 36rem); gap: 2.5rem var(--gap); padding: clamp(2rem, 3.6vw, 3.4rem) var(--pad) clamp(4rem, 7vw, 6rem); }
 .pitch { grid-area: pitch; }
 .lead { margin: 1.75rem 0 2.25rem; max-width: 34rem; font-size: clamp(1.1rem, 1rem + .35vw, 1.3rem); line-height: 1.5; color: var(--soft); }
 .links { display: flex; flex-wrap: wrap; gap: .75rem; }
@@ -80,6 +80,21 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
 .facts dt { font-size: .98rem; }
 .facts dd { font-size: .9rem; color: var(--soft); }
 .sheet { grid-area: sheet; border: 1px solid var(--line2); background: var(--ground); }
+
+/* The woodpecker at the plan's outer wall: filmed footage with its green screen
+   removed, put there by bird.js on a wide screen only. The body is a film and
+   the perch a still, so the body can tip forward and knock while the feet stay.
+   Lengths are in the film's own pixels (780 by 940); --u turns one into a page length.
+   The wall stands 877 of them from the left, where the beak lands when it knocks. */
+.pecker { display: none; }
+@media (min-width: 1121px) {
+  .pitch { position: relative; }
+  .pecker.on { --w: clamp(12rem, 15vw, 16rem); --u: calc(var(--w) / 780); display: block; position: absolute; left: calc(100% + var(--gap) - 877 * var(--u)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker.tight { visibility: hidden; }
+  .pecker .body, .pecker .perch { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .pecker .body { transform-origin: 36.54% 76.54%; }
+  .pecker .ring { position: absolute; left: calc(877 * var(--u) + 4px); top: calc(286 * var(--u) - .75rem); width: .86rem; height: 1.5rem; opacity: 0; transform-origin: 0 50%; }
+}
 .plan { display: block; width: 100%; padding: .9rem 1.25rem; }
 
 .packet rect { fill: var(--raised); stroke: var(--no); stroke-dasharray: 4 3; }

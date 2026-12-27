@@ -155,6 +155,14 @@ The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, 
 [PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
 is the knock.
 
+On a wide screen the website's front page also shows a filmed woodpecker on a log beside the plan,
+knocking on the plan's edge. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
+with its green screen removed; `site/assets/woodpecker/CREDITS.txt` names the clip and its licence, which
+asks for a credit and is meant for non-commercial projects. The body is a short transparent film and the
+log with the feet a still picture, so `site/bird.js` can tip the body forward to knock while the feet stay
+put. The files ship with the site, so the page still loads nothing from anywhere else, and phones and
+narrow windows do not load them.
+
 ## Signing in
 
 People can sign in with an OpenID Connect provider when adding a device through a join link. This
