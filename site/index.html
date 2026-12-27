@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>knock-knock: a private network whose server cannot let anyone in</title>
+<meta name="description" content="A self-hosted WireGuard mesh network in which the control server is not trusted. Admins sign every change and each device checks the signatures.">
+<link rel="canonical" href="https://knock.bionicloud.net/">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#0c0d11">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://knock.bionicloud.net/">
+<meta property="og:title" content="knock-knock: a private network whose server cannot let anyone in">
+<meta property="og:description" content="Self-hosted WireGuard mesh. Admins sign every change and each device checks the signatures.">
+<meta property="og:image" content="https://knock.bionicloud.net/assets/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+<script src="/site.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt=""><span>knock-knock</span></a>
+  <nav aria-label="Sections">
+    <a href="#how">How it works</a>
+    <a href="#server">What a server can do</a>
+    <a href="#features">What you get</a>
+    <a href="#setup">Setting it up</a>
+    <a href="#status">Status</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="pitch">
+    <h1>A private network whose server cannot let anyone in.</h1>
+    <p>knock-knock connects your laptops, phones and servers with WireGuard, wherever they are. You run the server yourself, and you do not have to trust it: an admin signs every change, and each device checks the signature before it opens a door.</p>
+    <p class="links"><a class="button main" href="#setup">See how it is set up</a><a class="button" href="#server">What if the server is taken over?</a></p>
+  </div>
+
+  <div class="demo" id="demo">
+    <h2>Try to break in</h2>
+    <p class="quiet">You have taken over the server. Three devices are on the network. See what they do.</p>
+    <div class="moves" role="group" aria-label="What to try">
+      <button type="button" data-move="add">Add a device of your own</button>
+      <button type="button" data-move="move">Send the nas somewhere else</button>
+      <button type="button" data-move="open">Open a door in the rules</button>
+      <button type="button" data-move="admin" class="main">Be the admin instead</button>
+    </div>
+    <div class="entry" id="entry" aria-live="polite">
+      <span class="what">Pick something to try.</span>
+      <span class="sig"></span>
+    </div>
+    <ul class="houses" aria-label="Devices">
+      <li data-name="laptop"><svg viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>laptop</strong><span class="says">waiting</span></li>
+      <li data-name="nas"><svg viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>nas</strong><span class="says">waiting</span></li>
+      <li data-name="phone"><svg viewBox="0 0 40 48" aria-hidden="true"><rect class="frame" x="6" y="3" width="28" height="42" rx="4"/><rect class="shut" x="6" y="3" width="28" height="42" rx="4"/><path class="leaf" d="M12 3l16 6a3 3 0 0 1 2 2.800V46a2 2 0 0 1-2.700 1.900L12 43z"/><circle class="knob" cx="26" cy="25" r="2.200"/></svg><strong>phone</strong><span class="says">waiting</span></li>
+    </ul>
+    <p class="moral" id="moral" aria-live="polite"></p>
+    <noscript><p class="quiet">This demonstration needs JavaScript. The table below says the same in words.</p></noscript>
+  </div>
+</section>
+
+<section id="how" class="band">
+  <h2>How it works</h2>
+  <p class="lede">Most mesh networks have a control server that tells each device who its peers are. Whoever controls that server controls the network. Here the server only passes messages on.</p>
+  <ol class="steps">
+    <li><h3>You hold the key</h3><p>Creating a network makes an admin key on your own computer. It never goes to a server.</p></li>
+    <li><h3>Every change is signed</h3><p>Adding a device, writing a rule, naming a DNS server: each is an entry signed with that key and chained to the entry before it.</p></li>
+    <li><h3>Every device checks</h3><p>A device keeps the whole list and accepts a new entry only if the signature is right. It decides for itself whom to talk to and which doors to open.</p></li>
+    <li><h3>Traffic goes direct</h3><p>Devices connect to each other with WireGuard, through most home and office routers. When they cannot, an encrypted relay carries packets it cannot read.</p></li>
+  </ol>
+</section>
+
+<section id="server" class="band">
+  <h2>What a server that has been taken over can do</h2>
+  <p class="lede">A design is only as honest as its list of limits. This is ours, in full.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">The attacker tries to</th><th scope="col">What happens</th></tr></thead>
+    <tbody>
+      <tr class="no"><th scope="row">Add a device, or change a key or an address</th><td>Refused. There is no valid signature.</td></tr>
+      <tr class="no"><th scope="row">Open a door in the rules</th><td>Refused. Rules are signed, and each device enforces them itself.</td></tr>
+      <tr class="no"><th scope="row">Rewrite or roll back history</th><td>Refused. Devices keep the list and only ever extend it.</td></tr>
+      <tr class="no"><th scope="row">Send a device to a false address</th><td>Refused. Devices sign what they announce, and WireGuard checks the other end anyway.</td></tr>
+      <tr class="no"><th scope="row">Swap the DNS servers</th><td>Refused. They are signed like everything else.</td></tr>
+      <tr class="no"><th scope="row">Read your traffic</th><td>Not possible. It never passes through the server in readable form, and private keys never leave the devices.</td></tr>
+      <tr class="yes"><th scope="row">Hide a new change, such as a removed device</th><td>Not prevented. Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</td></tr>
+      <tr class="yes"><th scope="row">See who talks to whom</th><td>Not prevented. It sees names, addresses inside the network, where devices connect from, and when.</td></tr>
+      <tr class="yes"><th scope="row">Stop working</th><td>Not prevented. Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="features" class="band">
+  <h2>What you get</h2>
+  <dl class="grid">
+    <div><dt>Nothing is open until you say so</dt><dd>A new device can reach nothing. A rule opens one door in one direction: <code>allow laptop -&gt; nas: tcp/22</code>.</dd></div>
+    <div><dt>See a change before you make it</dt><dd>Every rule change shows who gains and who loses what. Only exactly what you saw can be applied.</dd></div>
+    <div><dt>Ask why</dt><dd>“Can the laptop open SSH on the nas?” has an answer, and the answer names the rule.</dd></div>
+    <div><dt>Names that just work</dt><dd><code>ssh nas</code> from anywhere. No DNS server to run, and nothing breaks if knock stops.</dd></div>
+    <div><dt>Reach what cannot run it</dt><dd>A printer, a camera or a whole office network, through a Linux device that sits next to it.</dd></div>
+    <div><dt>Leave through home</dt><dd>Send a device's internet traffic through another one. It needs a rule, the exit's consent and yours.</dd></div>
+    <div><dt>Access that ends by itself</dt><dd>A rule can stop on a date and a device can expire. Each device checks with its own clock, also with the server down.</dd></div>
+    <div><dt>Several admins, with limits</dt><dd>Owners, managers and enrollers each sign with a key of their own. Devices enforce what a role allows.</dd></div>
+    <div><dt>Two people for what matters</dt><dd>Choose which changes need a second admin's signature. One stolen key is then not enough.</dd></div>
+    <div><dt>Promises the rules must keep</dt><dd>Write <code>check not @guests -&gt; @servers</code> once. No later change that breaks it can be signed.</dd></div>
+    <div><dt>Share one device with a guest</dt><dd>A link lets someone outside open one service on one device. Nothing else, in either direction, and it ends by itself.</dd></div>
+    <div><dt>A plan for a lost computer</dt><dd>Setup writes a recovery kit: a second key to keep offline, which takes over and removes the lost one.</dd></div>
+    <div><dt>It says what is wrong</dt><dd><code>knock doctor nas</code> names the reason two devices do not talk, and what to do about it.</dd></div>
+    <div><dt>A history nobody can edit</dt><dd>The list of signed changes is the audit trail. A line cannot be added, altered or dropped without it showing.</dd></div>
+    <div><dt>A dashboard on your computer</dt><dd>Not on the server, because a page from the server could take your key. It walks you through each task.</dd></div>
+    <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
+  </dl>
+</section>
+
+<section id="setup" class="band">
+  <h2>Setting it up</h2>
+  <p class="lede">Three places, a few commands each. No ports need to be open on devices.</p>
+  <ol class="steps wide">
+    <li><h3>On a Linux server</h3><p>Open TCP and UDP port 8443. It prints a private claim link.</p>
+      <pre><code>sudo knock-server --advertise vpn.example.com:8443</code></pre></li>
+    <li><h3>On your own computer</h3><p>This makes the admin key. Back up the file it names.</p>
+      <pre><code>knock create -        # paste the claim link
+knock dashboard</code></pre></li>
+    <li><h3>On each device</h3><p>It shows a code. Type the code into the dashboard to let the device in.</p>
+      <pre><code>sudo knock join knock://…
+sudo knock up</code></pre></li>
+    <li><h3>Open the first door</h3><p>In the dashboard, or as a line of text.</p>
+      <pre><code>allow laptop -&gt; nas: tcp/22, tcp/443</code></pre></li>
+  </ol>
+</section>
+
+<section id="status" class="band status">
+  <h2>Status</h2>
+  <p class="lede">knock-knock works, and it is not ready to protect anything that matters yet.</p>
+  <ul>
+    <li>It runs on Linux and macOS. The server runs on Linux. There are no Windows or phone apps.</li>
+    <li>It is tested with real programs in containers on every change: joining, rules, names, routers, exits, lost servers and several kinds of home router.</li>
+    <li>It has had no independent security review. Until it has, do not rely on it.</li>
+    <li>The source code is not public yet. It will be published here with a license, releases and install instructions.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <a class="brand" href="/"><img src="/assets/mark.svg" width="28" height="28" alt=""><span>knock-knock</span></a>
+  <p>WireGuard is a registered trademark of Jason A. Donenfeld. This page loads nothing from other sites and sets no cookies.</p>
+</footer>
+</body>
+</html>
