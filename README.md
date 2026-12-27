@@ -98,3 +98,5 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/route.sh      # names and networks behind a device; needs Docker
     test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
+
+GitHub runs all of these on every pull request and on `main`.
