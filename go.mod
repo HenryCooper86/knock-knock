@@ -13,6 +13,7 @@ require (
 	golang.org/x/sys v0.51.0
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	golang.zx2c4.com/wireguard/windows v1.1.2-0.20260922210545-6ece77bc487c
+	rsc.io/qr v0.2.0
 )
 
 require (

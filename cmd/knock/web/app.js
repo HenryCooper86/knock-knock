@@ -293,6 +293,27 @@ function addDevice() {
       choice("invites", "Send a link instead", "For someone else's device, or to add several at once.", inviteDialog)),
     actions(cancel()));
 }
+// A link as a QR code, for the knock app on a phone. It is drawn on this
+// computer, when asked for: the squares come from knock itself.
+function forPhone(link) {
+  const place = h("div", { className: "qr" });
+  let asked = false;
+  return h("details", { className: "term", ontoggle: async (e) => {
+    if (!e.target.open || asked) return;
+    asked = true;
+    try {
+      const { rows } = await api("qr", { link }), n = rows.length, edge = 4;
+      // One stroke for each run of dark squares in a row.
+      let d = "";
+      rows.forEach((row, y) => { for (const m of row.matchAll(/1+/g)) d += `M${m.index + edge} ${y + edge + 0.5}h${m[0].length}`; });
+      place.replaceChildren(svg("svg", { viewBox: `0 0 ${n + 2 * edge} ${n + 2 * edge}`, role: "img", "aria-label": "The link as a QR code" }, svg("path", { d })),
+        h("p", { className: "quiet" }, "In the knock app, choose Scan a code and point the phone at this."));
+    } catch (err) {
+      asked = false;
+      place.replaceChildren(h("p", { className: "warnText" }, err.message));
+    }
+  } }, h("summary", {}, "Or scan it with a phone"), place);
+}
 // How a device joins: from its own knock window, or from a terminal.
 const terminal = (...commands) => h("details", { className: "term" }, h("summary", {}, "Or in a terminal"), commands.map(command));
 const onDevice = (who, name) => [who === "they" ? "On their device" : "On the device", `${who === "they" ? "They open" : "Open"} knock, choose Connect this computer, and paste the link when a window asks for it.`, terminal(`sudo knock join ${name ? `--name ${name} ` : ""}-`, "sudo knock service install")];
@@ -308,7 +329,7 @@ function joinHere() {
   ask("Add a device you have here", steps([
     ["Put knock on the device", "Copy the knock program to it. It runs on Linux and macOS."],
     ["Open knock on it and choose Connect this computer", "A window asks for a link. Give it this one, which is not a secret.", h("div", { className: "command plain" }, h("code", {}, state.join_link), copy(state.join_link)),
-      terminal("sudo knock join " + state.join_link, "sudo knock service install")],
+      forPhone(state.join_link), terminal("sudo knock join " + state.join_link, "sudo knock service install")],
     ["Let it in", state.sign_in ? "It appears here once its owner has signed in." : "The device shows a code. Type it here: it proves that this is the device in front of you.", box],
   ]), actions(h("button", { type: "button", onclick: addDevice }, "Back"), cancel("Close")));
   $("dialog").classList.add("wide");
@@ -322,7 +343,7 @@ function inviteDialog() {
       await run(b, "invite", { uses: Number(v.uses), hours: Number(v.hours), groups: groups(v.groups), devices: v.devices.trim() }, (x) => { made = x; });
       if (!made) return;
       next("Your invite link", lede("It is shown only once. Send it to the person, by a private channel."),
-        h("code", { className: "secret" }, made.link),
+        h("code", { className: "secret" }, made.link), forPhone(made.link),
         steps([onDevice("you")]),
         actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
     },
@@ -782,7 +803,7 @@ function shareDialog(d) {
       await run(b, "share", { id: to.id, services: what.split(",").map((x) => x.trim()), until: v.until }, (x) => { made = x; });
       if (!made) return;
       next("Your link for the guest", lede(`It is shown only once and works once, until ${when(made.until)}. Send it by a private channel.`),
-        h("code", { className: "secret" }, made.link),
+        h("code", { className: "secret" }, made.link), forPhone(made.link),
         steps([onDevice("they"),
           ["It leaves by itself", `On ${when(made.expires)}. You can remove it sooner, or let it stay longer, on the Devices page.`]]),
         h("p", { className: "quiet" }, "A guest does see the names and addresses of your devices, though it can reach only this one."),
@@ -1294,7 +1315,7 @@ $("theme").onclick = () => theme(theme() === "dark" ? "light" : "dark");
 // to the rules in the plan, so that they outlive this page.
 const setup = makeSetup({ h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, add, groupNames,
   refresh: (force) => refresh(force), state: () => state, dialog: () => $("dialog"), section: () => section() });
-const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups, terminal, copy, create: (name) => setup.createDialog(name),
+const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups, terminal, forPhone, copy, create: (name) => setup.createDialog(name),
   status, deviceDrawer, removeDialog, shareDialog, explain, addNetwork, state: () => state, events: () => events,
   rules: { get: () => draft ?? state.policy, raw: () => draft, set: (text) => { draft = text; shown.view = ""; } } });
 

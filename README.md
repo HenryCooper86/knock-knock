@@ -64,8 +64,9 @@ Each dialog also shows the command that does the same.
    on macOS.
 
    **On Android** (new; it has run in an emulator and on no real phone yet) there is an app in
-   [android/](android/). Tap a `knock://` link on the phone, or paste it into the app, and turn the
-   switch on. Without an invite the app shows a code for the admin to enter. A phone is a device like
+   [android/](android/). Scan the link as a QR code (the dashboard shows one next to every link, and
+   `knock invite --qr` draws one in the terminal), tap a `knock://` link on the phone, or paste it
+   into the app, and turn the switch on. Without an invite the app shows a code for the admin to enter. A phone is a device like
    any other: it checks the signed changes and enforces the rules itself, with the same code as a
    computer. Other devices' names work, also short ones such as `nas`. A phone is not a router or an
    exit, does not use an exit, and nobody signs in on it yet. Build it with `android/build-core.sh`

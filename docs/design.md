@@ -870,8 +870,11 @@ packages.
   servers, and the Android version, which goes into the device's signed announcement as `android`.
 - **Keys** are in the app's private storage, which other apps cannot read, and are excluded from
   backups and from the move to a new phone. They are not held in the phone's hardware keystore yet.
-- **Joining** takes a link: tapped anywhere on the phone, or pasted. The app shows where the link
-  leads before it is used. Without an invite the phone shows its code and waits for an admin. Nobody
+- **Joining** takes a link: scanned as a QR code, tapped anywhere on the phone, or pasted. The
+  dashboard draws the code wherever it shows a link, and `knock invite --qr` and `knock link --qr`
+  draw it in a terminal; the squares are made on the admin's computer by knock itself. The app reads
+  the camera's pictures on the phone and keeps none, and it asks for the camera only when Scan a code
+  is chosen. The app shows where the link leads before it is used. Without an invite the phone shows its code and waits for an admin. Nobody
   signs in on a phone yet, so the owner column stays empty for it.
 - **Leaving** deletes the keys on the phone. The network still lists the device until an admin
   removes it, since only an admin's signature can.
@@ -881,8 +884,10 @@ Tested: the Go side by `go test` on every system (a phone and a computer join a 
 reach each other, and the name is answered in the tunnel), and the app in an Android 17 emulator
 against a server and a Linux device in containers: joining by invite and by approval, traffic both
 ways over a direct path, names, a rule change taking effect, leaving, and removal by an admin.
-Not tested: any real phone, mobile data, moving between networks, "Always-on VPN", battery use.
-Not built yet: scanning a link as a QR code, a notification, the iOS app.
+Scanning was tested there too, with the emulator's camera looking at a code on a wall of its
+made-up room: once a code from `knock invite --qr`, once a screenshot of the code in the dashboard.
+Not tested: any real phone or its camera, mobile data, moving between networks, "Always-on VPN",
+battery use. Not built yet: a notification, the iOS app.
 
 ## Local security
 

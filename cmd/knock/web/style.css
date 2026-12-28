@@ -194,8 +194,9 @@ a.chip:hover, button.chip:hover { color: var(--bright); border-color: var(--wall
 button.chip { cursor: pointer; }
 
 /* Lists of things to do */
-.steps { list-style: none; padding: 0; counter-reset: step; display: grid; gap: 1.2rem; }
-.steps > li { counter-increment: step; position: relative; padding-left: 2.6rem; display: grid; gap: .45rem; min-width: 0; }
+.steps { list-style: none; padding: 0; counter-reset: step; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
+/* One column that may not grow past the window, or a long link would make the whole window scroll sideways. */
+.steps > li { counter-increment: step; position: relative; padding-left: 2.6rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; min-width: 0; }
 .steps > li::before { content: counter(step); position: absolute; left: 0; top: -.1rem; width: 1.7rem; height: 1.7rem; border: 1px solid var(--line2); color: var(--ink); font: 400 .82rem/1.6rem var(--mono); text-align: center; background: var(--bg); }
 .steps > li:not(:last-child)::after { content: ""; position: absolute; left: .82rem; top: 1.9rem; bottom: -1.1rem; width: 1px; background: var(--line2); }
 .steps > li > strong { font-weight: 500; }
@@ -701,6 +702,9 @@ button.waits::before { content: ""; position: absolute; left: .8rem; top: 50%; w
 
 /* A link or a key to copy, and the terminal as the other way to do a step. */
 .command.plain code::before { content: none; }
+/* A link as a QR code. It is dark on white in both looks, because that is what a camera reads best. */
+.qr svg { display: block; width: 16rem; max-width: 100%; margin: .6rem 0 .5rem; background: #fff; border-radius: var(--r2, .5rem); }
+.qr path { stroke: #000; stroke-width: 1; fill: none; shape-rendering: crispEdges; }
 details.term { color: var(--soft); }
 details.term > summary { cursor: pointer; font: 400 .84rem/1.8 var(--mono); color: var(--faint); width: max-content; }
 details.term > summary:hover { color: var(--ink); }
