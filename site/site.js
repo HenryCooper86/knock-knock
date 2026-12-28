@@ -19,20 +19,14 @@ if (menu) {
 const links = document.querySelector(".hero .links");
 if (links) watch(links, (on) => document.documentElement.classList.toggle("past", !on), 0);
 
-// The logo knocks when the page opens and each time another section reaches
-// the middle of the window. The bird that follows the page (bird.js) hears the
-// same signal and knocks with it. Scrolling fast past several counts once.
-const mark = document.querySelector(".top .mark");
+// Each time another section reaches the middle of the window, the bird that
+// follows the page (bird.js) is told, and knocks. Scrolling fast past several
+// counts once.
 let knocked = -Infinity;
 function knockKnock() {
   const now = performance.now();
   if (now - knocked < 2500) return;
   knocked = now;
-  if (mark) {
-    mark.classList.remove("knock");
-    mark.getBoundingClientRect(); // so that the animation starts over
-    mark.classList.add("knock");
-  }
   document.dispatchEvent(new CustomEvent("knock-knock"));
 }
 if ("IntersectionObserver" in window) {

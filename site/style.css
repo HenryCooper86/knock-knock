@@ -50,25 +50,27 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .brand img { display: block; }
 /* The logo knocks: the bird draws back and strikes the amber brick twice. It
    turns about its feet, which are at 40, 38 on the logo's own 64 by 64 grid. */
-.mark { display: block; flex: none; border-radius: 22%; }
-.mark-bird { transform-box: view-box; transform-origin: 40px 38px; }
+.logo { display: block; flex: none; border-radius: 22%; }
+.logo-bird { transform-box: view-box; transform-origin: 40px 38px; }
+/* It knocks twice, rests, and knocks again: one round takes three and a half seconds. */
 @media (prefers-reduced-motion: no-preference) {
-  .mark.knock .mark-bird, .brand:hover .mark-bird { animation: mark-knock .76s; }
-  .mark.knock .mark-brick, .brand:hover .mark-brick { animation: mark-hit .76s; }
+  .logo-bird { animation: logo-knock 3.5s infinite; }
+  .logo-brick { animation: logo-hit 3.5s infinite; }
+  .brand:hover .logo-bird, .brand:hover .logo-brick { animation-duration: 1.6s; }
 }
-@keyframes mark-knock {
+@keyframes logo-knock {
   0% { transform: rotate(0deg); animation-timing-function: ease-out; }
-  16% { transform: rotate(-11deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
-  25% { transform: rotate(0deg); animation-timing-function: ease-out; }
-  46% { transform: rotate(-9deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
-  56%, 100% { transform: rotate(0deg); }
+  5% { transform: rotate(-19deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  8% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  13% { transform: rotate(-16deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  16%, 100% { transform: rotate(0deg); }
 }
-@keyframes mark-hit {
-  0%, 24% { fill: #ffb84d; }
-  27% { fill: #fff3d6; }
-  45%, 55% { fill: #ffb84d; }
-  58% { fill: #fff3d6; }
-  100% { fill: #ffb84d; }
+@keyframes logo-hit {
+  0%, 7.5% { fill: #ffb84d; }
+  8.5% { fill: #fff6df; }
+  13%, 15.5% { fill: #ffb84d; }
+  16.5% { fill: #fff6df; }
+  26%, 100% { fill: #ffb84d; }
 }
 nav { display: flex; align-items: center; gap: 2rem; }
 nav a { font: .86rem/1.2 var(--mono); color: var(--soft); text-decoration: none; white-space: nowrap; }
@@ -121,16 +123,21 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
 .pecker { display: none; }
 .pecker .body, .pecker .perch { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pecker .body { transform-origin: 36.54% 76.54%; }
+@media (prefers-reduced-motion: no-preference) { .pecker .body { transition: transform .35s ease-out; } }
 .pecker .ring { position: absolute; left: calc(877 * var(--u) + 4px); top: calc(286 * var(--u) - .75rem); width: .86rem; height: 1.5rem; opacity: 0; transform-origin: 0 50%; }
 @media (min-width: 1121px) {
   .pitch { position: relative; }
+  /* The words keep clear of the bird's corner, whatever they say. Where that
+     would leave them too narrow a column they take their room, and the bird steps aside. */
+  .pitch .lead { max-width: min(34rem, max(24rem, 100% + var(--gap) - clamp(12rem, 15vw, 16rem) - 1.5rem)); }
   .pecker.on { --w: clamp(12rem, 15vw, 16rem); --u: calc(var(--w) / 780); display: block; position: absolute; left: calc(100% + var(--gap) - 877 * var(--u)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
   .pecker.tight { visibility: hidden; }
 }
-/* Once the diagram has scrolled away the bird follows: it sits in the corner of
-   the window, where the window's own edge is the wall it knocks on. */
+/* A second bird follows the page once the first screen has scrolled away: it
+   sits in the corner of the window, whose own edge is the wall it knocks on. */
+.pecker.follow:not(.here) { display: none; }
 @media (min-width: 761px) {
-  .pecker.on.follow { --w: clamp(5.5rem, 7vw, 8.5rem); --u: calc(var(--w) / 780); display: block; position: fixed; z-index: 4; left: auto; right: calc(97 * var(--u)); bottom: .25rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker.follow.on.here { --w: clamp(5.5rem, 7vw, 8.5rem); --u: calc(var(--w) / 780); display: block; position: fixed; z-index: 4; left: auto; right: calc(97 * var(--u)); bottom: .25rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
   .pecker.follow .ring { display: none; }
 }
 .plan { display: block; width: 100%; padding: .9rem 1.25rem; }
