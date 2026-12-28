@@ -154,6 +154,82 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	}
 }
 
+// whois says who an address or a name is. A service that lets people in by
+// their knock address can ask before it believes one.
+func whois(_ context.Context, fs *flag.FlagSet) func([]string) error {
+	asJSON := fs.Bool("json", false, "print JSON")
+	return func(args []string) error {
+		s, err := node.ReadStatus(socketPath)
+		if err != nil {
+			return err
+		}
+		a, ok := s.Whois(args[0], time.Now())
+		if !ok {
+			return fmt.Errorf("nothing in %s goes by %s, as far as this device knows", s.Network, args[0])
+		}
+		if *asJSON {
+			e := json.NewEncoder(os.Stdout)
+			e.SetIndent("", "  ")
+			return e.Encode(a)
+		}
+		fmt.Print(describeWho(a))
+		return nil
+	}
+}
+
+// describeWho puts an answer in words.
+func describeWho(a node.Answer) string {
+	var b strings.Builder
+	line := func(format string, v ...any) { fmt.Fprintf(&b, format+"\n", v...) }
+	if a.Kind == "network" {
+		line("%s is in %s (%s), a network behind %s.", a.Asked, a.Name, a.Prefix, a.Via)
+		line("  Machines there have no keys of their own, so knock cannot say which one it is.")
+		if a.Out != "" {
+			line("  This device can open there: %s", a.Out)
+		}
+		return b.String()
+	}
+	what := "a device of " + a.Network
+	switch {
+	case a.Kind == "self":
+		what = "this device"
+	case a.Guest:
+		what = "a guest in " + a.Network
+	}
+	line("%s (%s) is %s.", a.Name, a.IP, what)
+	if a.Owner != "" {
+		line("  Signed in as:  %s", a.Owner)
+	} else {
+		line("  Signed in as:  nobody; an admin let it in by its code or an invite")
+	}
+	if len(a.Groups) > 0 {
+		line("  Groups:        %s", strings.Join(a.Groups, ", "))
+	}
+	line("  Key:           %s", a.Key)
+	switch {
+	case a.Expired:
+		line("  Expired on %s, so every device refuses it.", a.Expires.Format("2 Jan 2006 15:04"))
+	case !a.Expires.IsZero():
+		line("  Expires:       %s", a.Expires.Format("2 Jan 2006 15:04"))
+	}
+	if len(a.Unmet) > 0 {
+		line("  Must first run: %s. Until then it opens nothing.", strings.Join(a.Unmet, "; "))
+	}
+	if a.Kind == "device" {
+		line("  It can open here:      %s", a.In)
+		line("  This device can open:  %s", a.Out)
+		if a.Connected {
+			line("  Connected now.")
+		} else {
+			line("  Not connected now.")
+		}
+	}
+	line("")
+	line("This is what the admins signed. It holds for what comes through the tunnel,")
+	line("where an address is tied to its device's key.")
+	return b.String()
+}
+
 func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 	asJSON := fs.Bool("json", false, "print JSON")
 	return func([]string) error {

@@ -104,6 +104,9 @@ Device commands:
                                              keep this device connected: start knock with the computer,
                                              and again if it stops; 'sudo knock service remove' undoes it
   knock status [--json]
+  knock whois <address or name> [--json]     who that is, by the signed log: the device, who signed in
+                                             on it, its groups. For a program that lets people in by
+                                             their knock address. Fails if nobody has it
 
 Events, sent by this device to a log system (it sends only what it verified or saw itself):
   sudo knock logs add datadog [--site datadoghq.eu]
@@ -144,7 +147,7 @@ var commands = map[string]command{
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
-	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
+	"join": {1, join}, "up": {0, up}, "status": {0, status}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
 	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }
 

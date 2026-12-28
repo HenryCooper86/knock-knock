@@ -251,6 +251,15 @@ When two devices do not talk, run `knock doctor <name>` on one of them. It says 
 reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
 off, or traffic the rules refused.
 
+A door that is shut says so at once. When a program on a device tries to open something the rules do
+not allow, the device answers it there and then ("connection refused", or "prohibited" for anything
+that is not TCP), so nobody waits for a timeout to learn that there is no rule. Nothing is sent to
+anyone for this: every device has the rules.
+
+`knock whois 100.80.0.7` says who an address is by the signed log: the device, who signed in on it,
+its groups, its key, and what it may open here. With `--json` it is for a program that lets people in
+by their knock address, and it fails for an address nobody has.
+
 `knock status` shows connections and what was recently blocked. `knock revoke <name>` removes a device permanently.
 To enroll by approval instead of a secret link, use `knock link`, then `knock approve` or the dashboard.
 

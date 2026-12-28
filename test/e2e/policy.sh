@@ -56,11 +56,27 @@ tcp a $B 9090 && fail "a port without a rule"
 tcp b $A 8080 && fail "the rule works backwards"
 tcp c $B 8080 && fail "a device outside the group"
 in_ c knock status | grep "no access to or from this one: 2"
+
+echo "== a shut door says no at once"
+# Without an answer nc would wait its five seconds; a ping would wait for one that never comes.
+# The same for UDP, where the answer is the message a firewall sends.
+refused() { local t; t=$(date +%s); sh_ $1 "echo hello | nc ${4:-} -w 5 $2 $3" >/dev/null 2>&1; [ $(($(date +%s) - t)) -lt 3 ]; }
+refused a $B 9090 || fail "a port without a rule kept a waiting"
+refused c $B 8080 || fail "a device with no door kept c waiting"
+refused c $B 5353 -u || fail "a UDP port that may not be opened kept c waiting"
+wait_for "a to still reach b:8080" tcp a $B 8080
 in_ a knock status | grep -A3 "Recently blocked"
 in_ a ping -c2 -i0.2 -W1 -s 4000 $B | grep loss # needs fragments
 docker exec -d $id-b sh -c 'echo answer | nc -u -l -p 5353'
 sleep 0.3
 sh_ a "echo query | nc -u -w 1 $B 5353" | grep answer
+
+echo "== who an address is"
+in_ a knock whois $B | grep "b ($B) is a device of home"
+in_ a knock whois b --json | tr -d ' \n' | grep '"groups":\["servers"\]'
+in_ a knock whois $A | grep "is this device"
+nobody=$(in_ a knock whois 100.80.0.99 2>&1) && fail "an address nobody has is somebody"
+echo "$nobody" | grep "nothing in home goes by 100.80.0.99"
 
 echo "== explanations"
 in_ a knock explain a b tcp/8080

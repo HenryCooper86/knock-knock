@@ -212,7 +212,8 @@ type Log struct {
 	wasServer    map[Key]string // address of every server ever listed
 	seen         map[Key]bool   // every key ever enrolled, so none can return
 	lastIP       netip.Addr
-	policy       *Policy // nil until the first one, which means deny everything
+	everIP       map[netip.Addr]bool // every address a device ever had
+	policy       *Policy             // nil until the first one, which means deny everything
 	admins       map[Key]Admin
 	wasAdmin     map[Key]bool // removed admin keys, which can never return
 	twoPerson    []string     // kinds of change that need two admins
@@ -221,7 +222,7 @@ type Log struct {
 
 // Load replays entries and checks that they belong to the network id.
 func Load(id Hash, entries []Signed) (*Log, error) {
-	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, dns: map[string]DNS{}, seen: map[Key]bool{}, wasServer: map[Key]string{}, admins: map[Key]Admin{}, wasAdmin: map[Key]bool{}, pending: map[Hash]Proposal{}}
+	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, dns: map[string]DNS{}, seen: map[Key]bool{}, everIP: map[netip.Addr]bool{}, wasServer: map[Key]string{}, admins: map[Key]Admin{}, wasAdmin: map[Key]bool{}, pending: map[Hash]Proposal{}}
 	if len(entries) == 0 {
 		return nil, errors.New("log is empty")
 	}
@@ -611,6 +612,7 @@ func (l *Log) addDevice(p payload) error {
 	}
 	l.seen[r.Identity], l.seen[r.WireGuard] = true, true
 	l.lastIP = ip
+	l.everIP[ip] = true
 	l.devices[r.Identity] = Device{Identity: r.Identity, WireGuard: r.WireGuard, Name: r.Name, IP: ip, Added: time.Unix(p.Time, 0), Groups: groups, Owner: owner, Expires: expiry(expires), Guest: guest}
 	return nil
 }
@@ -620,17 +622,23 @@ func (l *Log) usableIP(ip netip.Addr) bool {
 	return l.genesis.Prefix.Contains(ip) && l.genesis.Prefix.Contains(ip.Next()) && ip != l.genesis.Prefix.Addr()
 }
 
+// freeIP chooses the address for a new device. One that a device had before
+// is not given to another while any is left that nobody ever had: firewalls,
+// allow lists and logs outside this program know a device by its address,
+// and would take the new one for the old. Only when every address has been
+// used once do they come round again, the newest last.
 func (l *Log) freeIP() (netip.Addr, error) {
 	taken := map[netip.Addr]bool{}
 	for _, d := range l.devices {
 		taken[d.IP] = true
 	}
 	first := l.genesis.Prefix.Addr().Next()
-	// Continue after the newest address so a removed device's IP is not reused soon.
-	for _, start := range []netip.Addr{l.lastIP, first} {
-		for ip := start; ip.IsValid() && l.usableIP(ip); ip = ip.Next() {
-			if !taken[ip] && ip != l.lastIP {
-				return ip, nil
+	for _, fresh := range []bool{true, false} {
+		for _, start := range []netip.Addr{l.lastIP, first} {
+			for ip := start; ip.IsValid() && l.usableIP(ip); ip = ip.Next() {
+				if !taken[ip] && ip != l.lastIP && !(fresh && l.everIP[ip]) {
+					return ip, nil
+				}
 			}
 		}
 	}

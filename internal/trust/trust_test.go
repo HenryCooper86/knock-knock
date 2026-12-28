@@ -162,6 +162,50 @@ func TestRevokedKeysNeverReturn(t *testing.T) {
 	}
 }
 
+// An address is a name that things outside this program go by. A device
+// that is removed does not leave its address to the next one, however the
+// others come and go, until the network has no address left that was never
+// used.
+func TestAnAddressIsNotHandedOn(t *testing.T) {
+	admin := NewSigningKey()
+	// A network this small has six addresses for devices.
+	l := must[*Log](t)(Create(admin, "tiny", netip.MustParsePrefix("10.9.9.0/29")))
+	had := map[netip.Addr]string{}
+	join := func(name string, operator byte) Key {
+		t.Helper()
+		id := add(t, l, admin, name, operator)
+		ip := l.devices[id].IP
+		if was, used := had[ip]; used {
+			t.Fatalf("%s got %v, which was %s's", name, ip, was)
+		}
+		had[ip] = name
+		return id
+	}
+	leave := func(id Key) {
+		t.Helper()
+		if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := join("a", 1), join("b", 2)
+	leave(a) // the first one goes: the loop would come back to its address
+	c := join("c", 3)
+	leave(b)
+	leave(c)
+	join("d", 4)
+	join("e", 5)
+	join("f", 6)
+	if len(had) != 6 {
+		t.Fatalf("%d addresses were used: %v", len(had), had)
+	}
+	// Now every address has had a device. The next one gets one that is
+	// free, and not the one that was given out last.
+	id := add(t, l, admin, "g", 7)
+	if ip := l.devices[id].IP; had[ip] == "" || had[ip] == "f" {
+		t.Fatalf("g got %v (%s's)", ip, had[ip])
+	}
+}
+
 func TestInviteLimits(t *testing.T) {
 	l, admin := newNet(t)
 	once := invite(t, l, admin, 1)

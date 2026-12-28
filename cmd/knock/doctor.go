@@ -8,8 +8,22 @@ import (
 	"time"
 
 	"knock-knock/internal/filter"
+	"knock-knock/internal/netif"
 	"knock-knock/internal/node"
 )
+
+// spoofNote says that this computer would take a packet from another network
+// that claims a knock address, and what to do about it. knock itself is not
+// fooled: it only believes what comes through the tunnel. A program that
+// listens on every address and goes by where a packet says it is from is.
+func spoofNote(self string, interfaces []string) string {
+	on := strings.Join(interfaces, ", ")
+	return "This computer does not check that a packet came the way its address is reached (" + on + ").\n" +
+		"          Something on the local network could send one that claims a knock address. knock is not\n" +
+		"          fooled, since it believes only what comes through the tunnel. A program that lets people\n" +
+		"          in by their address could be: have it listen on " + self + " only, or make the check strict\n" +
+		"          with 'sysctl -w net.ipv4.conf.all.rp_filter=1' (in /etc/sysctl.d to keep it)."
+}
 
 // finding is one thing doctor looked at.
 type finding struct {
@@ -189,6 +203,9 @@ func doctor(_ context.Context, _ *flag.FlagSet) func([]string) error {
 			if f.Do != "" {
 				fmt.Println("         " + f.Do)
 			}
+		}
+		if loose := netif.Unchecked(); len(loose) > 0 {
+			fmt.Println("note     ", spoofNote(s.IP.String(), loose))
 		}
 		switch {
 		case problems > 0:
