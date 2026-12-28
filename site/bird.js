@@ -2,13 +2,16 @@
 // removed: the body is a short film and the perch a still picture, so the body
 // can tip forward and knock on the diagram's frame while the feet stay put.
 // It knocks now and then, when it is clicked, and when the admin signs a change
-// in the diagram; it flinches when a forged change is refused. Once the diagram
-// has scrolled away it follows the page: it sits in the corner of the window
-// and knocks on the window's edge when another section arrives. Beside the
-// diagram it is shown on a wide screen only, in the corner on anything wider
-// than a phone, and nothing here is needed for the page to work.
+// in the diagram; it flinches when a forged change is refused. It stays there.
+// It also watches the pointer when that comes close: it leans its beak towards
+// a pointer in front of it, and looks round at one beside or behind it.
+// A second, smaller bird follows the page: once the first screen has scrolled
+// away it sits in the corner of the window and knocks on the window's edge
+// when another section arrives. The first is shown on a wide screen only, the
+// second on anything wider than a phone, and nothing here is needed for the
+// page to work.
 
-const box = document.getElementById("pecker");
+const home = document.getElementById("pecker");
 const wide = matchMedia("(min-width: 1121px)"), roomy = matchMedia("(min-width: 761px)");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const BASE = "/assets/woodpecker/";
@@ -22,6 +25,10 @@ const GLANCE = 2.87, BACK = 5.13, END = 8;
 // Where the beak tip is while in profile, as [seconds into the film, x, y].
 const TIPS = [[0, 722, 193], [0.33, 725, 186], [0.47, 721, 148], [0.6, 723, 132], [2.07, 725, 134], [2.2, 733, 116], [2.33, 739, 128], [2.87, 743, 130]];
 const STILL_TIP = [725, 132];
+const EYE = [640, 140]; // about where the eye is while in profile
+const LOOK = 4; // the look round is fullest here, half way through the film
+const SIGHT = 2200; // how far the bird sees the pointer: not quite three times its own width
+const REST = (Math.atan2(STILL_TIP[0] - HIP[0], HIP[1] - STILL_TIP[1]) * 180) / Math.PI; // where the beak points at rest, from the hip
 
 function tipAt(seconds) {
   let t = seconds > BACK ? END - seconds : seconds; // the way back mirrors the way there
@@ -54,11 +61,9 @@ function picture(name, kind) {
   return img;
 }
 
-let started = false;
-
-function start() {
-  if (started || !box || !roomy.matches || !box.animate) return;
-  started = true;
+// perchIn puts a bird in box. follows says that it is the second bird, which
+// is there only while the first screen is away.
+function perchIn(box, follows) {
 
   // Safari and touch screens get an animated picture: several of them play a
   // transparent film with its background showing, as a box round the bird.
@@ -110,19 +115,61 @@ function start() {
     return true;
   }
 
-  let tight = false, seen = true, busy = false, timer = 0, following = false;
-  const shown = () => (following ? roomy.matches : wide.matches && !tight);
+  let tight = false, seen = true, busy = false, timer = 0, away = false;
+  const shown = () => (follows ? roomy.matches && away : wide.matches && !tight);
   const live = () => shown() && seen && !document.hidden;
+
+  // What the pointer does to the bird: lean is how far the body is turned
+  // towards it, in degrees, and gaze says that the bird is looking round at it.
+  let lean = 0, gaze = false, pointer = null, queued = false;
+  // While it looks at the pointer the film stops at the fullest look.
+  const held = () => gaze && film && film.currentTime >= LOOK - 0.15 && film.currentTime < BACK;
 
   function roll() {
     if (!film) return;
     // A pause that overtakes a play is no failure; only a film that may not or cannot play is.
-    if (live() && !busy) film.play().catch((e) => { if (e.name !== "AbortError") freeze(); });
+    if (live() && !busy && !held()) film.play().catch((e) => { if (e.name !== "AbortError") freeze(); });
     else film.pause();
   }
+  if (film) film.addEventListener("timeupdate", () => { if (held()) film.pause(); });
+
+  function watch() {
+    queued = false;
+    let turn = 0, look = false;
+    if (pointer && live() && !calm.matches) {
+      const c = box.getBoundingClientRect(), x = ((pointer[0] - c.left) / c.width) * 780, y = ((pointer[1] - c.top) / c.height) * 940;
+      const far = Math.hypot(x - EYE[0], y - EYE[1]);
+      if (far < SIGHT) {
+        // In front of the beak the body leans after it, more the nearer it is. Anywhere else the head turns.
+        if (x > EYE[0] + 60) {
+          const off = (Math.atan2(x - HIP[0], HIP[1] - y) * 180) / Math.PI - REST;
+          turn = Math.max(-8, Math.min(6, off * 0.3)) * Math.min(1, 2 * (1 - far / SIGHT));
+        } else look = true;
+      }
+    }
+    turn = Math.round(turn * 10) / 10;
+    if (turn !== lean) {
+      lean = turn;
+      body.style.transform = lean ? `rotate(${lean}deg)` : "";
+    }
+    if (look !== gaze) {
+      gaze = look;
+      // Start the look round, from the same pose if the head was already on its way back.
+      if (gaze && film && !busy && reach(BACK)) {
+        const t = film.currentTime;
+        if (t < GLANCE || t >= BACK) film.currentTime = GLANCE;
+        else if (t > LOOK) film.currentTime = END - t;
+      }
+      roll();
+    }
+  }
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(watch); } };
+  addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") { pointer = [e.clientX, e.clientY]; soon(); } }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => { pointer = null; soon(); });
+  addEventListener("scroll", soon, { passive: true });
   function fit() {
-    if (!wide.matches && !following) return roll();
-    tight = !following && !room();
+    if (follows || !wide.matches) return roll();
+    tight = !room();
     box.classList.toggle("tight", tight);
     roll();
   }
@@ -144,12 +191,12 @@ function start() {
     const { turn, y } = aim(tip), at = `translateY(${((y - MARK) * box.clientWidth) / 780}px) `;
     busy = true;
     const swing = body.animate([
-      { transform: "rotate(0deg)", easing: "ease-out" },
+      { transform: `rotate(${lean}deg)`, easing: "ease-out" },
       { transform: "rotate(-5deg)", offset: 0.145, easing: "cubic-bezier(.6,0,1,.7)" },
       { transform: `rotate(${turn}deg)`, offset: 0.237, easing: "ease-out" },
       { transform: "rotate(-4deg)", offset: 0.474, easing: "cubic-bezier(.6,0,1,.7)" },
       { transform: `rotate(${turn}deg)`, offset: 0.566, easing: "cubic-bezier(.2,.7,.3,1)" },
-      { transform: "rotate(0deg)" },
+      { transform: `rotate(${lean}deg)` },
     ], { duration: 760 });
     ring.animate([
       { opacity: 0, transform: at + "scale(.5)" },
@@ -182,36 +229,33 @@ function start() {
 
   box.addEventListener("click", () => { if (knock(true)) later(8000); });
 
-  // The diagram's own buttons: the admin's signed change is a knock, a refused forgery a flinch.
-  const demo = document.getElementById("demo");
-  if (demo) {
-    let was = demo.className;
-    new MutationObserver(() => {
-      const c = demo.className;
-      if (/\bknock\b/.test(c) && !/\bknock\b/.test(was)) { if (knock(true)) later(8000); }
-      else if (/\brefused\b/.test(c) && !/\brefused\b/.test(was)) flinch();
-      was = c;
-    }).observe(demo, { attributes: true, attributeFilter: ["class"] });
-  }
-
-  // When the first screen has scrolled away the bird moves to the corner of
-  // the window, and back when the first screen returns.
-  const first = box.closest(".hero");
-  if (first) {
+  if (follows) {
     new IntersectionObserver(([e]) => {
-      if (following === !e.isIntersecting) return;
-      following = !e.isIntersecting;
-      box.classList.toggle("follow", following);
-      fit();
+      if (away === !e.isIntersecting) return;
+      away = !e.isIntersecting;
+      box.classList.toggle("here", away);
+      roll();
       if (shown() && !calm.matches) box.animate([{ opacity: 0, transform: "translateY(1.5rem)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,.3,1)" });
-    }).observe(first);
+    }).observe(home.closest(".hero"));
+    // site.js says when another section has arrived.
+    document.addEventListener("knock-knock", () => { if (knock(true)) later(8000); });
+  } else {
+    // The diagram's own buttons: the admin's signed change is a knock, a refused forgery a flinch.
+    const demo = document.getElementById("demo");
+    if (demo) {
+      let was = demo.className;
+      new MutationObserver(() => {
+        const c = demo.className;
+        if (/\bknock\b/.test(c) && !/\bknock\b/.test(was)) { if (knock(true)) later(8000); }
+        else if (/\brefused\b/.test(c) && !/\brefused\b/.test(was)) flinch();
+        was = c;
+      }).observe(demo, { attributes: true, attributeFilter: ["class"] });
+    }
+    new ResizeObserver(fit).observe(box.parentElement);
   }
-  // site.js says when another section has arrived.
-  document.addEventListener("knock-knock", () => { if (following && knock(true)) later(8000); });
 
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; roll(); }).observe(box);
   document.addEventListener("visibilitychange", roll);
-  new ResizeObserver(fit).observe(box.parentElement);
   wide.addEventListener("change", fit);
   roomy.addEventListener("change", fit);
 
@@ -229,8 +273,29 @@ function start() {
   else whenLoaded(body);
 }
 
-if (box) {
-  roomy.addEventListener("change", start);
-  if (document.readyState === "complete") setTimeout(start, 200);
-  else addEventListener("load", () => setTimeout(start, 200), { once: true });
+if (home && home.animate) {
+  let first = false, second = false;
+  const one = () => {
+    if (first || !wide.matches) return;
+    first = true;
+    perchIn(home, false);
+  };
+  wide.addEventListener("change", one);
+  if (document.readyState === "complete") setTimeout(one, 200);
+  else addEventListener("load", () => setTimeout(one, 200), { once: true });
+
+  // The second bird is made when the first screen scrolls away for the first time.
+  const hero = home.closest(".hero");
+  if (hero) {
+    new IntersectionObserver(([e], watcher) => {
+      if (e.isIntersecting || second || !roomy.matches) return;
+      second = true;
+      watcher.disconnect();
+      const box = document.createElement("div");
+      box.className = "pecker follow";
+      box.setAttribute("aria-hidden", "true");
+      document.body.append(box);
+      perchIn(box, true);
+    }).observe(hero);
+  }
 }
