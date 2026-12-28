@@ -75,22 +75,7 @@ func (f *Forwarder) servers(name string) []netip.Addr {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	best, out := -1, f.other
-	if f.usual[name] {
-		return out
-	}
-	for _, z := range f.zones {
-		n := len(z.Domain)
-		if z.Domain == "." {
-			n = 0
-		} else if name != z.Domain && !strings.HasSuffix(name, "."+z.Domain) {
-			continue
-		}
-		if n > best {
-			best, out = n, z.Servers
-		}
-	}
-	return out
+	return choose(name, f.zones, f.other, f.usual)
 }
 
 // own reports whether a question comes from this device. Other devices must

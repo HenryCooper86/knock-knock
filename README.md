@@ -1,9 +1,14 @@
 # knock-knock
 
-A self-hosted, WireGuard-based mesh network in which **the control server is not trusted**.
-Admins sign every membership change and each device checks the signatures, so a compromised
-server cannot add a device or redirect an address. See [docs/design.md](docs/design.md) for
-the design, its limits and the roadmap.
+A self-hosted, WireGuard-based **zero trust** mesh network in which even **the control server is
+not trusted**. Nothing is open until a signed rule opens it, every device proves who it is with a
+key, and each device enforces the rules itself. Admins sign every change and each device checks the
+signatures, so a compromised server cannot add a device, open a door or redirect an address.
+
+- [docs/zero-trust.md](docs/zero-trust.md): what zero trust asks for, what knock-knock covers and
+  what it does not, and how to set up a network that follows it.
+- [docs/design.md](docs/design.md): the design, its limits and the roadmap.
+- [docs/comparison.md](docs/comparison.md): knock-knock next to NetBird and others.
 
 **Status: all 6 planned steps are done, but not ready for production;** see the end of the design
 document for what is missing. Devices connect directly through most NATs and
@@ -57,6 +62,14 @@ Each dialog also shows the command that does the same.
    `knock.exe` carries the network driver it needs ([Wintun](internal/netif/wintun/README.md)) and
    puts it next to itself. A Windows device is not a router or an exit and does not use an exit, as
    on macOS.
+
+   **On Android** (new; it has run in an emulator and on no real phone yet) there is an app in
+   [android/](android/). Tap a `knock://` link on the phone, or paste it into the app, and turn the
+   switch on. Without an invite the app shows a code for the admin to enter. A phone is a device like
+   any other: it checks the signed changes and enforces the rules itself, with the same code as a
+   computer. Other devices' names work, also short ones such as `nas`. A phone is not a router or an
+   exit, does not use an exit, and nobody signs in on it yet. Build it with `android/build-core.sh`
+   and then `./gradlew :app:assembleDebug` in `android/`; see "Phones" in the design document.
 
 4. **Allow access.** Devices cannot reach each other until a policy says so. Write a file:
 
@@ -227,4 +240,4 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 
-GitHub runs all of these on every pull request and on `main`.
+GitHub runs all of these on every pull request and on `main`, and builds the Android app.

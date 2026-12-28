@@ -435,9 +435,9 @@ func TestExitNodeNeedsLocalConsent(t *testing.T) {
 func TestSignedDNS(t *testing.T) {
 	n := newNetwork(t)
 	sysA, sysB, sysC := &fakeSystem{}, &fakeSystem{}, &fakeSystem{}
-	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.DNS, o.noForwarder = sysA, true, true })
-	n.with(n.join("gw"), func(o *Options) { o.System, o.DNS, o.Exit, o.noForwarder = sysB, true, "internet", true })
-	n.with(n.join("kiosk"), func(o *Options) { o.System, o.noForwarder = sysC, true }) // started with --no-dns
+	a := n.with(n.join("laptop"), func(o *Options) { o.System, o.DNS, o.NoForwarder = sysA, true, true })
+	n.with(n.join("gw"), func(o *Options) { o.System, o.DNS, o.Exit, o.NoForwarder = sysB, true, "internet", true })
+	n.with(n.join("kiosk"), func(o *Options) { o.System, o.NoForwarder = sysC, true }) // started with --no-dns
 	set := func(domain, server string) {
 		n.submit(func(l *trust.Log) (trust.Signed, error) {
 			return l.SignSetDNS(n.admin, trust.DNS{Domain: domain, Servers: []netip.Addr{netip.MustParseAddr(server)}})

@@ -132,7 +132,7 @@ func (a *Agent) serves(x trust.Route) bool {
 // the exit: private addresses, the overlay, and the device itself.
 func (a *Agent) notInternet() []netip.Prefix {
 	out := append([]netip.Prefix{a.log.Prefix()}, netif.Private...)
-	for _, p := range localPrefixes() {
+	for _, p := range a.localPrefixes() {
 		if p.Addr().Is4() {
 			out = append(out, netip.PrefixFrom(p.Addr(), 32))
 		}
@@ -217,7 +217,7 @@ func (s *systemState) setDNS(a *Agent, self netip.Addr, zones []netif.Zone, serv
 		return err
 	}
 	var to netip.Addr
-	if netif.NeedsForwarder && !a.opt.noForwarder {
+	if netif.NeedsForwarder && !a.opt.NoForwarder {
 		if s.fwd == nil {
 			f, err := dns.Listen(self)
 			if err != nil {
@@ -309,9 +309,9 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	slices.SortFunc(names, func(x, y netif.Name) int { return strings.Compare(x.Full, y.Full) })
 
 	if len(r.use) > 0 {
-		s.lookUp(ctx, *a.servers.Load())
+		s.lookUp(ctx, *a.servers.Load(), a.opt.Resolvers)
 	}
-	local := slices.DeleteFunc(localPrefixes(), a.log.Prefix().Overlaps)
+	local := slices.DeleteFunc(a.localPrefixes(), a.log.Prefix().Overlaps)
 	states := map[string]string{}
 	tunnel := slices.Clone(a.routing.Load().tunnel)
 	var missing []netip.Prefix
@@ -457,7 +457,10 @@ func (s *systemState) unusable(p netip.Prefix, local []netip.Prefix) string {
 }
 
 // lookUp finds the servers' addresses, keeping old ones on failure.
-func (s *systemState) lookUp(ctx context.Context, servers []trust.Server) {
+func (s *systemState) lookUp(ctx context.Context, servers []trust.Server, ask func() []netip.Addr) {
+	if ask == nil {
+		ask = resolvers
+	}
 	found := map[string][]netip.Addr{}
 	s.dns = nil
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -476,7 +479,7 @@ func (s *systemState) lookUp(ctx context.Context, servers []trust.Server) {
 			continue
 		}
 		if s.dns == nil {
-			s.dns = resolvers()
+			s.dns = ask()
 		}
 		old := s.server[host]
 		wg.Go(func() {

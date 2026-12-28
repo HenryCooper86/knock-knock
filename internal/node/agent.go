@@ -53,11 +53,18 @@ type Options struct {
 	DNS       bool             // use the DNS servers the log names
 	Names     bool             // make peers' names resolvable here
 	System    System           // nil changes nothing outside the interface
+	// A phone's system cannot be asked what follows, so the app says it.
+	// Each is nil where the system can be asked.
+	Local     func() []netip.Prefix // the addresses of this device's network interfaces
+	Resolvers func() []netip.Addr   // the DNS servers this device asks
+	Platform  *trust.Report         // the system and its version; the version of knock is filled in
+	// NoForwarder means the System answers DNS questions itself, so nothing
+	// listens for them here.
+	NoForwarder bool
 	// allowLoopback lets tests run both ends on one machine.
 	allowLoopback bool
 	onlyEndpoints bool          // tests: announce nothing else
 	noUDP         bool          // tests: start with UDP blocked
-	noForwarder   bool          // tests: do not listen for DNS questions
 	streamTick    time.Duration // tests: how often events are sent on
 	report        *trust.Report // tests: say this instead of what the device runs
 }
@@ -134,6 +141,9 @@ func NewAgent(opt Options) (*Agent, error) {
 	a.streams = stream.NewRunner(string(opt.Dir), a)
 	if opt.streamTick > 0 {
 		a.streams.Tick = opt.streamTick
+	}
+	if p := opt.Platform; p != nil {
+		a.report.System, a.report.Release = p.System, clean(p.Release)
 	}
 	if opt.report != nil {
 		a.report = *opt.report
@@ -581,7 +591,12 @@ func (a *Agent) dialable(overlay netip.Prefix) func(netip.AddrPort) bool {
 	}
 }
 
-func localPrefixes() (out []netip.Prefix) {
+// localPrefixes are the addresses of this device's network interfaces, with
+// the networks they are in.
+func (a *Agent) localPrefixes() (out []netip.Prefix) {
+	if a.opt.Local != nil {
+		return slices.DeleteFunc(a.opt.Local(), func(p netip.Prefix) bool { return !p.Addr().IsGlobalUnicast() })
+	}
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
 		if n, ok := a.(*net.IPNet); ok {
@@ -604,7 +619,7 @@ func (a *Agent) endpoints() []netip.AddrPort {
 	for _, ep := range slices.Concat(a.opt.Endpoints, a.bind.Public()) {
 		add(ep)
 	}
-	for _, p := range localPrefixes() {
+	for _, p := range a.localPrefixes() {
 		if a.opt.onlyEndpoints {
 			break
 		}
@@ -626,7 +641,7 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 	var last trust.Announcement
 	var sent time.Time
 	probeKey := path.PublicProbeKey(path.ProbeKey(a.id.Key()))
-	local := localPrefixes()
+	local := a.localPrefixes()
 	for {
 		// Checking often notices network changes; unchanged state is sent rarely.
 		force := false
@@ -637,7 +652,7 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 			force = true
 		case <-time.After(2 * time.Second):
 		}
-		if l := localPrefixes(); !slices.Equal(l, local) {
+		if l := a.localPrefixes(); !slices.Equal(l, local) {
 			slog.Info("network changed")
 			local = l
 			a.bind.NetworkChanged()

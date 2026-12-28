@@ -19,6 +19,27 @@ if (menu) {
 const links = document.querySelector(".hero .links");
 if (links) watch(links, (on) => document.documentElement.classList.toggle("past", !on), 0);
 
+// The logo knocks when the page opens and each time another section reaches
+// the middle of the window. The bird that follows the page (bird.js) hears the
+// same signal and knocks with it. Scrolling fast past several counts once.
+const mark = document.querySelector(".top .mark");
+let knocked = -Infinity;
+function knockKnock() {
+  const now = performance.now();
+  if (now - knocked < 2500) return;
+  knocked = now;
+  if (mark) {
+    mark.classList.remove("knock");
+    mark.getBoundingClientRect(); // so that the animation starts over
+    mark.classList.add("knock");
+  }
+  document.dispatchEvent(new CustomEvent("knock-knock"));
+}
+if ("IntersectionObserver" in window) {
+  const arriving = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) knockKnock(); }, { rootMargin: "-45% 0px -45% 0px" });
+  document.querySelectorAll("main > section").forEach((s) => arriving.observe(s));
+}
+
 // The first screen: what the devices answer to a server that was taken over.
 // #n is the next place in the list of changes. A refused entry never takes it.
 const moves = {

@@ -41,8 +41,29 @@ jobs:
         run: GOOS=darwin go vet ./...
       - name: Vet for Windows
         run: GOOS=windows go vet ./...
+      - name: Vet for Android
+        run: GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./mobile ./internal/...
       - name: Test
         run: go test -race -timeout 8m ./...
+
+  # Builds the app, so that a change to the Go code cannot break it unseen.
+  # Nothing runs it here: that takes a phone or an emulator.
+  android:
+    name: Android app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The device code as an Android library
+        run: JAVA_HOME="$JAVA_HOME_21_X64" android/build-core.sh
+      - name: The app
+        working-directory: android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :app:assembleDebug
 
   # The runner is an administrator on a machine made for this run, so the
   # tests may make a real network adapter and a real service there.

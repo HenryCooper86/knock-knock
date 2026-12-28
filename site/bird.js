@@ -2,11 +2,14 @@
 // removed: the body is a short film and the perch a still picture, so the body
 // can tip forward and knock on the diagram's frame while the feet stay put.
 // It knocks now and then, when it is clicked, and when the admin signs a change
-// in the diagram; it flinches when a forged change is refused. It is shown on a
-// wide screen only, and nothing here is needed for the page to work.
+// in the diagram; it flinches when a forged change is refused. Once the diagram
+// has scrolled away it follows the page: it sits in the corner of the window
+// and knocks on the window's edge when another section arrives. Beside the
+// diagram it is shown on a wide screen only, in the corner on anything wider
+// than a phone, and nothing here is needed for the page to work.
 
 const box = document.getElementById("pecker");
-const wide = matchMedia("(min-width: 1121px)");
+const wide = matchMedia("(min-width: 1121px)"), roomy = matchMedia("(min-width: 761px)");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const BASE = "/assets/woodpecker/";
 
@@ -54,7 +57,7 @@ function picture(name, kind) {
 let started = false;
 
 function start() {
-  if (started || !box || !wide.matches || !box.animate) return;
+  if (started || !box || !roomy.matches || !box.animate) return;
   started = true;
 
   // Safari and touch screens get an animated picture: several of them play a
@@ -107,8 +110,8 @@ function start() {
     return true;
   }
 
-  let tight = false, seen = true, busy = false, timer = 0;
-  const shown = () => wide.matches && !tight;
+  let tight = false, seen = true, busy = false, timer = 0, following = false;
+  const shown = () => (following ? roomy.matches : wide.matches && !tight);
   const live = () => shown() && seen && !document.hidden;
 
   function roll() {
@@ -118,8 +121,8 @@ function start() {
     else film.pause();
   }
   function fit() {
-    if (!wide.matches) return roll();
-    tight = !room();
+    if (!wide.matches && !following) return roll();
+    tight = !following && !room();
     box.classList.toggle("tight", tight);
     roll();
   }
@@ -191,10 +194,26 @@ function start() {
     }).observe(demo, { attributes: true, attributeFilter: ["class"] });
   }
 
+  // When the first screen has scrolled away the bird moves to the corner of
+  // the window, and back when the first screen returns.
+  const first = box.closest(".hero");
+  if (first) {
+    new IntersectionObserver(([e]) => {
+      if (following === !e.isIntersecting) return;
+      following = !e.isIntersecting;
+      box.classList.toggle("follow", following);
+      fit();
+      if (shown() && !calm.matches) box.animate([{ opacity: 0, transform: "translateY(1.5rem)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,.3,1)" });
+    }).observe(first);
+  }
+  // site.js says when another section has arrived.
+  document.addEventListener("knock-knock", () => { if (following && knock(true)) later(8000); });
+
   new IntersectionObserver(([e]) => { seen = e.isIntersecting; roll(); }).observe(box);
   document.addEventListener("visibilitychange", roll);
   new ResizeObserver(fit).observe(box.parentElement);
   wide.addEventListener("change", fit);
+  roomy.addEventListener("change", fit);
 
   // Show the bird once both of its pictures are there.
   let waiting = 2;
@@ -211,7 +230,7 @@ function start() {
 }
 
 if (box) {
-  wide.addEventListener("change", start);
+  roomy.addEventListener("change", start);
   if (document.readyState === "complete") setTimeout(start, 200);
   else addEventListener("load", () => setTimeout(start, 200), { once: true });
 }
