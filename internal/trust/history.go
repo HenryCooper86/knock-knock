@@ -178,7 +178,18 @@ func (l *Log) describe(c *change) (kind, about, text string) {
 	case c.RemoveDNS != nil:
 		return "remove_dns", *c.RemoveDNS, "Removed the DNS servers for " + *c.RemoveDNS
 	case c.SetRoute != nil:
-		return "set_route", c.SetRoute.Name, fmt.Sprintf("Added the network %s (%s) through %s", c.SetRoute.Name, c.SetRoute.Prefix, name(c.SetRoute.Via))
+		through := name(c.SetRoute.Via)
+		for _, k := range c.SetRoute.Also {
+			through += ", then " + name(k)
+		}
+		if _, exists := l.routes[c.SetRoute.Name]; exists {
+			and := ""
+			if with := l.MovesWith(c.SetRoute.Name); len(with) > 0 {
+				and = ", and to " + strings.Join(with, ", ") + ", which share its addresses"
+			}
+			return "set_route", c.SetRoute.Name, fmt.Sprintf("Changed which devices lead to the network %s%s: %s", c.SetRoute.Name, and, through)
+		}
+		return "set_route", c.SetRoute.Name, fmt.Sprintf("Added the network %s (%s) through %s", c.SetRoute.Name, c.SetRoute.Prefix, through)
 	case c.RemoveRoute != nil:
 		return "remove_route", *c.RemoveRoute, "Removed the network " + *c.RemoveRoute
 	case c.SetAdmin != nil:

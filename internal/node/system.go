@@ -64,10 +64,11 @@ type routeAccess struct {
 	serve []trust.Route
 	nets  map[trust.Key][]netip.Prefix // by the device that serves them
 	peers map[trust.Key]bool           // devices involved in any of these
+	watch map[trust.Key]bool           // devices to ask whether they forward
 }
 
 func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAccess {
-	r := routeAccess{nets: map[trust.Key][]netip.Prefix{}, peers: map[trust.Key]bool{}}
+	r := routeAccess{nets: map[trust.Key][]netip.Prefix{}, peers: map[trust.Key]bool{}, watch: map[trust.Key]bool{}}
 	if self.Expired(time.Now()) {
 		return r
 	}
@@ -75,28 +76,55 @@ func (a *Agent) routeAccess(self trust.Device, skip map[netip.Addr]bool) routeAc
 	var never []filter.Route
 	for _, x := range all {
 		to := policy.RouteTarget(x, all)
-		if x.Via != self.Identity {
+		if !x.Through(self.Identity) {
 			// Which exit this device uses, if any, is for whoever runs it to
 			// say. An admin's rule only permits it.
 			if x.Exit() && x.Name != a.opt.Exit {
 				continue
 			}
-			via, ok := a.log.Device(x.Via)
-			if may := a.open(p, self, to); ok && !via.Expired(time.Now()) && !may.Empty() && !skip[via.IP] {
+			may := a.open(p, self, to)
+			if may.Empty() {
+				continue
+			}
+			// Every device that leads there is kept connected, so that this
+			// one knows which of them can be reached. The addresses go to
+			// one of them only.
+			usable := a.usable(x)
+			if len(x.Also) > 0 {
+				for _, k := range usable {
+					if d, _ := a.log.Device(k); !skip[d.IP] {
+						r.peers[k], r.watch[k] = true, true
+					}
+				}
+			}
+			at := x.Via
+			if len(x.Also) > 0 {
+				at = a.via[x.Name]
+			}
+			via, ok := a.log.Device(at)
+			if ok && slices.Contains(usable, at) && !skip[via.IP] {
 				r.rules = append(r.rules, filter.Route{Name: x.Name, Prefix: x.Prefix, Peer: via.IP, Allow: may})
 				if x.Exit() {
 					r.exit = &x
 				} else {
 					r.use = append(r.use, x)
 				}
-				r.nets[x.Via] = append(r.nets[x.Via], x.Prefix)
-				r.peers[x.Via] = true
+				r.nets[at] = append(r.nets[at], x.Prefix)
+				r.peers[at] = true
 			}
 			continue
 		}
 		r.serve = append(r.serve, x)
 		if !a.serves(x) {
-			continue // an admin cannot turn this device into a router
+			// An admin cannot turn this device into a router. Where others
+			// lead to the network as well, it stays connected to those who
+			// use it, to tell them that it does not forward.
+			for _, d := range devices {
+				if len(x.Also) > 0 && d.Identity != self.Identity && !skip[d.IP] && !a.open(p, d, to).Empty() {
+					r.peers[d.Identity] = true
+				}
+			}
+			continue
 		}
 		for _, d := range devices {
 			if d.Identity == self.Identity || skip[d.IP] {
@@ -175,6 +203,10 @@ func (a *Agent) systemLoop(ctx context.Context) error {
 	}
 	var s systemState
 	defer func() {
+		// So that devices move to another at once.
+		if a.bind.Leave() {
+			a.left.Store(true)
+		}
 		s.report("leaving the exit", a.opt.System.UseExit(false))
 		s.report("restoring DNS servers", s.setDNS(a, netip.Addr{}, nil, nil))
 		// Routes disappear with the interface.
@@ -394,6 +426,8 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	}
 	err := a.opt.System.Forward(forward)
 	s.report("forwarding", err)
+	// What this device answers one that asks whether it leads to networks.
+	a.bind.Forwarding(err == nil && a.opt.Router && slices.ContainsFunc(r.serve, func(x trust.Route) bool { return !x.Exit() }))
 	for _, x := range r.serve {
 		if x.Exit() && !a.opt.ExitNode {
 			states[x.Name] = "not forwarding; start this device with 'sudo knock up --exit-node' to let others reach the internet through it"

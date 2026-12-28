@@ -796,6 +796,9 @@ func Sample(f Flow, network, reporter string) stream.Event {
 		e.Kind, e.Action, e.Peer, e.By, e.Text = stream.Device, "left", device, "", device+" is no longer connected to this device"
 	case "device_connected":
 		e.Kind, e.Action, e.Peer, e.By, e.Text = stream.Device, "connected", device, "", device+" connected to this device (directly)"
+	case "network_moved":
+		e.Kind, e.Action, e.Severity, e.Route, e.Peer, e.By = stream.Device, "network_moved", "warning", "office", device, ""
+		e.Text = "The network office is now reached through " + device + ". Before it was nas: does not answer. What was open through it has to be opened again."
 	default:
 		e.Kind, e.Action, e.Text, e.Seq = stream.Change, "policy", "Changed the rules", &seq
 	}

@@ -129,7 +129,7 @@ func exitCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	return func(args []string) error {
 		switch {
 		case len(args) == 3 && args[0] == "add":
-			return addRoute(ctx, args[1], trust.Internet.String(), args[2], *yes)
+			return addRoute(ctx, args[1], trust.Internet.String(), args[2:], *yes)
 		case len(args) == 2 && args[0] == "remove":
 			return removeRoute(ctx, args[1])
 		case len(args) == 1 && args[0] == "list":

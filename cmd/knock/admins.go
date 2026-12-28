@@ -287,6 +287,11 @@ func signCommand(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 		if p.Policy != nil {
 			fmt.Printf("\nThe rules would be:\n%s\n", policy.Format(p.Policy, s.log.Devices(), s.log.Routes()))
 		}
+		if p.SetRoute != nil {
+			for _, note := range routerNotes(s.log, *p.SetRoute, s.said) {
+				fmt.Println("Note:", note)
+			}
+		}
 		printChanges(cs)
 		if !*yes {
 			if err := confirm("Sign this as the second admin?"); err != nil {

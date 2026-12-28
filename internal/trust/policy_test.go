@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -83,6 +84,108 @@ func TestPolicyValidation(t *testing.T) {
 	}
 }
 
+// Several devices can lead to one network. They are tried in the order an
+// admin signed, and that order can be changed without taking the network away
+// from the rules that name it.
+func TestSeveralDevicesLeadToANetwork(t *testing.T) {
+	l, admin := newNet(t)
+	a, b, c := add(t, l, admin, "a", 1), add(t, l, admin, "b", 2), add(t, l, admin, "c", 3)
+	office := netip.MustParsePrefix("10.0.0.0/24")
+	set := func(r Route) Signed { return must[Signed](t)(l.SignSetRoute(admin, r)) }
+	ok := func(r Route) {
+		t.Helper()
+		if err := l.Append(set(r)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	routers := func(name string) []Key {
+		for _, r := range l.Routes() {
+			if r.Name == name {
+				return r.Routers()
+			}
+		}
+		return nil
+	}
+
+	refuse(t, l, set(Route{Name: "office", Prefix: office, Via: a, Also: []Key{a}}), "leads to a network once")
+	refuse(t, l, set(Route{Name: "office", Prefix: office, Via: a, Also: []Key{b, wgKey(9)}}), "does not exist")
+	refuse(t, l, set(Route{Name: "office", Prefix: office, Via: a, Also: []Key{b, c, wgKey(7), wgKey(8)}}), "at most 4")
+	refuse(t, l, set(Route{Name: "out", Prefix: Internet, Via: a, Also: []Key{b}}), "an exit has one device")
+
+	ok(Route{Name: "office", Prefix: office, Via: a, Also: []Key{b}})
+	if !slices.Equal(routers("office"), []Key{a, b}) {
+		t.Fatalf("routers: %v", routers("office"))
+	}
+	// A network inside it is led to by the same devices in the same order,
+	// so that a device sends both to the same one.
+	desk := netip.MustParsePrefix("10.0.0.9/32")
+	refuse(t, l, set(Route{Name: "desk", Prefix: desk, Via: a}), "other devices or in another order")
+	refuse(t, l, set(Route{Name: "desk", Prefix: desk, Via: b, Also: []Key{a}}), "other devices or in another order")
+	ok(Route{Name: "desk", Prefix: desk, Via: a, Also: []Key{b}})
+	// So when the devices of one change, those of the other change with it:
+	// also of a third that only overlaps the second.
+	wide := netip.MustParsePrefix("10.0.0.0/16")
+	ok(Route{Name: "site", Prefix: wide, Via: a, Also: []Key{b}})
+	ok(Route{Name: "lab", Prefix: netip.MustParsePrefix("10.0.7.0/24"), Via: a, Also: []Key{b}})
+	ok(Route{Name: "far", Prefix: netip.MustParsePrefix("10.9.0.0/24"), Via: c})
+	if got := l.MovesWith("desk"); !slices.Equal(got, []string{"lab", "office", "site"}) {
+		t.Fatalf("with desk move %v", got)
+	}
+	ok(Route{Name: "desk", Prefix: desk, Via: b, Also: []Key{a, c}})
+	for _, name := range []string{"desk", "office", "site", "lab"} {
+		if !slices.Equal(routers(name), []Key{b, a, c}) {
+			t.Fatalf("%s did not change with desk: %v", name, routers(name))
+		}
+	}
+	if !slices.Equal(routers("far"), []Key{c}) {
+		t.Fatalf("a network elsewhere changed: %v", routers("far"))
+	}
+	ok(Route{Name: "office", Prefix: office, Via: a, Also: []Key{b}})
+	for _, name := range []string{"desk", "site", "lab", "far"} {
+		if err := l.Append(must[Signed](t)(l.SignRemoveRoute(admin, name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The order is changed, a device is added, one is taken out.
+	ok(Route{Name: "office", Prefix: office, Via: b, Also: []Key{a}})
+	ok(Route{Name: "office", Prefix: office, Via: b, Also: []Key{a, c}})
+	ok(Route{Name: "office", Prefix: office, Via: c})
+	ok(Route{Name: "office", Prefix: office, Via: c, Also: []Key{a, b}})
+	refuse(t, l, set(Route{Name: "office", Prefix: office, Via: c, Also: []Key{a, b}}), "these devices already")
+	refuse(t, l, set(Route{Name: "office", Prefix: netip.MustParsePrefix("10.0.9.0/24"), Via: c}), "already a route")
+
+	// When a device is removed the next one moves up, and the network goes
+	// with the last.
+	for _, step := range []struct {
+		gone Key
+		left []Key
+	}{{c, []Key{a, b}}, {b, []Key{a}}, {a, nil}} {
+		if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, step.gone))); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(routers("office"), step.left) {
+			t.Fatalf("after a removal %v lead to it, want %v", routers("office"), step.left)
+		}
+	}
+}
+
+// A route with one device is written as it was before there could be more,
+// so a knock from before reads it; one with more is not, and such a knock
+// stops there, as it does at anything it does not know.
+func TestOneRouterIsWrittenAsBefore(t *testing.T) {
+	l, admin := newNet(t)
+	a, b := add(t, l, admin, "a", 1), add(t, l, admin, "b", 2)
+	one := must[Signed](t)(l.SignSetRoute(admin, Route{Name: "office", Prefix: netip.MustParsePrefix("10.0.0.0/24"), Via: a}))
+	if strings.Contains(string(one.Payload), "also") {
+		t.Fatalf("one router is written in a new way: %s", one.Payload)
+	}
+	two := must[Signed](t)(l.SignSetRoute(admin, Route{Name: "office", Prefix: netip.MustParsePrefix("10.0.0.0/24"), Via: a, Also: []Key{b}}))
+	if !strings.Contains(string(two.Payload), `"also":[`) {
+		t.Fatalf("the second router is not in what is signed: %s", two.Payload)
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	l, admin := newNet(t)
 	nas, web := add(t, l, admin, "nas", 1), add(t, l, admin, "web", 2)
@@ -108,8 +211,9 @@ func TestRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	refuse(t, l, set("other", "10.0.0.6/32", web), "another device")
+	refuse(t, l, set("other", "10.0.0.6/32", web), "other devices")
 	refuse(t, l, set("lab", "10.0.3.0/24", web), "already a route")
+	refuse(t, l, set("lab", "10.0.1.0/24", web), "these devices already")
 	_, req := join(t, l, "printer", 3)
 	refuse(t, l, must[Signed](t)(l.SignDevice(admin, req)), "taken by a route")
 	if err := l.Append(must[Signed](t)(l.SignRevokeDevice(admin, nas))); err != nil {

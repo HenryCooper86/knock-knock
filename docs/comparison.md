@@ -60,7 +60,7 @@ knock-knock stands on each:
 |---|---|
 | **Remote access:** policies by group | Done: rules by device, group, network or exit, with an end date and a switch |
 | **Zero trust and identity:** single sign-on, MFA, posture checks | Partly. Signing in names an owner; requirements cover the system, its version and the knock version. No MFA state, no device management or location checks |
-| **Sites and clouds:** routing peers with failover | Partly. A network behind one device, and exits. One device leads to a network; a second one does not take over |
+| **Sites and clouds:** routing peers with failover | Yes for networks: up to four devices lead to one network in a signed order, and each device moves to the next by itself within seconds. Not for exits, and no sharing of load |
 | **AI security:** a gateway to model providers with budgets | Not planned. A different product |
 | **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
 | **Logging:** Datadog, Elastic, Wazuh, generic HTTP | Done, and sent by a device that verified the events instead of by the server: those four, plus syslog and a file. Checked against stand-ins built from each service's documentation, not against the services |
@@ -79,7 +79,7 @@ without trusting the server.
 | 4 | **Posture checks**: OS version, client version, location, running processes, certificates | **Partly done.** A `require` line in the rules asks for a system, a least version of it and a least version of knock; each device signs what it runs and the others refuse one that falls short. It is the device's own word, and the docs say so. Not done: location, running processes, a certificate held in hardware. |
 | 5 | ~~DNS: split DNS for company domains~~ **Done:** `knock dns set`. Still missing: servers per group, custom records, systemd-resolved | Signed entries, so a server cannot swap the resolver. Device names stay in the hosts file. |
 | 6 | ~~Several admins with roles~~ **Done** (owner, manager, enroller). Still missing: service accounts and an API | An API is a second local program that holds a limited key, for example an enroller's. |
-| 7 | **Routes with failover** (several routers for one network) and **domain routes** | Several signed routes for one prefix with an order; devices pick the first router they can reach. |
+| 7 | ~~**Routes with failover** (several routers for one network)~~ **Done:** `knock route add office 192.168.1.0/24 nas bak`, `knock route through`, "Add a second" on the page. Still missing: **domain routes** | One signed route names its devices in an order; each device picks the first it can reach and that says it forwards. |
 | 8 | **SSH built in**, with access tied to policy, people mapped to local users, and port forwarding | Host keys in the signed log remove the trust-on-first-use prompt. No server-side recording. |
 | 9 | **Kernel WireGuard** on Linux | Already listed as a later optimization. |
 | 10 | **IPv6** inside the network and for routes | Address range in genesis is IPv4 only today. |
@@ -103,7 +103,7 @@ without trusting the server.
 | 28 | **An AI gateway** (models, usage limits, guardrails), an assistant, and an MCP server | A different product. Not planned. |
 | 29 | **A read-only role** (auditor), and one that may change networking only | A fourth role in the signed log that may sign nothing. Reading needs no key at all here: `knock dashboard` on a computer with a copy of the log could show everything and change nothing. |
 | 30 | **Notifications to a webhook or to Slack** (a device waits, a router is down) | **Done, as workflows:** a device tells a chat (Slack's webhook format), a web address or a mailbox when a device joins or leaves, is about to expire, knocks where it may not, when access or admins change, or when a server looks dishonest. The same workflow can prepare a change for an admin to sign. Built by dragging blocks in the dashboard, or `knock workflows`. Missing: "a device waits", which only the server claims, and Teams. Tested against stand-ins. The device tells, never the server. |
-| 31 | **Choosing among several routers** by an order, by direct before relayed, then by latency; and a router that keeps source addresses | Belongs with item 7. |
+| 31 | **Choosing among several routers:** ~~by an order~~ **done** with item 7. Still missing: direct before relayed, then by latency; and a router that keeps source addresses | The order is an admin's and is signed; a device does not reorder it by what it measures. |
 | 32 | **Turning managed DNS off** for a group or one device | A local flag, like blocking inbound in item 26. |
 | 33 | **Locked settings and enrolment through device management** (MDM) | Packaging, once there are releases (C). |
 | 34 | **A local API of the client** for other programs, and a client that needs no root | The status socket exists; it is not documented as an interface. Rootless: wireguard-go with a userspace network stack. |
@@ -187,7 +187,7 @@ members, the groups and the rules, every device checks it, and nothing has to be
 | **Refuse packets that claim a network address but came from elsewhere** | innernet (advice: strict reverse path filter, bind to the interface) | **Half done.** `knock doctor` says when a Linux computer does not check this, and how to make it. Not done: knock dropping such packets itself, and the same on macOS and Windows. |
 | **Turn a device off without removing it** | innernet | Already there: set its expiry to now, renew it later. It keeps its name, address and key. A switch for it in the Devices table would be a small addition. |
 | **Reconnect with no server** | Nebula (fixed addresses per host), innernet 1.7 (state kept for a start without the server) | Already there: devices keep each other's signed addresses and reconnect while the server is down. `--endpoint` names a fixed address. |
-| **Several routers for one network,** with failover and a share of the traffic each | Nebula (a list of gateways with weights) | **Not built** (rows 7 and 31). The next large piece. Several signed routes for one range; each device uses the first router it can reach. |
+| **Several routers for one network,** with failover and a share of the traffic each | Nebula (a list of gateways with weights) | **Built, without the shares.** One signed route names up to four devices in an order; each device asks them every two seconds whether they forward and uses the first that does. A share of the traffic each is not taken: hosts see the router's address, so one connection must stay with one router. |
 | **Any device may relay,** chosen by the operator | Nebula (`am_relay`) | **Not built.** Only servers relay today. A device that an admin signs as a relay would fit: the packets are encrypted end to end already, and a relay near the devices is faster than a server far away. |
 | **The authority's key in hardware** | Nebula (PKCS#11, and a key file locked with a passphrase) | Passphrase: done. Hardware: not built (idea c). |
 | **A range of addresses for each group,** so that other firewalls can go by it | innernet (its whole model) | **Not built.** A group could have a signed range that its new devices get their addresses from. |
@@ -199,7 +199,7 @@ members, the groups and the rules, every device checks it, and nothing has to be
 | **The server's interface reachable only through the tunnel** | innernet | **Not taken.** A device must reach the server before it has a tunnel, and our server is not trusted anyway: what it could do with its interface is listed in the design document. |
 | **Rules in a file on each host** | Nebula | **Not taken.** It is what makes a rule change mean pushing files. |
 
-What to build from this next, in order: several routers for one network with failover; a device
+What to build from this next, in order: ~~several routers for one network with failover~~ (done); a device
 as a relay; knock itself dropping packets that claim a network address from outside the tunnel;
 then the small ones (a switch to pause a device, which addresses a device offers, a rule for
 several groups at once, numbers for monitoring).
@@ -234,7 +234,7 @@ several groups at once, numbers for monitoring).
 7. ~~Policy tests (a), the recovery kit (b), `knock doctor` (h), sharing one device (i), rule templates (o).~~ Done.
 8. Version in the announcement, then the device list details (24, g).
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
-10. Route failover and the choice among routers (items 7 and 31), then exit failover (1). Then a
+10. ~~Route failover and the choice among routers (items 7 and 31)~~ Done. Then exit failover (1). Then a
     device as a relay; see "Nebula and innernet, looked at closely".
 11. A read-only role (29). ~~Notifications (30), as workflows that tell and prepare.~~ ~~Events to a log system (11, k).~~ Done.
 12. Windows client, then mobile (item 3).

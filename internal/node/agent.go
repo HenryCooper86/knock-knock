@@ -68,6 +68,7 @@ type Options struct {
 	noUDP         bool          // tests: start with UDP blocked
 	streamTick    time.Duration // tests: how often events are sent on
 	report        *trust.Report // tests: say this instead of what the device runs
+	mute          bool          // tests: answer no question about forwarding, as a knock from before them
 }
 
 type access struct{ in, out policy.Set }
@@ -80,6 +81,8 @@ type peer struct {
 	kicked    time.Time      // last handshake attempt
 	wait      time.Duration  // before the next one
 	nets      []netip.Prefix // networks reached through it
+	watched   bool           // it leads to a network that others lead to as well, so it is asked whether it forwards
+	lead      standing       // what it says, while watched
 }
 
 // Agent runs an enrolled device.
@@ -95,6 +98,7 @@ type Agent struct {
 	kick   chan struct{}
 	system chan struct{}
 
+	left    atomic.Bool // it told the others that it stops forwarding
 	routing atomic.Pointer[routing]
 	servers atomic.Pointer[[]trust.Server] // listed by an admin, or from the link
 
@@ -114,6 +118,10 @@ type Agent struct {
 	streams *stream.Runner
 	// flows runs this device's workflows on the same events.
 	flows *flow.Runner
+
+	// via is the device each network with several is reached through now,
+	// by the network's name.
+	via map[string]trust.Key
 
 	routeProblems map[string]string // by route name
 	exitProblem   string
@@ -139,7 +147,7 @@ func NewAgent(opt Options) (*Agent, error) {
 	if !ok {
 		return nil, ErrRevoked
 	}
-	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
+	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, via: map[string]trust.Key{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
 	a.routing.Store(&routing{})
 	a.streams = stream.NewRunner(string(opt.Dir), a)
 	a.flows = flow.NewRunner(string(opt.Dir), a)
@@ -174,6 +182,9 @@ func NewAgent(opt Options) (*Agent, error) {
 		OnChange: a.announceSoon, OnPath: func() { signal(a.kick) },
 	})
 	a.bind.DisableUDP(opt.noUDP)
+	if opt.mute {
+		a.bind.Mute()
+	}
 	// The filter refuses everything until reconcile gives it the rules.
 	a.filter = filter.New(opt.Tun, self.IP)
 	port := opt.Port
@@ -224,8 +235,20 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
+	// The paths outlive the rest by a moment, so that a device that leads
+	// to a network can still say through the relay that it stops.
+	paths, stopPaths := context.WithCancel(context.WithoutCancel(ctx))
+	pathsDone := make(chan struct{})
+	go func() { a.bind.Run(paths); close(pathsDone) }()
+	defer func() {
+		if a.left.Swap(false) {
+			time.Sleep(200 * time.Millisecond)
+		}
+		stopPaths()
+		<-pathsDone
+	}()
 	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop, a.clockLoop, a.watchLoop,
-		func(ctx context.Context) error { a.bind.Run(ctx); return nil }, func(ctx context.Context) error { a.streams.Run(ctx); return nil }, func(ctx context.Context) error { a.flows.Run(ctx); return nil }} {
+		func(ctx context.Context) error { a.streams.Run(ctx); return nil }, func(ctx context.Context) error { a.flows.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
 				cancel(err)
@@ -477,6 +500,7 @@ func (a *Agent) reconcile() error {
 			rules[d.IP] = filter.Peer{ID: d.Identity, Name: d.Name, In: now.in, Out: now.out, WasIn: was.in, WasOut: was.out}
 		}
 	}
+	a.repick(time.Now())
 	routes := a.routeAccess(self, stuck)
 	a.filter.Set(filter.Rules{Peers: rules, Routes: routes.rules})
 	defer signal(a.system)
@@ -525,6 +549,7 @@ func (a *Agent) reconcile() error {
 		}
 		slog.Info("peer connected by policy", "name", d.Name, "ip", d.IP)
 	}
+	a.watch(routes.watch, time.Now())
 	return errs
 }
 
@@ -566,7 +591,7 @@ func (a *Agent) unlink(p *peer) error {
 		return err
 	}
 	a.bind.RemovePeer(p.device.Identity)
-	p.linked = false
+	p.linked, p.watched = false, false
 	return nil
 }
 
@@ -709,6 +734,11 @@ func (a *Agent) kickLoop(ctx context.Context) error {
 				continue
 			}
 			st := a.bind.Status(id)
+			// One that this device waits to hear from is asked more often
+			// than WireGuard would try by itself.
+			if p.watched && p.lead.old && !p.lead.up && time.Since(p.kicked) > kickInterval {
+				p.wait = 0
+			}
 			if time.Since(stats[p.device.WireGuard].Handshake) < sessionLife {
 				p.wait = 0
 				// A new path is proven by traffic, so provide some.
@@ -725,6 +755,15 @@ func (a *Agent) kickLoop(ctx context.Context) error {
 			a.bind.Doubt(id)
 			if err := a.engine.kick(p.device.WireGuard); err != nil {
 				slog.Warn("starting handshake", "peer", p.device.Name, "err", err)
+			}
+		}
+		// Which device a network is reached through follows what they say.
+		now := time.Now()
+		a.listen(func(p *peer) bool { return now.Sub(stats[p.device.WireGuard].Handshake) < sessionLife }, now)
+		if a.repick(now) {
+			if err := a.reconcile(); err != nil {
+				a.dirty = true // the sync loop tries again
+				slog.Warn("cannot move a network to another device yet", "err", err)
 			}
 		}
 		a.mu.Unlock()

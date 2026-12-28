@@ -51,6 +51,8 @@ var Triggers = []struct {
 		func(e stream.Event) bool { return e.Kind == stream.Alarm && e.Severity != "info" }},
 	{"device_left", "A device stops answering", "A device that was connected to this one is not any more.", true,
 		func(e stream.Event) bool { return e.Kind == stream.Device && e.Action == "left" }},
+	{"network_moved", "A network moves to another device", "One of several devices that lead to a network stopped answering or came back, so this device now reaches the network through another.", false,
+		func(e stream.Event) bool { return e.Kind == stream.Device && e.Action == "network_moved" }},
 	{"device_connected", "A device connects", "A device connected to this one.", true,
 		func(e stream.Event) bool { return e.Kind == stream.Device && e.Action == "connected" }},
 }

@@ -171,7 +171,7 @@ func (d *dash) handler() http.Handler {
 		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "revoke-person": revokePerson, "groups": changeGroups, "expiry": changeExpiry,
 		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice, "qr": linkQR,
 		"workflows": d.workflowsHere, "workflows-save": d.saveWorkflows, "channel-add": d.addChannel, "workflow-do": d.workflowDo, "prepared-dismiss": dismissPrepared,
-		"route-add": routeAdd, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
+		"route-add": routeAdd, "route-through": routeThrough, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
 		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
@@ -331,6 +331,8 @@ type (
 		Prefix string `json:"prefix"`
 		Via    string `json:"via"`
 		Exit   bool   `json:"exit"` // internet traffic can leave through the device
+		// Also are more devices that lead to it, in the order they are tried.
+		Also []string `json:"also,omitempty"`
 	}
 	webDNS struct {
 		Domain  string   `json:"domain"`
@@ -447,6 +449,9 @@ func previewProposal(s *session, id string) (proposalPreview, trust.Proposal, er
 		v.Rules = policy.Format(p.Policy, s.log.Devices(), s.log.Routes())
 		// The second admin is the one whose signature makes it happen.
 		v.Notes = append(v.Notes, tooOld(p.Policy, s.log.Policy(), s.log.Devices(), s.said)...)
+	}
+	if p.SetRoute != nil {
+		v.Notes = append(v.Notes, routerNotes(s.log, *p.SetRoute, s.said)...)
 	}
 	v.ID = digest(p.ID, s.log.Head(), v)
 	return v, p, nil
@@ -575,8 +580,7 @@ func rewind(_ context.Context, s *session, body []byte) (any, error) {
 		out.Devices = append(out.Devices, webThen{x.Name, x.IP.String(), x.Groups, guestText(then, x.Guest), x.Expired(e.Time)})
 	}
 	for _, r := range then.Routes() {
-		via, _ := then.Device(r.Via)
-		out.Routes = append(out.Routes, webRoute{r.Name, formatPrefix(r.Prefix), via.Name, r.Exit()})
+		out.Routes = append(out.Routes, webRouteOf(then, r))
 	}
 	if len(out.Devices) <= gridMax {
 		out.Access = []webAccess{}
@@ -749,8 +753,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		out.Devices = append(out.Devices, w)
 	}
 	for _, r := range s.log.Routes() {
-		via, _ := s.log.Device(r.Via)
-		out.Routes = append(out.Routes, webRoute{r.Name, formatPrefix(r.Prefix), via.Name, r.Exit()})
+		out.Routes = append(out.Routes, webRouteOf(s.log, r))
 	}
 	for _, d := range s.log.DNS() {
 		w := webDNS{Domain: d.Domain}
@@ -838,7 +841,7 @@ func (d *dash) whoSoon(ctx context.Context, l *trust.Log, r api.JoinBody) func()
 
 func accessFrom(v policy.View, from trust.Device) (out []webAccess) {
 	for _, to := range v.Targets() {
-		if from.Identity == to.Identity || from.Identity == to.Route.Via {
+		if from.Identity == to.Identity || to.Route.Through(from.Identity) {
 			continue
 		}
 		if a := v.Open(from, to); !a.Empty() {
@@ -1158,11 +1161,22 @@ func cancelInvite(ctx context.Context, s *session, body []byte) (any, error) {
 	return struct{}{}, s.revokeInvite(ctx, in.ID)
 }
 
-// routePreview is what existing rules would do with a new route.
+// routePreview is what existing rules would do with a new route, or with
+// other devices leading to one.
 type routePreview struct {
 	ID      string      `json:"id"`
 	Rules   []string    `json:"rules"`
 	Changes []webChange `json:"changes"`
+	// Notes say what else to know first, such as devices that run a knock
+	// too old to read the change.
+	Notes []string `json:"notes,omitempty"`
+	// Through is the order the devices would be tried in.
+	Through []string `json:"through,omitempty"`
+}
+
+func webRouteOf(l *trust.Log, r trust.Route) webRoute {
+	names := routerNames(l, r)
+	return webRoute{Name: r.Name, Prefix: formatPrefix(r.Prefix), Via: names[0], Exit: r.Exit(), Also: names[1:]}
 }
 
 // routeAdd answers with the access that existing rules would give, and adds the
@@ -1170,7 +1184,10 @@ type routePreview struct {
 func routeAdd(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
 		Name, Prefix, Via string
-		Confirmed         string
+		// Also is the device to use when the first cannot be reached, if
+		// any. More are added from the network's own row.
+		Also      string
+		Confirmed string
 	}](body)
 	if err != nil {
 		return nil, err
@@ -1179,18 +1196,61 @@ func routeAdd(ctx context.Context, s *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	d, err := findDevice(s.log, in.Via)
+	devices := []string{in.Via}
+	if in.Also != "" {
+		devices = append(devices, in.Also)
+	}
+	r, err := through(s.log, trust.Route{Name: in.Name, Prefix: p}, devices)
 	if err != nil {
 		return nil, err
 	}
-	r := trust.Route{Name: in.Name, Prefix: p, Via: d.Identity}
+	if slices.ContainsFunc(s.log.Routes(), func(x trust.Route) bool { return x.Name == in.Name }) {
+		return nil, fmt.Errorf("there is already a network named %s", in.Name)
+	}
 	cs, err := s.routeGrants(r)
 	if err != nil {
 		return nil, err
 	}
-	now := routePreview{Rules: rulesNaming(s.log, in.Name), Changes: webChanges(cs)}
+	now := routePreview{Rules: rulesNaming(s.log, in.Name), Changes: webChanges(cs), Notes: routerNotes(s.log, r, s.said)}
 	now.ID = digest(r, now)
-	if len(now.Rules)+len(now.Changes) > 0 && now.ID != in.Confirmed {
+	if len(now.Rules)+len(now.Changes)+len(now.Notes) > 0 && now.ID != in.Confirmed {
+		return map[string]any{"confirm": now}, nil
+	}
+	return struct{}{}, s.addRoute(ctx, r)
+}
+
+// routeThrough changes which devices lead to a network, and their order. It
+// answers first with what that changes, and applies it only once the page
+// has confirmed exactly that.
+func routeThrough(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		Name      string
+		Devices   []string
+		Confirmed string
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(s.log.Routes(), func(x trust.Route) bool { return x.Name == in.Name })
+	switch {
+	case at < 0:
+		return nil, fmt.Errorf("there is no network named %s", in.Name)
+	case len(in.Devices) == 0:
+		return nil, errors.New("choose at least one device")
+	case s.log.Routes()[at].Exit():
+		return nil, errors.New("an exit has one device. For a second way out, add a second exit")
+	}
+	r, err := through(s.log, s.log.Routes()[at], in.Devices)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := s.routeGrants(r)
+	if err != nil {
+		return nil, err
+	}
+	now := routePreview{Rules: []string{}, Changes: webChanges(cs), Notes: routerNotes(s.log, r, s.said), Through: routerNames(s.log, r)}
+	now.ID = digest(r, now)
+	if now.ID != in.Confirmed {
 		return map[string]any{"confirm": now}, nil
 	}
 	return struct{}{}, s.addRoute(ctx, r)

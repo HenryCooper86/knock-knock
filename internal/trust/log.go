@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"maps"
 	"net/netip"
 	"slices"
 	"time"
@@ -471,7 +470,18 @@ func (l *Log) apply(c *change, now int64) error {
 			return errors.New("no such device")
 		}
 		delete(l.devices, *c.RevokeDevice)
-		maps.DeleteFunc(l.routes, func(_ string, r Route) bool { return r.Via == *c.RevokeDevice })
+		// A network goes with the last device that leads to it. While
+		// another does, that one moves up.
+		for name, r := range l.routes {
+			if !r.Through(*c.RevokeDevice) {
+				continue
+			}
+			if left, ok := r.without(*c.RevokeDevice); ok {
+				l.routes[name] = left
+			} else {
+				delete(l.routes, name)
+			}
+		}
 	case c.SetGroups != nil:
 		d, ok := l.devices[c.SetGroups.Device]
 		if !ok {
@@ -503,6 +513,11 @@ func (l *Log) apply(c *change, now int64) error {
 	case c.SetRoute != nil:
 		if err := l.checkRoute(*c.SetRoute); err != nil {
 			return err
+		}
+		for _, name := range l.MovesWith(c.SetRoute.Name) {
+			o := l.routes[name]
+			o.Via, o.Also = c.SetRoute.Via, slices.Clone(c.SetRoute.Also)
+			l.routes[name] = o
 		}
 		l.routes[c.SetRoute.Name] = *c.SetRoute
 	case c.RemoveRoute != nil:

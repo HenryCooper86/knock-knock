@@ -497,8 +497,9 @@ function map(tall = 480, world = state, then = null) {
     svg("title", {}, back ? `${a.from} → ${a.to}: ${a.allow}\n${a.to} → ${a.from}: ${pairs.get(a.to + "/" + a.from)}` : `${a.from} → ${a.to}: ${a.allow}`),
     svg("path", { class: "hit", d: line }), svg("path", { class: "line", d: line }), tip && svg("polygon", { class: "tip", points: tip })));
   }
-  // A network is tied to the device it is behind.
-  const ties = [...pos.values()].filter((t) => t.r && pos.get(t.via)?.d).map((t) => { const v = pos.get(t.via); return svg("path", { class: "tie", d: `M${v.x.toFixed(1)} ${v.y}L${t.x.toFixed(1)} ${t.y}` }); });
+  // A network is tied to the device it stands next to, and by a broken line
+  // to each other device that leads to it as well.
+  const ties = [...pos.values()].filter((t) => t.r).flatMap((t) => [t.via, ...(t.r.also ?? [])].filter((n) => pos.get(n)?.d).map((n, i) => { const v = pos.get(n); return svg("path", { class: i ? "tie spare" : "tie", d: `M${v.x.toFixed(1)} ${v.y}L${t.x.toFixed(1)} ${t.y}` }); }));
   // The card stands beside the device, on the side with more room.
   const card = svg("foreignObject", { class: "whobox", width: 240, height: 240 });
   const light = (name) => {
@@ -519,7 +520,7 @@ function map(tall = 480, world = state, then = null) {
     const ny = p.side ? 34 : p.r ? -39 : -26;
     return svg("g", then ? { class: `node ${look}${then.born.has(name) ? " born" : ""}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, onmouseenter: () => light(name), onmouseleave: () => light() }
       : { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
-        "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
+        "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${routers(p.r).join(", then ")}` : `${name}, ${status(p.d).text}. Show details.`,
         onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
     short !== name && svg("title", {}, name), svg("rect", { class: "plate", x: -17, y: -17, width: 34, height: 34, rx: 9 }),
     svg("g", { class: "glyph", transform: "translate(-9.600 -9.600) scale(.8)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : pictureOf(p.d))),
@@ -707,14 +708,14 @@ function accessView() {
     return [intro, tabs, none, card(null, form("access", show, h("div", { className: "row" }, choose("Device", "device", deviceOptions(), picked), h("button", { className: "main" }, "Show access"))), accessList)];
   }
   if (accessMode === "map") return [intro, tabs, none, cols(card(null, map(520)), about)];
-  const to = [...state.devices.map((d) => ({ name: d.name })), ...state.routes.map((r) => ({ name: r.name, via: r.via }))];
+  const to = [...state.devices.map((d) => ({ name: d.name })), ...state.routes.map((r) => ({ name: r.name, via: r.via, through: routers(r) }))];
   const open = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow]));
   return [intro, tabs, none, card(null, lede("Each row is a device, and each column is somewhere it might want to go. A filled cell is an open door."), h("div", { className: "scroll" }, h("table", { className: "doors" },
     h("thead", {}, h("tr", {}, h("td", { className: "self" }), to.map((t) => h("th", { scope: "col", className: t.via ? "net" : "" }, t.name)))),
     h("tbody", {}, state.devices.map((d) => h("tr", {}, h("th", { scope: "row" }, d.name), to.map((t) => {
       const allow = open.get(d.name + "/" + t.name);
       if (allow) return h("td", {}, h("button", { title: allow, "aria-label": `${d.name} can open ${allow} on ${t.name}. Show why.`, onclick: () => explain(d.name, t.name) }, h("span", {}, allow === "any" ? "everything" : allow)));
-      const self = d.name === t.name || t.via === d.name;
+      const self = d.name === t.name || t.through?.includes(d.name);
       return h("td", { className: self ? "self" : "shut", title: self ? "" : `${d.name} cannot open anything on ${t.name}` });
     })))))))];
 }
@@ -774,7 +775,7 @@ async function deviceDrawer(name) {
   const doors = (rows, other) => rows.length ? h("ul", { className: "doorlist" }, rows.map((a) => h("li", {}, h("button", { className: "link", onclick: () => explain(a.from, a.to) }, a[other]), h("span", {}, a.allow === "any" ? "everything" : a.allow)))) : h("p", { className: "quiet" }, "Nothing.");
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v)];
   const past = events.list.filter((e) => e.about === name);
-  const routes = state.routes.filter((r) => r.via === name);
+  const routes = state.routes.filter((r) => routers(r).includes(name));
   const dlg = ask(d.name, h("p", {}, dot(d)),
     d.unmet?.length > 0 && h("p", { className: "banner warn" }, `It opens nothing until it meets what the rules require. It must run ${d.unmet.join("; ")}. What may be opened on it stays as it is.`),
     d.guest && h("p", { className: "banner note" }, `A guest from outside. It may open ${d.guest}, and nothing else. No rule applies to it, and nothing here can open anything on it.`),
@@ -875,12 +876,14 @@ function addNetwork(v, button, confirmed = "") {
   const exit = v.prefix === "internet";
   return run(button, "route-add", { ...v, confirmed }, (r) => {
     if (r.confirm) {
-      sure(`Give access to ${v.name}?`, exit ? "Add exit" : "Add network", "main", (b) => addNetwork(v, b, r.confirm.id),
-        h("p", {}, "Existing rules already use this name and would apply at once:"), h("ol", {}, r.confirm.rules.map((t) => h("li", {}, h("code", {}, t)))), changes(r.confirm.changes));
+      const named = r.confirm.rules.length + r.confirm.changes.length > 0;
+      sure(named ? `Give access to ${v.name}?` : `Add ${v.name}?`, exit ? "Add exit" : "Add network", "main", (b) => addNetwork(v, b, r.confirm.id),
+        notes(r.confirm.notes),
+        named && [h("p", {}, "Existing rules already use this name and would apply at once:"), h("ol", {}, r.confirm.rules.map((t) => h("li", {}, h("code", {}, t)))), changes(r.confirm.changes)]);
       return "";
     }
     next(exit ? `${v.name} is an exit` : `Added ${v.name}`, lede("Two things are left. Until both are done, nobody can use it."),
-      steps([[`On ${v.via}, open knock and go to This computer`, exit ? "Tick that it carries other devices' internet traffic, and save. This is how that device agrees to it." : "Tick that it passes traffic on to a network behind it, and save. This is how that device agrees to it.", terminal(exit ? "sudo knock service install --exit-node" : "sudo knock service install --router")],
+      steps([[`On ${v.also ? `${v.via} and on ${v.also}` : v.via}, open knock and go to This computer`, exit ? "Tick that it carries other devices' internet traffic, and save. This is how that device agrees to it." : "Tick that it passes traffic on to a network behind it, and save. This is how that device agrees to it.", terminal(exit ? "sudo knock service install --exit-node" : "sudo knock service install --router")],
         ["Say who may use it", exit ? "A rule for it opens the internet only, not private networks." : "Like any door, it stays shut until a rule opens it."],
         exit && ["On each device that should use it", "Under This computer, choose this exit and save. Its internet traffic then leaves through it.", terminal("sudo knock service install --use-exit " + v.name)]]),
       actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ to: v.name }); } }, "Write the rule"), cancel("Later")));
@@ -892,8 +895,37 @@ function networkDialog() {
     form("network", (v, b) => addNetwork(v, b),
       field("Name", "name", { required: true, placeholder: "printer" }, "Rules and people use this name. Lower case, no spaces."),
       field("Its address, or the network's", "prefix", { required: true, placeholder: "192.168.1.20" }, "One address such as 192.168.1.20, or a range such as 192.168.1.0/24."),
-      choose("Through which device", "via", deviceOptions(), null, "The device that is on that network. It must run Linux."), problem(),
+      choose("Through which device", "via", deviceOptions(), null, "The device that is on that network. It must run Linux."),
+      state.devices.length > 1 && choose("If that one cannot be reached, through", "also", [["", "Nothing: one device is enough"], ...deviceOptions()], "", "A second device on the same network. Each device moves to it by itself, within seconds, and back when the first has returned."), problem(),
       actions(h("button", { className: "main" }, "Add network"), cancel())));
+}
+// What to know before a change, such as devices too old to read it.
+const notes = (list) => (list ?? []).map((t) => h("p", { className: "banner warn" }, t));
+const routers = (r) => [r.via, ...(r.also ?? [])];
+// Which devices lead to a network, and in which order they are tried.
+function routersDialog(r, confirmed = "", chosen = null) {
+  const most = 4, places = ["First", "If that one cannot be reached", "Then", "Then"];
+  const now = chosen ?? routers(r);
+  const send = (devices, button, id) => run(button, "route-through", { name: r.name, devices, confirmed: id }, (res) => {
+    if (res.confirm) {
+      sure(`Change which devices lead to ${r.name}?`, "Change", "main", (b) => send(devices, b, res.confirm.id),
+        h("p", {}, "Each device will try them in this order, and use the first that it can reach and that passes traffic on:"),
+        h("ol", {}, res.confirm.through.map((n) => h("li", {}, n))), notes(res.confirm.notes),
+        res.confirm.changes.length ? [h("p", {}, "This changes what the rules open:"), changes(res.confirm.changes)] : h("p", {}, "The rules stay as they are: whoever may use the network still may. A device that leads to it is on it, and reaches it without a rule."),
+        devices.some((n) => !routers(r).includes(n)) && h("p", { className: "quiet" }, `A device that is new here must agree: on it, open knock, go to This computer and tick that it passes traffic on to a network behind it.`));
+      return "";
+    }
+    return `${r.name} is now reached through ${devices.join(", then ")}.`;
+  });
+  ask(`Devices that lead to ${r.name}`, lede(`Several devices on the same network can each pass traffic on to ${r.prefix}. Every device that uses it picks the first one it can reach, and moves on by itself when that one stops answering.`),
+    form("routers", (v, b) => {
+      const devices = [...Array(most).keys()].map((i) => v["r" + i]).filter(Boolean);
+      if (new Set(devices).size !== devices.length) { b.form.querySelector(".alarm").textContent = "Each device can be chosen once."; return; }
+      return send(devices, b, "");
+    },
+      [...Array(Math.min(most, state.devices.length)).keys()].map((i) => choose(places[i], "r" + i, i ? [["", "Nobody"], ...deviceOptions()] : deviceOptions(), now[i] ?? "")),
+      h("p", { className: "quiet" }, "What is open through one device is cut when traffic moves to another, and has to be opened again."), problem(),
+      actions(h("button", { className: "main" }, "Review the change"), cancel())));
 }
 function exitDialog() {
   ask("Add an exit", lede("An exit lets other devices send their internet traffic through one device, for example from a café through the one at home. Websites then see the exit's address."),
@@ -913,7 +945,9 @@ function dnsDialog() {
 }
 function networksView() {
   const users = (name) => state.access ? state.access.filter((a) => a.to === name).length : null;
-  const rows = (list, lost) => list.map((r) => [h("strong", {}, r.name), r.exit ? "The internet" : h("span", { className: "num" }, r.prefix), h("button", { className: "link", onclick: () => deviceDrawer(r.via) }, r.via),
+  const rows = (list, lost) => list.map((r) => [h("strong", {}, r.name), r.exit ? "The internet" : h("span", { className: "num" }, r.prefix),
+    h("span", {}, routers(r).map((n, i) => [i ? h("span", { className: "quiet" }, ", then ") : null, h("button", { className: "link", onclick: () => deviceDrawer(n) }, n)]),
+      !r.exit && state.devices.length > 1 && [" ", h("button", { className: "small", onclick: () => routersDialog(r) }, r.also?.length ? "Change" : "Add a second")]),
     users(r.name) === null ? "–" : users(r.name) ? plural(users(r.name), "device") : h("button", { className: "link warnText", onclick: () => writeRule({ to: r.name }) }, "nobody yet: write a rule"),
     h("button", { className: "small remove", onclick: () => sure(`Remove ${r.name}?`, `Remove ${r.name}`, "remove", (b) => run(b, "route-remove", { name: r.name }, (c) => { showChanges(`Removed ${r.name}`, c); return `Removed ${r.name}.`; }),
       h("p", {}, `${lost(r)} Rules that name it apply again if you add something with this name.`)) }, "Remove")]);
@@ -923,7 +957,7 @@ function networksView() {
   return [head("Networks", "Reach things beyond your devices: a printer, an office, the internet through home, and names only your own servers know."),
     cols([
       panel("Networks behind a device", !need && add("Add a network", networkDialog), lede("For things that cannot run knock, such as a printer or an office network."),
-        nets.length ? table(["Name", "Address", "Through", "Who may use it", ""], rows(nets, (r) => `Devices can no longer reach ${r.prefix} through ${r.via}.`)) : need || h("p", { className: "quiet" }, "None yet.")),
+        nets.length ? table(["Name", "Address", "Through", "Who may use it", ""], rows(nets, (r) => `Devices can no longer reach ${r.prefix} through ${routers(r).join(" or ")}.`)) : need || h("p", { className: "quiet" }, "None yet.")),
       panel("Exits", !need && add("Add an exit", exitDialog), lede("Send a device's internet traffic through another one, for example from a café through home."),
         exits.length ? table(["Name", "Reaches", "Leaves at", "Who may use it", ""], rows(exits, (r) => `Devices that use ${r.name} lose their internet connection until they are started without it.`)) : need || h("p", { className: "quiet" }, "None yet.")),
       panel("DNS servers", add("Set DNS servers", dnsDialog), lede("Which servers turn names into addresses, for example the names of an office."),
@@ -978,7 +1012,7 @@ const parties = (text) => h("span", { className: "chips" }, text.split(",").map(
   if (x[0] === "@") { const in_ = state.devices.filter((d) => d.groups?.includes(x.slice(1))); return h("a", { className: "chip party", href: "#groups", title: in_.length ? in_.map((d) => d.name).join(", ") : "No device is in this group yet" }, icon("groups"), x.slice(1), h("span", { className: "count" }, String(in_.length))); }
   const d = state.devices.find((v) => v.name === x), r = state.routes.find((v) => v.name === x);
   if (d) return h("span", { className: "haswho" }, h("button", { className: "chip party", onclick: () => deviceDrawer(d.name) }, icon(pictureOf(d)), d.name), deviceCard(d));
-  return h("span", { className: "chip party" + (r ? " net" : ""), title: r ? (r.exit ? "The internet, through " + r.via : `${r.prefix}, through ${r.via}`) : "Nothing has this name" }, icon(r ? (r.exit ? "exit" : "networks") : "info"), x);
+  return h("span", { className: "chip party" + (r ? " net" : ""), title: r ? (r.exit ? "The internet, through " + r.via : `${r.prefix}, through ${routers(r).join(", then ")}`) : "Nothing has this name" }, icon(r ? (r.exit ? "exit" : "networks") : "info"), x);
 }));
 const arrow = (both) => svg("svg", { class: "dir", viewBox: "0 0 44 12", "aria-hidden": "true" }, svg("path", { d: both ? "M5 6H39M9 2L5 6l4 4M35 2l4 4-4 4" : "M4 6H40M36 2l4 4-4 4" }));
 

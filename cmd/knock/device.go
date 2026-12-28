@@ -305,6 +305,12 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 					state = x.Problem
 				}
 				fmt.Fprintf(r, "  %s\t%s\tthrough %s\t%s\n", x.Name, formatPrefix(x.Prefix), x.Via, state)
+				// With several devices that lead there, how each one stands.
+				for _, o := range x.Routers {
+					if !x.Serve && o.State != "" {
+						fmt.Fprintf(r, "  \t\t  %s\t%s\n", o.Name, o.State)
+					}
+				}
 			}
 			r.Flush()
 		}

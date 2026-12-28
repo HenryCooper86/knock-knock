@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,10 +37,14 @@ const (
 	stunEvery     = 20 * time.Second
 	stunLife      = 70 * time.Second
 	maxLearned    = 8
-	maxSources    = 4096            // addresses tracked for receipts
-	proofWait     = 3 * time.Second // data unconfirmed this long: also send via relay
-	proofFail     = 6 * time.Second // and this long: stop using the path
-	proofAnswers  = 4               // if it answered this many pings meanwhile
+	maxSources    = 4096             // addresses tracked for receipts
+	proofWait     = 3 * time.Second  // data unconfirmed this long: also send via relay
+	proofFail     = 6 * time.Second  // and this long: stop using the path
+	proofAnswers  = 4                // if it answered this many pings meanwhile
+	askEvery      = 2 * time.Second  // how often a watched peer is asked whether it forwards, while that matters
+	askIdle       = 20 * time.Second // and how often while nothing is sent through any of them
+	silentAfter   = 7 * time.Second  // no answer for this long: it cannot be reached
+	byeLife       = 30 * time.Second // a bye older than this says nothing any more
 	banFirst      = time.Minute
 	banMax        = 32 * time.Minute
 	maxCallGap    = 30 * time.Second
@@ -109,7 +114,27 @@ type peer struct {
 	lastCall  uint64    // newest call accepted, Unix milliseconds
 	callAt    time.Time // when we last answered one
 	callGap   time.Duration
+
+	watched  bool      // asked whether it forwards
+	watching time.Time // since when
+	asks     [4]txID   // the last questions, newest first
+	askedAt  time.Time // when the newest was sent
+	waiting  time.Time // when the oldest that it has not answered was sent
+	answered time.Time // when it last answered one of them
+	forwards bool      // what it answered
+	lastBye  uint64    // newest bye accepted, Unix milliseconds
+	left     bool      // the last thing heard was a bye
 }
+
+// Answer is what a watched peer says about leading to networks.
+type Answer int
+
+const (
+	Silent Answer = iota // it has not answered lately, by any path
+	Ready                // it forwards
+	Idle                 // it answers, and does not forward
+	Left                 // it said that it stops, and has said nothing since
+)
 
 // endpoint is WireGuard's unchanging handle for a peer.
 type endpoint struct{ p *peer }
@@ -140,7 +165,8 @@ type Bind struct {
 	relay *relay.Client
 	probe *ecdh.PrivateKey
 
-	noUDP atomic.Bool
+	noUDP    atomic.Bool
+	forwards atomic.Bool // what this device answers when asked
 
 	openMu  sync.Mutex
 	closed  chan struct{} // nil when not open
@@ -152,6 +178,10 @@ type Bind struct {
 	mapped  [2]mapping // IPv4, IPv6
 	stunOK  bool       // the last request was answered
 	cold    map[netip.Addr]*bucket
+
+	busy  bool // traffic went to a watched peer lately
+	eager bool // tests: ask as if traffic always did
+	mute  bool // tests: answer no question, as a knock from before them
 
 	recvMu sync.RWMutex
 	recv   map[netip.AddrPort]*received // sources that sent an authentic ping
@@ -180,6 +210,73 @@ func (b *Bind) DisableUDP(off bool) { b.noUDP.Store(off) }
 
 // RelayConnected reports whether the relay is available.
 func (b *Bind) RelayConnected() bool { return b.relay.Connected() }
+
+// Forwarding sets what this device answers a peer that asks whether it leads
+// to networks right now.
+func (b *Bind) Forwarding(on bool) { b.forwards.Store(on) }
+
+// Mute makes this device answer no question, as a knock from before there
+// were any. It is for tests.
+func (b *Bind) Mute() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.mute = true
+}
+
+// Leave tells every peer that this device stops forwarding now, and reports
+// whether there was anything to tell. It is a courtesy: a device that hears
+// nothing finds out by the silence.
+func (b *Bind) Leave() bool {
+	if !b.forwards.Swap(false) {
+		return false // it led nowhere, so nobody waits for it
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var id txID
+	binary.BigEndian.PutUint64(id[:], uint64(time.Now().UnixMilli()))
+	for _, p := range b.peers {
+		if p.seal == nil {
+			continue
+		}
+		pkt := p.seal.seal(bye, id, receipt{})
+		if r := p.route.Load(); r.direct != nil {
+			b.sendUDP(pkt, r.direct.ep)
+		}
+		b.relay.Send(p.id, pkt)
+	}
+	return true
+}
+
+// Watch starts or stops asking a peer whether it forwards. Asking shows
+// within seconds that it cannot be reached, by a direct path or the relay,
+// which WireGuard alone shows only after minutes.
+func (b *Bind) Watch(id trust.Key, on bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p := b.peers[id]; p != nil && p.watched != on {
+		p.watched, p.watching, p.asks, p.askedAt, p.waiting, p.answered, p.forwards, p.left = on, time.Now(), [4]txID{}, time.Time{}, time.Time{}, time.Time{}, false, false
+	}
+}
+
+// Asked returns what a watched peer last answered.
+func (b *Bind) Asked(id trust.Key) Answer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.peers[id]
+	switch {
+	case p == nil || !p.watched || p.answered.IsZero():
+		return Silent
+	// A question went unanswered for too long, or none was asked for
+	// longer than is ever left between two.
+	case !p.waiting.IsZero() && time.Since(p.waiting) > silentAfter, time.Since(p.answered) > askIdle+2*silentAfter:
+		return Silent
+	case p.left:
+		return Left
+	case p.forwards:
+		return Ready
+	}
+	return Idle
+}
 
 // AddPeer registers a peer and returns the endpoint string to give WireGuard.
 func (b *Bind) AddPeer(id trust.Key, ip netip.Addr) string {
@@ -384,6 +481,10 @@ func (b *Bind) Run(ctx context.Context) {
 			}
 			last = now.Round(0)
 			b.mu.Lock()
+			b.busy = b.eager
+			for _, p := range b.peers {
+				b.busy = b.busy || p.watched && now.UnixNano()-p.active.Load() < int64(activeFor)
+			}
 			for _, p := range b.peers {
 				b.tick(p, now)
 			}
@@ -415,6 +516,19 @@ func (b *Bind) tick(p *peer, now time.Time) {
 		return
 	}
 	active := now.UnixNano()-p.active.Load() < int64(activeFor)
+	if p.watched {
+		// While traffic goes to the network, while an answer is due, and
+		// for the first while, when devices are still being set up, a gap
+		// of seconds matters. Otherwise it is enough to know within the
+		// minute, and a phone need not wake for it every two seconds.
+		every := askIdle
+		if b.busy || now.Sub(p.watching) < activeFor || !p.waiting.IsZero() && now.Sub(p.waiting) <= silentAfter+askEvery {
+			every = askEvery
+		}
+		if now.Sub(p.askedAt) >= every-tickEvery/2 {
+			b.ask(p, now)
+		}
+	}
 	if c := p.best; c != nil && !c.silent.IsZero() && now.Sub(c.silent) > deadAfter {
 		slog.Info("direct path lost", "peer", p.ip, "addr", c.addr)
 		p.best, p.attempt, p.nextRound = nil, 0, time.Time{}
@@ -468,6 +582,29 @@ func (b *Bind) tick(p *peer, now time.Time) {
 	}
 	p.attempt++
 	p.nextRound = now.Add(gap)
+}
+
+// ask sends a watched peer the question, by every way its traffic would go.
+// Callers hold b.mu.
+func (b *Bind) ask(p *peer, now time.Time) {
+	var id txID
+	rand.Read(id[:])
+	copy(p.asks[1:], p.asks[:])
+	p.asks[0], p.askedAt = id, now
+	late := !p.waiting.IsZero()
+	if !late {
+		p.waiting = now
+	}
+	pkt := p.seal.seal(ask, id, receipt{})
+	r := p.route.Load()
+	if r.direct != nil {
+		b.sendUDP(pkt, r.direct.ep)
+	}
+	// Through the relay where there is no direct path, and as well once a
+	// question on the direct path went unanswered.
+	if r.direct == nil || late {
+		b.relay.Send(p.id, pkt)
+	}
 }
 
 // round probes every candidate. Callers hold b.mu.
@@ -544,6 +681,34 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort) {
 		if p.best == nil && since >= p.callGap && now.Sub(p.lastRound) > tickEvery {
 			p.callAt, p.callGap = now, min(max(2*p.callGap, tickEvery), maxCallGap)
 			b.round(p, now)
+		}
+	case typ == ask && b.mute:
+	case typ == ask:
+		// The answer goes back the way the question came, and to an address
+		// only if the peer is known to be there.
+		answer := idle
+		if b.forwards.Load() {
+			answer = ready
+		}
+		pkt := p.seal.seal(answer, id, receipt{})
+		if c := find(p.cands, from); from.IsValid() && c != nil && b.cfg.Allowed(from) {
+			b.sendUDP(pkt, c.ep)
+		} else {
+			b.relay.Send(p.id, pkt)
+		}
+	case typ == bye:
+		// Its time keeps a recorded one from being used again, or much later.
+		at := binary.BigEndian.Uint64(id[:])
+		if !p.watched || at <= p.lastBye || at > uint64(now.Add(trust.MaxClockSkew).UnixMilli()) || at < uint64(now.Add(-byeLife).UnixMilli()) {
+			break
+		}
+		// Answers still on their way were given before it left.
+		p.lastBye, p.asks, p.waiting, p.answered, p.forwards, p.left = at, [4]txID{}, time.Time{}, now, false, true
+	case typ == ready || typ == idle:
+		// Only an answer to a question of ours counts, so nothing that was
+		// recorded makes a device that is gone look as if it were there.
+		if p.watched && id != (txID{}) && slices.Contains(p.asks[:], id) {
+			p.answered, p.waiting, p.forwards, p.left = now, time.Time{}, typ == ready, false
 		}
 	case typ == ping && from.IsValid() && b.cfg.Allowed(from):
 		c := find(p.cands, from)

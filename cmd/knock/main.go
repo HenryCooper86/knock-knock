@@ -78,8 +78,12 @@ Access commands (nothing is allowed until a policy allows it):
   knock explain <from> <to> [service]        say what is allowed and which rule allows it
 
 Networks behind a device, such as an office or a printer:
-  knock route add <name> <address or network> <device> [--yes]
-                                             name it, so that policies can allow it
+  knock route add <name> <address or network> <device> [<device>...] [--yes]
+                                             name it, so that policies can allow it; with
+                                             several devices, each device that uses it
+                                             takes the first one it can reach
+  knock route through <name> <device> [<device>...] [--yes]
+                                             change which devices lead to it, and their order
   knock route remove <name>
   knock route list
 

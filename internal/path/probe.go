@@ -32,6 +32,15 @@ const (
 	// call is sent over the relay: "I am probing you now, probe me too". Its
 	// transaction ID is the time, so the relay cannot replay it.
 	call byte = 3
+	// ask goes to a device that leads to a network: "do you forward right
+	// now?". It is answered with ready or idle and the same transaction ID,
+	// by the way it came. A knock from before these answers nothing.
+	ask   byte = 4
+	ready byte = 5
+	idle  byte = 6
+	// bye is sent by a device that stops forwarding, to everyone, so that
+	// nobody has to wait for its silence. Like a call it carries the time.
+	bye byte = 7
 )
 
 type txID [12]byte
