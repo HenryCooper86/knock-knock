@@ -20,9 +20,11 @@ const (
 	// alone until it stays.
 	steadyFor = 10 * time.Second
 	// settleFor is how long a device must have answered before traffic
-	// moves to it when nothing better is known: at the start, and after
-	// this device was cut off from all of them. It gives the first in the
-	// order the time to answer as well, so that neither begins with a move.
+	// moves to it while one that would be used rather than it is only
+	// silent: at the start, and after this device was cut off from all of
+	// them. It gives that one the time to answer as well, so that neither
+	// begins with a move. One that said it stops, or that it does not
+	// forward, is not waited for.
 	settleFor = 3 * time.Second
 )
 
@@ -33,6 +35,12 @@ type standing struct {
 	answer path.Answer // what it last said, if it runs a knock that answers
 	spoke  bool        // it has answered since this device began to ask
 	old    bool        // it says it runs a knock from before the question and has never answered, so WireGuard is all there is to go by
+}
+
+// saidNo reports whether the device itself said that it does not lead to
+// the network now, which is more than not hearing from it.
+func (s standing) saidNo() bool {
+	return !s.up && (s.answer == path.Idle || s.answer == path.Left)
 }
 
 // choose returns which of the devices that lead to a network to send through.
@@ -53,11 +61,16 @@ func choose(routers []trust.Key, current trust.Key, of func(trust.Key) standing,
 		}
 	}
 	// None has answered for long. One that answers is better than one that
-	// does not, once the others have had a moment to answer too.
+	// does not, once those that would be used rather than it, the one in
+	// use and those before it in the order, have had a moment to answer
+	// too. Those that said no have answered.
+	wait := !current.IsZero() && !of(current).saidNo()
 	for _, k := range routers {
-		if s := of(k); s.up && now.Sub(s.since) >= settleFor {
+		s := of(k)
+		if s.up && (!wait || now.Sub(s.since) >= settleFor) {
 			return k
 		}
+		wait = wait || !s.up && !s.saidNo()
 	}
 	if !current.IsZero() {
 		return current
