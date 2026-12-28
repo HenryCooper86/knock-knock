@@ -109,15 +109,7 @@ func (d Dir) Save(name string, v any) error {
 
 // make creates the directory for its owner alone. One that is there already
 // is left as it is, if it is this program's to use.
-func (d Dir) make() error {
-	if _, err := os.Stat(string(d)); err == nil {
-		return owned(string(d))
-	}
-	if err := os.MkdirAll(string(d), 0o700); err != nil {
-		return err
-	}
-	return private(string(d))
-}
+func (d Dir) make() error { return mkdir(string(d)) }
 
 // Lock stops two processes creating keys in the same directory, where the
 // second would overwrite the first. The lock ends with unlock or the process.

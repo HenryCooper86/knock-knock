@@ -378,7 +378,7 @@ func TestConnectThisComputer(t *testing.T) {
 	}
 	n.must("here-connect", m{"name": "desk", "groups": []string{"family"}, "options": m{}}, nil)
 	c := <-ran
-	if c.link.Kind != link.Invite || c.mode != 0o600 || !slices.Contains(c.args, "desk") || c.args[0] != "service" || c.args[1] != "install" {
+	if c.link.Kind != link.Invite || !private(c.mode) || !slices.Contains(c.args, "desk") || c.args[0] != "service" || c.args[1] != "install" {
 		t.Fatalf("ran %+v", c)
 	}
 	if slices.ContainsFunc(c.args, func(a string) bool { return strings.Contains(a, "knock://") }) {

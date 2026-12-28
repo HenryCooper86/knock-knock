@@ -51,7 +51,7 @@ const (
 func elevate(ctx context.Context, _ string, self string, args []string) error {
 	// The answer comes back in a file. It is in a new folder that only this
 	// user can reach, and the other side makes the file anew.
-	dir, err := os.MkdirTemp("", "knock-")
+	dir, err := scratchDir("knock-")
 	if err != nil {
 		return err
 	}

@@ -78,7 +78,7 @@ func TestLogsCommand(t *testing.T) {
 	if d.Name != "http" || d.Secret != "TOKEN-1" || !d.History || !slices.Equal(d.Send, []string{stream.Change, stream.Alarm}) || d.Made.IsZero() {
 		t.Fatalf("saved %+v", d)
 	}
-	if fi, err := os.Stat(filepath.Join(string(dir), stream.File)); err != nil || fi.Mode().Perm() != 0o600 {
+	if fi, err := os.Stat(filepath.Join(string(dir), stream.File)); err != nil || !private(fi.Mode()) {
 		t.Fatalf("the file with the key: %v %v", fi, err)
 	}
 	mu.Lock()
@@ -193,7 +193,7 @@ func TestLogsFromTheDashboard(t *testing.T) {
 	n.must("logs-add", m{"kind": "datadog", "site": "datadoghq.eu", "send": []string{"change", "alarm"}, "history": true}, &out)
 	c := <-ran
 	want := []string{"logs", "add", "datadog", "--name=datadog", "--page", "--send=change,alarm", "--site=datadoghq.eu", "--history"}
-	if !slices.Equal(c.args[:len(c.args)-1], want) || c.key != "DD-KEY" || c.mode != 0o600 || !strings.Contains(c.why, "datadoghq.eu") {
+	if !slices.Equal(c.args[:len(c.args)-1], want) || c.key != "DD-KEY" || !private(c.mode) || !strings.Contains(c.why, "datadoghq.eu") {
 		t.Fatalf("ran %+v", c)
 	}
 	if strings.Contains(strings.Join(c.args, " ")+string(out), "DD-KEY") {

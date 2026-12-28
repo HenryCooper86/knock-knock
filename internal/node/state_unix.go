@@ -4,6 +4,7 @@ package node
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -14,8 +15,8 @@ var errLocked error = unix.EWOULDBLOCK
 
 func lockFile(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
 
-// private does nothing: the mode a directory is made with keeps others out.
-func private(string) error { return nil }
+// mkdir makes a directory for its owner alone.
+func mkdir(dir string) error { return os.MkdirAll(dir, 0o700) }
 
 // owned does nothing: only the administrator can make a directory where the
 // state is kept.
@@ -35,6 +36,16 @@ func syncDir(dir string) error {
 
 // openToAll lets every user connect to the socket at path.
 func openToAll(path string) error { return os.Chmod(path, 0o666) }
+
+// denied is never so here: everyone may connect, and the agent says who may
+// read.
+func denied(error) bool { return false }
+
+// resolvers are the DNS servers this computer asks.
+func resolvers() []netip.Addr {
+	b, _ := os.ReadFile("/etc/resolv.conf")
+	return nameservers(string(b))
+}
 
 // startWith is how a person starts knock on this system.
 const startWith = "'sudo knock up'"

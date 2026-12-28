@@ -272,6 +272,7 @@ func sendSyslog(ctx context.Context, d Dest, events []Event) error {
 		return fmt.Errorf("%s cannot be reached: %w", u.Host, err)
 	}
 	defer c.Close()
+	hearRefusals(c)
 	c.SetDeadline(time.Now().Add(20 * time.Second))
 	for _, e := range events {
 		line := syslogLine(d.Kind, e)

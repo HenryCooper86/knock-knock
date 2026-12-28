@@ -99,12 +99,22 @@ func Configure(name string, ip netip.Addr, prefix netip.Prefix) error {
 // what other devices send here, also what the rules allow. This program has
 // already refused everything the signed rules do not allow before a packet
 // reaches Windows, so the firewall lets in what arrives on this one adapter.
+//
+// A second rule lets UDP reach this program on the other adapters. That is
+// how another device's first packet arrives when this one has an open port,
+// or when the other's router gave it a new address. WireGuard answers
+// nothing to a sender it does not know.
 func openFirewall(name string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	script := `$ErrorActionPreference = 'Stop'
 Get-NetFirewallRule -Group 'knock-knock' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'knock-knock: what the signed rules allow' -Group 'knock-knock' -Direction Inbound -Action Allow -Profile Any -InterfaceAlias ` + quote(name) + ` | Out-Null
+New-NetFirewallRule -DisplayName 'knock-knock: connections from other devices' -Group 'knock-knock' -Direction Inbound -Action Allow -Profile Any -Protocol UDP -Program $env:KNOCK_PROGRAM | Out-Null
 `
-	if _, err := powershell(script); err != nil {
+	if _, err := pwsh.Run(context.Background(), script, "KNOCK_PROGRAM="+self); err != nil {
 		return fmt.Errorf("letting the Windows firewall accept what the rules allow on %s: %w", name, err)
 	}
 	return nil
@@ -267,3 +277,24 @@ func keepOwner(os.FileInfo, *os.File) error { return nil }
 // where it is. On Windows a file that another program has open cannot be
 // replaced, and the hosts file often is.
 func inPlace(error) bool { return true }
+
+// Resolvers are the DNS servers this computer asks, on every adapter but
+// knock's own.
+func Resolvers() []netip.Addr {
+	adapters, err := winipcfg.GetAdaptersAddresses(windows.AF_UNSPEC, winipcfg.GAAFlagSkipAnycast|winipcfg.GAAFlagSkipMulticast)
+	if err != nil {
+		return nil
+	}
+	var out []netip.Addr
+	for _, a := range adapters {
+		if a.FriendlyName() == DefaultName {
+			continue
+		}
+		for dns := a.FirstDNSServerAddress; dns != nil; dns = dns.Next {
+			if ip, ok := netip.AddrFromSlice(dns.Address.IP()); ok {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return out
+}

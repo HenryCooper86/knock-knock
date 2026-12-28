@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,7 @@ func Command(ctx context.Context, script string) *exec.Cmd {
 	exe := filepath.Join(System32(), "WindowsPowerShell", "v1.0", "powershell.exe")
 	script = "$ErrorActionPreference = 'Stop'\ntry {\n" + script + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n"
 	cmd := exec.CommandContext(ctx, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", encode(script))
+	cmd.Env = environment()
 	// Without this a console window flashes up when this program has none.
 	// Nothing here asks for a hidden window, which would also hide a window
 	// that a script shows.
@@ -42,13 +44,36 @@ func Command(ctx context.Context, script string) *exec.Cmd {
 	return cmd
 }
 
+// kept are the settings of Windows itself that a script may need. Everything
+// else in the environment stays behind: the user wrote it, a script may run
+// as an administrator, and some settings make PowerShell load code.
+var kept = []string{"SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME",
+	"USERDOMAIN", "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "ProgramFiles", "ProgramFiles(x86)",
+	"ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "COMPUTERNAME", "HOMEDRIVE",
+	"HOMEPATH", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"}
+
+// environment is what a script starts with: Windows' own settings, and
+// programs and PowerShell modules from the folders of Windows only.
+func environment() []string {
+	sys := System32()
+	shell := filepath.Join(sys, "WindowsPowerShell", "v1.0")
+	env := []string{
+		"Path=" + sys + ";" + filepath.Join(sys, "Wbem") + ";" + shell,
+		"PSModulePath=" + filepath.Join(shell, "Modules"),
+	}
+	for _, name := range kept {
+		if v, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+v)
+		}
+	}
+	return env
+}
+
 // Run runs script and returns what it printed. If it fails, the error is the
 // first line of what it said.
 func Run(ctx context.Context, script string, env ...string) (string, error) {
 	cmd := Command(ctx, script)
-	if len(env) > 0 {
-		cmd.Env = append(cmd.Environ(), env...)
-	}
+	cmd.Env = append(cmd.Env, env...)
 	var out, msg bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &msg
 	if err := cmd.Run(); err != nil {

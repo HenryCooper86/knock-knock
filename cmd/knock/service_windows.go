@@ -10,12 +10,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"knock-knock/internal/netif"
 	"knock-knock/internal/winacl"
 )
 
@@ -97,11 +100,11 @@ func rootOnly(path string) error {
 // only administrators can change, so that nothing short of one can change
 // what runs as the system.
 func (h serviceHost) place(self string) error {
-	if self == h.bin {
-		return nil
+	if strings.EqualFold(filepath.Clean(self), filepath.Clean(h.bin)) {
+		return nil // Windows does not tell capitals apart in a path
 	}
 	dir := filepath.Dir(h.bin)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := winacl.Mkdir(dir, winacl.Admins+winacl.Readers); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	if err := winacl.Ours(dir); err != nil {
@@ -124,27 +127,24 @@ func (h serviceHost) place(self string) error {
 	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
 		return err
 	}
-	// Windows lets go of a program that just stopped a moment later.
-	for range 40 {
+	// A program that runs cannot be written over, but it can be given
+	// another name: the dashboard may be running from this very file.
+	old := h.bin + ".old"
+	os.Remove(old)
+	for range 20 {
 		if err = os.Rename(out.Name(), h.bin); err == nil {
 			return nil
 		}
+		if os.Rename(h.bin, old) == nil {
+			continue
+		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return fmt.Errorf("replacing %s, which may still be running: %w", h.bin, err)
+	return fmt.Errorf("replacing %s: %w", h.bin, err)
 }
 
-func (h serviceHost) install(ctx context.Context, self string, o upOptions, check func(string) error) error {
+func (h serviceHost) install(ctx context.Context, self string, o upOptions, check func(string) error) (err error) {
 	if err := o.check(); err != nil {
-		return err
-	}
-	// One that is running holds the status socket, the network interface
-	// and its own file, which is about to be replaced.
-	h.stop(ctx)
-	if err := h.place(self); err != nil {
-		return err
-	}
-	if err := check(h.bin); err != nil {
 		return err
 	}
 	m, err := mgr.Connect()
@@ -159,24 +159,53 @@ func (h serviceHost) install(ctx context.Context, self string, o upOptions, chec
 		Description:  "This device's place in a private network.",
 		Dependencies: []string{"Nsi", "Tcpip"},
 	}
-	s, err := m.OpenService(h.name)
-	if err == nil {
+	s, oerr := m.OpenService(h.name)
+	if oerr == nil {
+		defer s.Close()
+		was, err := s.Config()
+		if err != nil {
+			return err
+		}
+		// One that is running holds the status socket and the network
+		// interface. While it is being replaced Windows must not start
+		// it either, as it would a moment after it failed.
+		off := was
+		off.StartType = mgr.StartDisabled
+		if err := s.UpdateConfig(off); err != nil {
+			return err
+		}
+		h.stop(ctx)
+		defer func() {
+			if err != nil {
+				// What was there runs again, as it was.
+				s.UpdateConfig(was)
+				s.Start()
+			}
+		}()
+	}
+	if err := h.place(self); err != nil {
+		return err
+	}
+	if err := check(h.bin); err != nil {
+		return err
+	}
+	if oerr == nil {
 		// CreateService writes the command the same way.
-		c, cerr := s.Config()
-		if cerr != nil {
-			s.Close()
-			return cerr
+		c, err := s.Config()
+		if err != nil {
+			return err
 		}
 		c.StartType, c.DisplayName, c.Description, c.Dependencies = want.StartType, want.DisplayName, want.Description, want.Dependencies
 		c.BinaryPathName = windows.ComposeCommandLine(append([]string{h.bin}, o.args()...))
 		if err := s.UpdateConfig(c); err != nil {
-			s.Close()
 			return err
 		}
-	} else if s, err = m.CreateService(h.name, h.bin, want, o.args()...); err != nil {
-		return err
+	} else {
+		if s, err = m.CreateService(h.name, h.bin, want, o.args()...); err != nil {
+			return err
+		}
+		defer s.Close()
 	}
-	defer s.Close()
 	// Start it again five seconds after it stops, however it stopped.
 	again := []mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 5 * time.Second}}
 	if err := s.SetRecoveryActions(again, 60); err != nil {
@@ -185,7 +214,10 @@ func (h serviceHost) install(ctx context.Context, self string, o upOptions, chec
 	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
 		return err
 	}
-	return s.Start()
+	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+		return err
+	}
+	return nil
 }
 
 // stop ends the service if it runs, and waits until it has. That it did not
@@ -221,7 +253,11 @@ func (h serviceHost) remove(ctx context.Context) error {
 	}
 	defer s.Close()
 	h.stop(ctx)
-	return s.Delete()
+	if err := s.Delete(); err != nil {
+		return err
+	}
+	// One that was stopped the hard way left its firewall and DNS rules.
+	return netif.Unconfigure()
 }
 
 // serviceLog is where the service writes what it says: Windows gives a
@@ -231,17 +267,43 @@ const serviceLog = "knock.log"
 // runService runs a command the way Windows wants a service to run: it says
 // when it has started, and stops when it is told to.
 func runService(name string, argv []string) error {
-	file := filepath.Join(string(stateDir()), serviceLog)
-	// One file from before is kept, and no more.
-	if fi, err := os.Stat(file); err == nil && fi.Size() > 4<<20 {
-		os.Rename(file, file+".old")
-	}
-	if f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-		defer f.Close()
-		os.Stdout, os.Stderr = f, f
-		log.SetOutput(f)
-	}
+	log.SetOutput(&logFile{name: filepath.Join(string(stateDir()), serviceLog)})
 	return svc.Run(theHost().name, &service{name: name, argv: argv})
+}
+
+// logFile is a file that starts again when it has grown large. The one from
+// before is kept, and no more.
+type logFile struct {
+	name string
+	mu   sync.Mutex
+	f    *os.File
+	size int64
+}
+
+const logLimit = 4 << 20
+
+func (l *logFile) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f != nil && l.size+int64(len(b)) > logLimit {
+		l.f.Close()
+		l.f = nil
+		os.Remove(l.name + ".old")
+		os.Rename(l.name, l.name+".old")
+	}
+	if l.f == nil {
+		f, err := os.OpenFile(l.name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return 0, err
+		}
+		l.f, l.size = f, 0
+		if fi, err := f.Stat(); err == nil {
+			l.size = fi.Size()
+		}
+	}
+	n, err := l.f.Write(b)
+	l.size += int64(n)
+	return n, err
 }
 
 type service struct {

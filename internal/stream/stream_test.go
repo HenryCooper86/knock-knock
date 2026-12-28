@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -327,7 +328,7 @@ func TestRunner(t *testing.T) {
 	if err := c.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, File)); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, File)); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("the keys are readable by others: %v", fi.Mode())
 	}
 	start := func() (*Runner, context.CancelFunc, chan struct{}) {

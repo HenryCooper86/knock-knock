@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,7 +66,7 @@ func TestSetHosts(t *testing.T) {
 	}
 	b, _ := os.ReadFile(real)
 	fi, _ := os.Stat(real)
-	if !strings.Contains(string(b), "nas.home.internal nas") || fi.Mode().Perm() != 0o640 {
+	if !strings.Contains(string(b), "nas.home.internal nas") || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640) {
 		t.Errorf("%s %s", fi.Mode(), b)
 	}
 	if err := SetHosts(link, nil); err != nil {

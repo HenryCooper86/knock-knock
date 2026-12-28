@@ -90,6 +90,6 @@ func osWindow(ctx context.Context, text, button string, hidden bool) (*exec.Cmd,
 	if hidden {
 		mode = "1"
 	}
-	cmd.Env = append(cmd.Environ(), "KNOCK_WINDOW_TEXT="+text, "KNOCK_WINDOW_BUTTON="+button, "KNOCK_WINDOW_HIDDEN="+mode)
+	cmd.Env = append(cmd.Env, "KNOCK_WINDOW_TEXT="+text, "KNOCK_WINDOW_BUTTON="+button, "KNOCK_WINDOW_HIDDEN="+mode)
 	return cmd, nil
 }

@@ -43,12 +43,23 @@ func TestRealAdapter(t *testing.T) {
 	for _, a := range addrs {
 		found = found || strings.HasPrefix(a.String(), ip.String()+"/16")
 	}
-	if !found || link.MTU != MTU {
-		t.Errorf("the adapter has %v and packet size %d", addrs, link.MTU)
+	if !found {
+		t.Errorf("the adapter has %v", addrs)
 	}
-	rules, err := powershell(`Get-NetFirewallRule -Group 'knock-knock' | Get-NetFirewallInterfaceFilter | ForEach-Object { $_.InterfaceAlias }`)
+	if size, err := powershell(`(Get-NetIPInterface -InterfaceAlias ` + quote(name) + ` -AddressFamily IPv4).NlMtu`); err != nil || strings.TrimSpace(size) != "1280" {
+		t.Errorf("the packet size is %q (%v)", size, err)
+	}
+	rules, err := powershell(`Get-NetFirewallRule -Group 'knock-knock' | Get-NetFirewallInterfaceFilter | Where-Object { $_.InterfaceAlias -ne 'Any' } | ForEach-Object { $_.InterfaceAlias }`)
 	if err != nil || strings.TrimSpace(rules) != name {
 		t.Errorf("the firewall lets in what arrives on %q, want %q (%v)", rules, name, err)
+	}
+
+	self, _ := os.Executable()
+	if got, err := powershell(`Get-NetFirewallRule -Group 'knock-knock' | Get-NetFirewallApplicationFilter | Where-Object { $_.Program -ne 'Any' } | ForEach-Object { $_.Program }`); err != nil || !strings.EqualFold(strings.TrimSpace(got), self) {
+		t.Errorf("the firewall lets UDP reach %q, want %q (%v)", got, self, err)
+	}
+	if len(Resolvers()) == 0 {
+		t.Error("this computer asks no DNS server at all")
 	}
 
 	sys := &System{Interface: name, Overlay: prefix}

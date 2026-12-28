@@ -655,7 +655,7 @@ func TestBrowserPageHidesTheAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(file)
-	if i, _ := os.Stat(file); i.Mode().Perm() != 0o600 || strings.Contains(string(b), "<script>") || !strings.Contains(string(b), "a=1&amp;b=") {
+	if i, _ := os.Stat(file); !private(i.Mode()) || strings.Contains(string(b), "<script>") || !strings.Contains(string(b), "a=1&amp;b=") {
 		t.Errorf("%v %s", i.Mode(), b)
 	}
 }
@@ -1016,7 +1016,7 @@ func TestRecoveryKit(t *testing.T) {
 	}
 	fi, err := os.Stat(s.Kit.File)
 	n.ok(err)
-	if fi.Mode().Perm() != 0o600 {
+	if !private(fi.Mode()) {
 		t.Errorf("the kit can be read by others: %v", fi.Mode())
 	}
 	b, err := os.ReadFile(s.Kit.File)

@@ -59,9 +59,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The server runs on Linux, and so do its tests.
       - name: Test
-        run: go test -timeout 15m ./...
+        run: go test -timeout 15m (go list ./... | Where-Object { $_ -notmatch '/internal/server$' })
       - name: A device and a service on Windows itself
+        if: ${{ !cancelled() }}
         run: test/e2e/windows.ps1
 
   containers:

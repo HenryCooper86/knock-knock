@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,10 @@ import (
 	"knock-knock/internal/pwsh"
 	"knock-knock/internal/winacl"
 )
+
+// private always holds on Windows, where a file has no mode: it is as
+// private as the folder it is in, which other tests look at.
+func private(os.FileMode) bool { return true }
 
 // noService is a computer where no knock service was installed.
 func noService(*testing.T) serviceHost {
@@ -105,6 +110,9 @@ func TestSecretFile(t *testing.T) {
 	if _, err := os.Stat(file); err == nil {
 		t.Error("the file with the key is still there")
 	}
+	if _, err := secretFrom(`\\somewhere.example\share\key`, false); err == nil || !strings.Contains(err.Error(), "disk of this computer") {
+		t.Errorf("asked another computer for a key: %v", err)
+	}
 	target := filepath.Join(dir, "not-yours")
 	if err := os.WriteFile(target, []byte("someone else's"), 0o600); err != nil {
 		t.Fatal(err)
@@ -133,27 +141,41 @@ func TestElevationRequest(t *testing.T) {
 	}
 }
 
-// Starting a device closes its folder to everyone but the administrators,
-// and opens the folder of the status socket to the user who enrolled it.
+// Starting a device opens the folder of the status socket to the user who
+// enrolled it, and to nobody else.
 func TestPrepareHost(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	t.Setenv("KNOCK_STATE_DIR", dir)
 	was := socketPath
 	socketPath = filepath.Join(dir, "run", "knock.sock")
 	t.Cleanup(func() { socketPath = was })
-	if _, err := setOperator("somebody"); err == nil {
+	if err := prepareHost(); err == nil || !strings.Contains(err.Error(), "not joined") {
+		t.Fatalf("on a computer that never joined: %v", err)
+	}
+	if err := stateDir().Save("identity.json", node.NewIdentity()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operatorID("somebody"); err == nil {
 		t.Error("took a user that Windows does not write that way")
 	}
-	if uid, err := setOperator(me()); err != nil || uid != -1 {
-		t.Fatalf("noting the user: %d %v", uid, err)
+	if uid, err := operatorID(me()); err != nil || uid != -1 {
+		t.Fatalf("checking the user: %d %v", uid, err)
 	}
-	if err := prepareHost(); err != nil {
+	if err := noteOperator(me()); err != nil {
 		t.Fatal(err)
+	}
+	for range 2 { // the second start finds the folders there
+		if err := closeState(); err != nil {
+			t.Fatal(err)
+		}
+		if err := prepareHost(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := winacl.Ours(filepath.Dir(socketPath)); err != nil {
 		t.Error(err)
 	}
-	// The socket works in that folder, and this user may ask.
+	// The socket works in that folder.
 	ln, err := node.ListenStatus(socketPath)
 	if err != nil {
 		t.Fatal(err)
@@ -162,5 +184,61 @@ func TestPrepareHost(t *testing.T) {
 	var who string
 	if err := stateDir().Load(fileOperator, &who); err != nil || who != me() {
 		t.Errorf("the user who may see the status: %q (%v)", who, err)
+	}
+	// A link in the place of the folder is refused, wherever it leads.
+	link := filepath.Join(t.TempDir(), "link")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, dir).CombinedOutput(); err != nil {
+		t.Fatalf("making a link: %v %s", err, out)
+	}
+	t.Setenv("KNOCK_STATE_DIR", link)
+	if err := closeState(); err == nil || !strings.Contains(err.Error(), "link") {
+		t.Errorf("used a link in place of the folder: %v", err)
+	}
+	if _, err := stateDir().LoadIdentity(); err == nil {
+		t.Error("read the keys through a link")
+	}
+}
+
+// The service's log starts again when it is large, and keeps one from before.
+func TestLogFile(t *testing.T) {
+	l := &logFile{name: filepath.Join(t.TempDir(), "knock.log")}
+	line := []byte(strings.Repeat("x", 1<<20))
+	for range 9 {
+		if _, err := l.Write(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.f.Close()
+	now, _ := os.Stat(l.name)
+	old, _ := os.Stat(l.name + ".old")
+	if now == nil || old == nil || now.Size() > logLimit || old.Size() > logLimit {
+		t.Fatalf("the log is %v and the one before %v", now, old)
+	}
+}
+
+// A folder for files that go to the administrator's side is this user's
+// alone, wherever the system keeps such folders.
+func TestScratchDir(t *testing.T) {
+	dir, err := scratchDir("knock-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "link"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := pwsh.Run(t.Context(), `$a = Get-Acl $env:KNOCK_TEST_DIR
+Write-Output ($a.AreAccessRulesProtected.ToString() + ' ' + (($a.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }) -join ','))`, "KNOCK_TEST_DIR="+dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected, who, _ := strings.Cut(out, " ")
+	for _, sid := range strings.Split(who, ",") {
+		if sid != "S-1-5-18" && sid != "S-1-5-32-544" && sid != me() {
+			t.Errorf("the folder lets in %s: %s", sid, out)
+		}
+	}
+	if protected != "True" {
+		t.Errorf("the folder takes permissions from the one around it: %s", out)
 	}
 }

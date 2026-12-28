@@ -60,7 +60,7 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if !trust.ValidName(*name) {
 			return errors.New("device names use a-z, 0-9 and hyphens, up to 63 characters; choose one with --name")
 		}
-		operator, err := setOperator(invoker())
+		operator, err := operatorID(invoker())
 		if err != nil {
 			operator = -1
 		}
@@ -72,6 +72,9 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 			fmt.Printf("Waiting for approval. This device's code is %s\nThe admin can enter it in the dashboard, or run: knock approve %[1]s\n\n", fp)
 		})
 		if err != nil {
+			return err
+		}
+		if err := noteOperator(invoker()); err != nil {
 			return err
 		}
 		fmt.Printf("Enrolled as %s (%s). Start it with: %sknock up\n", d.Name, d.IP, sudo)

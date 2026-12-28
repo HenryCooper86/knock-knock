@@ -59,7 +59,7 @@ try {
   $ip = (Get-NetIPAddress -InterfaceAlias knock -AddressFamily IPv4).IPAddress
   if ($ip -ne '100.80.0.1') { throw "FAILED: the adapter has $ip" }
   if (-not (Test-Connection 100.80.0.1 -Count 1 -Quiet)) { throw 'FAILED: this computer does not answer at its own address' }
-  if ((Rules) -ne 1) { throw "FAILED: $(Rules) firewall rules, want 1" }
+  if ((Rules) -ne 2) { throw "FAILED: $(Rules) firewall rules, want 2" }
   & $knock doctor
   Stop-Process -Id $up.Id -Force
   $up.WaitForExit()

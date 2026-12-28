@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -51,7 +52,21 @@ func needRoot(cmd string) error {
 	if !elevated() {
 		return fmt.Errorf("this changes system networking; open a terminal as administrator and run 'knock %s' there", cmd)
 	}
-	return nil
+	return closeState()
+}
+
+// closeState closes the folder with the device's keys, if there is one, to
+// everyone but the system and the administrators, whatever it let in before.
+// One that somebody else made, or a link in its place, is refused.
+func closeState() error {
+	dir := string(stateDir())
+	if _, err := os.Lstat(dir); err != nil {
+		return nil
+	}
+	if err := winacl.Ours(dir); err != nil {
+		return err
+	}
+	return winacl.Private(dir)
 }
 
 // me names the user this program runs as, in the form setOperator takes.
@@ -69,62 +84,90 @@ func invoker() string { return me() }
 // Windows writes a user.
 const fileOperator = "operator.json"
 
-// setOperator notes the user who may see this device's status. The device's
-// own record has room for a user id only, which Windows does not have, so the
-// user is kept beside it and nobody is named in the record.
-func setOperator(user string) (int, error) {
-	if user == "" {
-		return -1, nil
-	}
-	if !winacl.Valid(user) {
+// operatorID checks the user who may see this device's status. The device's
+// own record has room for a user id only, which Windows does not have, so
+// nobody is named in the record and noteOperator keeps the user beside it.
+func operatorID(user string) (int, error) {
+	if user != "" && !winacl.Valid(user) {
 		return -1, errors.New("--operator takes a user the way Windows writes one, such as S-1-5-21-…")
 	}
-	return -1, stateDir().Save(fileOperator, user)
+	return -1, nil
 }
 
-// prepareHost gets this computer ready for 'knock up': the folder with the
-// device's keys is closed to everyone but the system and the administrators,
-// and the folder of the status socket lets in the user who enrolled the
-// device besides.
+// noteOperator keeps the user who may see this device's status, once the
+// device has joined.
+func noteOperator(user string) error {
+	if user == "" || !winacl.Valid(user) {
+		return nil
+	}
+	return stateDir().Save(fileOperator, user)
+}
+
+// scratchDir makes a new folder for this user alone, for files that are
+// handed to the administrator's side. The folder for such things is not
+// private on every computer, and a file's mode means nothing here.
+func scratchDir(prefix string) (string, error) { return winacl.MkdirTemp(prefix) }
+
+// prepareHost gets this computer ready for 'knock up': the folder of the
+// status socket lets in the system, the administrators and the user who
+// enrolled the device, and nobody else. needRoot has closed the folder with
+// the keys already.
 func prepareHost() error {
-	dir := string(stateDir())
-	if _, err := os.Stat(dir); err != nil {
-		return nil // not joined yet, which the caller says better
+	if _, err := stateDir().LoadIdentity(); err != nil {
+		return errors.New("this computer has not joined a network yet; join with a link first ('knock join -', or Connect this computer in the dashboard)")
 	}
-	if err := winacl.Ours(dir); err != nil {
-		return err
-	}
-	if err := winacl.Set(dir, winacl.Admins); err != nil {
+	// The socket has one place, wherever the keys are.
+	home := filepath.Dir(filepath.Dir(socketPath))
+	if err := winacl.MkdirPrivate(home); err != nil {
 		return err
 	}
 	run := filepath.Dir(socketPath)
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		return err
-	}
-	if err := winacl.Ours(run); err != nil {
-		return err
-	}
 	who := winacl.Admins
 	var operator string
 	if stateDir().Load(fileOperator, &operator) == nil && winacl.Valid(operator) {
 		who += winacl.Use(operator)
 	}
+	if err := winacl.Mkdir(run, who); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err := winacl.Ours(run); err != nil {
+		return err
+	}
 	return winacl.Set(run, who)
 }
 
 // openSecret opens a file that a user made for the administrator to read. A
-// link put in its place is opened itself, and not what it leads to, and the
-// file may be deleted while it is open.
+// link put in its place is opened itself, and not what it leads to. The file
+// is on a disk of this computer: asking another computer for it would show
+// that computer who the administrator is.
 func openSecret(file string) (*os.File, error) {
+	vol := filepath.VolumeName(file)
+	if len(vol) != 2 || vol[1] != ':' || !filepath.IsAbs(file) {
+		return nil, errors.New("it is not on a disk of this computer")
+	}
+	root, err := windows.UTF16PtrFromString(vol + `\`)
+	if err != nil {
+		return nil, err
+	}
+	if kind := windows.GetDriveType(root); kind != windows.DRIVE_FIXED && kind != windows.DRIVE_REMOVABLE && kind != windows.DRIVE_RAMDISK {
+		return nil, errors.New("it is not on a disk of this computer")
+	}
 	p, err := windows.UTF16PtrFromString(file)
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.READ_CONTROL|windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: file, Err: err}
 	}
 	return os.NewFile(uintptr(h), file), nil
+}
+
+// removeSecret deletes the open file with a key in it: this very file, and
+// not whatever has its name by now.
+func removeSecret(f *os.File, _ string) {
+	gone := struct{ delete byte }{1}
+	windows.SetFileInformationByHandle(windows.Handle(f.Fd()), windows.FileDispositionInfo, (*byte)(unsafe.Pointer(&gone)), uint32(unsafe.Sizeof(gone)))
 }
 
 // foreign says whether a file is not one that a user made for this: a link,

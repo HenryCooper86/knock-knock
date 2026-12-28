@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"knock-knock/internal/link"
@@ -119,12 +118,11 @@ func serviceCommand(ctx context.Context, fset *flag.FlagSet) func([]string) erro
 // secret, which is why it comes in a file and not as an argument, where
 // every user of this computer could read it.
 func joinFrom(ctx context.Context, file, name, operator string, note string) error {
-	raw, err := os.ReadFile(file)
-	os.Remove(file)
+	raw, err := readOnce(file, false, "link")
 	if err != nil {
 		return err
 	}
-	l, err := link.Parse(strings.TrimSpace(string(raw)))
+	l, err := link.Parse(raw)
 	if err != nil {
 		return err
 	}
@@ -134,7 +132,7 @@ func joinFrom(ctx context.Context, file, name, operator string, note string) err
 	if !trust.ValidName(name) {
 		return errors.New("device names use a-z, 0-9 and hyphens, up to 63 characters")
 	}
-	uid, err := setOperator(operator)
+	uid, err := operatorID(operator)
 	if err != nil {
 		return err
 	}
@@ -156,6 +154,9 @@ func joinFrom(ctx context.Context, file, name, operator string, note string) err
 	// Someone who presses the button twice has not done anything wrong.
 	if errors.Is(err, node.ErrEnrolled) {
 		return nil
+	}
+	if err == nil {
+		return noteOperator(operator)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("no admin approved this device in 15 minutes; ask them, then try again")

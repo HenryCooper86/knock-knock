@@ -18,6 +18,11 @@ func TestSet(t *testing.T) {
 	if err != nil || !Valid(me) || Valid("somebody") || Valid("") {
 		t.Fatalf("this user is %q (%v)", me, err)
 	}
+	// Windows writes some users by a short name of two letters.
+	short := me
+	if sd, err := windows.SecurityDescriptorFromString("O:" + me); err == nil {
+		short = strings.TrimPrefix(sd.String(), "O:")
+	}
 	if err := Set(dir, Admins+Use(me)); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +43,7 @@ func TestSet(t *testing.T) {
 		text := sd.String()
 		for _, part := range strings.Split(strings.Trim(text[strings.Index(text, "(")+1:], ")"), ")(") {
 			f := strings.Split(part, ";")
-			if who := f[len(f)-1]; who != "SY" && who != "BA" && who != me {
+			if who := f[len(f)-1]; who != "SY" && who != "BA" && who != me && who != short {
 				t.Errorf("%s lets in %s: %s", p, who, text)
 			}
 		}
@@ -57,7 +62,7 @@ func TestSet(t *testing.T) {
 	if err := Private(own); err != nil {
 		t.Fatal(err)
 	}
-	if sd, err := windows.GetNamedSecurityInfo(own, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION); err != nil || !strings.Contains(sd.String(), ";"+me+")") {
+	if sd, err := windows.GetNamedSecurityInfo(own, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION); err != nil || (!strings.Contains(sd.String(), ";"+me+")") && !strings.Contains(sd.String(), ";"+short+")")) {
 		t.Errorf("a folder of this user's own no longer names them: %v %v", sd, err)
 	}
 	if err := Ours(filepath.Join(dir, "missing")); !os.IsNotExist(err) {

@@ -136,7 +136,8 @@ func swapFile(file string, data []byte) error {
 	if _, err := io.Copy(tmp, bytes.NewReader(data)); err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
+	// Closed first: Windows does not rename a file that is open.
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), file)

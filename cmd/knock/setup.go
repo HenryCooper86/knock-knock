@@ -368,7 +368,7 @@ func (d *dash) here(_ context.Context, _ *session, body []byte) (any, error) {
 			out.Finds = append(out.Finds, webFinding{f.OK, f.Text, f.Do})
 		}
 	} else if out.Service {
-		out.Problem = "knock is set to run on this computer, but it does not answer. " + strings.TrimPrefix(err.Error(), "knock is not running (start it with 'sudo knock up'): ")
+		out.Problem = "knock is set to run on this computer, but it does not answer. " + strings.TrimPrefix(err.Error(), node.NotRunning+": ")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -458,7 +458,7 @@ func (d *dash) connectHere(ctx context.Context, s *session, body []byte) (any, e
 			return nil, errors.New("this is not a link that adds a device")
 		}
 	}
-	scratch, err := os.MkdirTemp("", "knock-connect-")
+	scratch, err := scratchDir("knock-connect-")
 	if err != nil {
 		return nil, err
 	}

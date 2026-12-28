@@ -12,6 +12,9 @@ import (
 	"testing"
 )
 
+// private says whether a file with this mode is for its owner alone.
+func private(mode os.FileMode) bool { return mode.Perm()&0o077 == 0 }
+
 // noService is a computer where no knock service was installed.
 func noService(t *testing.T) serviceHost {
 	return serviceHost{unit: filepath.Join(t.TempDir(), "knock.service")}

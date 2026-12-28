@@ -39,9 +39,9 @@ func me() string { return strconv.Itoa(os.Getuid()) }
 // invoker names the user who started this program through sudo, if any.
 func invoker() string { return os.Getenv("SUDO_UID") }
 
-// setOperator turns the name of the user who may see this device's status
+// operatorID turns the name of the user who may see this device's status
 // into the user id that the device remembers, or -1 for nobody.
-func setOperator(user string) (int, error) {
+func operatorID(user string) (int, error) {
 	if user == "" {
 		return -1, nil
 	}
@@ -51,6 +51,16 @@ func setOperator(user string) (int, error) {
 	}
 	return uid, nil
 }
+
+// noteOperator does nothing: the device's own record holds the user id.
+func noteOperator(string) error { return nil }
+
+// scratchDir makes a new folder for this user alone, for files that are
+// handed to the administrator's side.
+func scratchDir(prefix string) (string, error) { return os.MkdirTemp("", prefix) }
+
+// removeSecret deletes the open file with a key in it.
+func removeSecret(_ *os.File, name string) { os.Remove(name) }
 
 // prepareHost gets this computer ready for 'knock up'. Only Windows needs it.
 func prepareHost() error { return nil }
