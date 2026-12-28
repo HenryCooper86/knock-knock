@@ -41,14 +41,28 @@ func adminCommand(ctx context.Context, fset *flag.FlagSet) func([]string) error 
 			return errors.New(adminUsage)
 		}
 		if args[0] == "new" {
-			return newAdmin(args[1])
+			key, file, err := newAdmin(args[1])
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Your new admin key is in %s\nBack it up somewhere safe.\n\nAsk an owner of the network to add it under Admins in their dashboard, or to run:\n\n    knock admin add %s <your name>\n\nCheck with them, by voice or in person, that the key they add is this one.\n", file, key)
+			return nil
 		}
 		if args[0] == "lock" || args[0] == "unlock" {
 			dir, err := adminDir()
 			if err != nil {
 				return err
 			}
-			return lockKey(dir, args[0] == "lock")
+			if err := lockKey(dir, args[0] == "lock", askPassphrase); err != nil {
+				return err
+			}
+			if args[0] == "unlock" {
+				fmt.Println("The admin key no longer needs a passphrase. Anyone who can read the file has the key.")
+				return nil
+			}
+			fmt.Println("The admin key now needs this passphrase for every change. There is no way to get it back if you forget it:")
+			fmt.Println("keep a recovery kit ('knock recovery-kit'). Copies of the key file made before now are not protected.")
+			return nil
 		}
 		groups, err := parseGroups(*groupList)
 		if err != nil {
@@ -121,38 +135,38 @@ func findAdmin(l *trust.Log, name string) (trust.Admin, error) {
 	return trust.Admin{}, fmt.Errorf("no admin is named %q; see 'knock admin list'", name)
 }
 
-// newAdmin makes a key on this computer. It can do nothing until an owner adds
-// it, and the private half never leaves this computer.
-func newAdmin(raw string) error {
+// newAdmin makes a key on this computer and returns its public half and the
+// file it is in. It can do nothing until an owner adds it, and the private
+// half never leaves this computer.
+func newAdmin(raw string) (trust.Key, string, error) {
+	none := trust.Key{}
 	l, err := link.Parse(raw)
 	if err != nil {
-		return err
+		return none, "", err
 	}
 	if l.Kind != link.Join {
-		return errors.New("this needs the link from 'knock link', which is not a secret")
+		return none, "", errors.New("this needs the link from 'knock link' or from Settings in the dashboard, which is not a secret")
 	}
 	dir, err := adminDir()
 	if err != nil {
-		return err
+		return none, "", err
 	}
 	unlock, err := dir.Lock()
 	if err != nil {
-		return err
+		return none, "", err
 	}
 	defer unlock()
 	var old adminState
 	if err := dir.Load(adminFile, &old); err == nil {
-		return fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to keep another one", dir)
+		return none, "", fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to keep another one", dir)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return none, "", err
 	}
 	key := trust.NewSigningKey()
 	if err := dir.Save(adminFile, adminState{Server: l.Servers[0].Addr, ServerKey: l.Servers[0].Key, Network: l.Network, Seed: key.Seed()}); err != nil {
-		return err
+		return none, "", err
 	}
-	fmt.Printf("Your new admin key is in %s\nBack it up somewhere safe.\n\nAsk an owner of the network to run:\n\n    knock admin add %s <your name>\n\nCheck with them, by voice or in person, that the key they add is this one.\n",
-		filepath.Join(string(dir), adminFile), trust.PublicKey(key))
-	return nil
+	return trust.PublicKey(key), filepath.Join(string(dir), adminFile), nil
 }
 
 func (s *session) me() trust.Admin {

@@ -40,7 +40,10 @@ Admin commands (run as yourself; the admin key stays on this computer):
                                              asks for the claim link the new server printed
   knock server remove <address>
 
-  knock dashboard [--port N] [--no-open]     manage all of this in your browser
+  knock dashboard [--port N] [--no-open]     do all of this in your browser, also what comes before a
+                                             network: create one, take one over, connect this computer.
+                                             A secret is asked for in a window of your system, or by
+                                             the program named in KNOCK_ASKPASS
   knock canvas [--port N] [--no-open]        draw the network, also before one exists: devices, groups
                                              and who may open what; then build it step by step
 
@@ -71,6 +74,7 @@ Access commands (nothing is allowed until a policy allows it):
                                              print rules to start from, with checks that keep them true
   knock policy check <file>                  show what would change, without changing it
   knock policy apply <file> [--yes]          show what would change, confirm, then apply
+                                             ('off' before a rule keeps it and shuts its door)
   knock explain <from> <to> [service]        say what is allowed and which rule allows it
 
 Networks behind a device, such as an office or a printer:
@@ -96,6 +100,9 @@ Device commands:
                                              --use-exit sends this device's internet traffic through an exit (Linux)
                                              --no-names leaves /etc/hosts alone
                                              --no-dns ignores the DNS servers the admins signed
+  sudo knock service install [--router] [--exit-node] [--use-exit NAME]
+                                             keep this device connected: start knock with the computer,
+                                             and again if it stops; 'sudo knock service remove' undoes it
   knock status [--json]
   knock doctor [device]                      say what keeps this device from the others, or from one
                                              of them, and what to do about it
@@ -112,7 +119,7 @@ var commands = map[string]command{
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
-	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor},
+	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
 }
 
 func main() {

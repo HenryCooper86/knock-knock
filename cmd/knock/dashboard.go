@@ -16,9 +16,12 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"knock-knock/internal/api"
@@ -45,33 +48,52 @@ func canvas(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 // notYet reports whether err only says that no network was made here so far.
 // Then there is nothing to manage, but a network can be planned.
 func notYet(err error) bool {
-	return errors.As(err, new(noNetwork)) || errors.Is(err, errUnfinished)
+	return errors.As(err, new(noNetwork)) || errors.As(err, new(notAdded)) || errors.Is(err, errUnfinished) || errors.As(err, new(unreachable))
 }
 
 func dashboardAt(ctx context.Context, fset *flag.FlagSet, start string) func([]string) error {
 	port := fset.Int("port", 0, "local port (default: any free one)")
 	noOpen := fset.Bool("no-open", false, "print the address instead of opening a browser")
+	idle := fset.Duration("idle", 0, "stop by itself when no page has asked for this long, as the shortcut does (default: never)")
 	return func([]string) error {
-		if s, err := open(ctx); notYet(err) {
-			fmt.Print("No network was created on this computer yet. The page opens on the canvas, where you can\ndraw one first and then build it step by step.\n\n")
-		} else if err != nil {
-			return err
-		} else {
-			s.client.Close()
-		}
+		// Whatever state this computer is in, the page says so and offers
+		// what to do about it. Nothing here needs the terminal again.
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
 		if err != nil {
 			return err
 		}
-		d := &dash{host: ln.Addr().String(), token: rand.Text(), start: start}
+		ctx, quit := context.WithCancel(ctx)
+		defer quit()
+		d := &dash{host: ln.Addr().String(), token: rand.Text(), start: start, ctx: ctx, stop: quit, terminal: askPassphrase}
+		// The passphrase of a locked key is asked for in a window, when the
+		// page first needs the key.
+		askPassphrase = d.askPhrase
 		srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 		stop := context.AfterFunc(ctx, func() { srv.Close() })
 		defer stop()
+		if *idle > 0 {
+			d.asked.Store(time.Now().UnixNano())
+			go func() {
+				for sleepFor(ctx, *idle/10) {
+					if time.Since(time.Unix(0, d.asked.Load())) > *idle {
+						quit()
+					}
+				}
+			}()
+		}
 		url := fmt.Sprintf("http://%s/#%s", d.host, d.token)
-		fmt.Printf("Dashboard: %s\nOpen this address yourself if no page appears. Anyone who has it can manage the network while this runs.\nPress Ctrl+C to stop.\n", url)
+		// One that a shortcut started has nobody reading what it prints, and
+		// what it prints may be kept in a log that others can read.
+		if *idle == 0 || *noOpen {
+			fmt.Printf("Dashboard: %s\nOpen this address yourself if no page appears. Anyone who has it can manage the network while this runs.\nPress Ctrl+C to stop.\n", url)
+		}
 		if !*noOpen {
 			dir, err := adminDir()
 			if err != nil {
+				return err
+			}
+			// On a computer that has no network yet, the folder is new too.
+			if err := os.MkdirAll(string(dir), 0o700); err != nil {
 				return err
 			}
 			remove, err := showPage(string(dir), url, -1)
@@ -92,8 +114,25 @@ type dash struct {
 	token string
 	start string // the section a new page opens on
 
+	ctx      context.Context // ends with the dashboard
+	stop     func()
+	terminal func(prompt string) (string, error) // asks where no window can
+	held     atomic.Bool                         // someone closed the passphrase window
+	asked    atomic.Int64                        // when a page last asked for anything
+
 	mu       sync.Mutex     // also held to read or write the plan
 	verifier *oidc.Verifier // keeps the provider's keys
+	trying   connecting     // connecting this computer
+}
+
+// sleepFor waits, and reports whether ctx is still going.
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // provider returns the verifier for the network's current settings.
@@ -113,8 +152,11 @@ func (d *dash) handler() http.Handler {
 	web, _ := fs.Sub(webFiles, "web")
 	mux.Handle("GET /", http.FileServerFS(web))
 	for path, a := range map[string]action{
-		"state": d.state, "access": deviceAccess, "explain": explainAccess, "activity": activity,
-		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "groups": changeGroups, "expiry": changeExpiry,
+		"network-create": startNetwork, "network-recover": takeOver, "admin-new": becomeAdmin, "admin-forget": forgetKey, "unlock": d.unlock, "quit": d.quit, "shortcut": makeShortcut,
+		"here": d.here, "here-connect": d.connectHere, "here-run": d.runHere,
+		"server-add": addServerHere, "server-remove": removeServerHere, "sign-in": setSignIn, "key-lock": lockHere,
+		"state": d.state, "access": deviceAccess, "explain": explainAccess, "activity": activity, "rewind": rewind,
+		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "revoke-person": revokePerson, "groups": changeGroups, "expiry": changeExpiry,
 		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice,
 		"route-add": routeAdd, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
@@ -122,9 +164,7 @@ func (d *dash) handler() http.Handler {
 		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
 		"groups-check": checkGroupChange, "plan": d.planGet, "plan-save": d.planSave, "plan-try": planTry,
 	} {
-		// What the canvas needs works before there is a network.
-		planning := slices.Contains([]string{"state", "plan", "plan-save", "plan-try"}, path)
-		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, a, planning) })
+		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, path, a) })
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Checking Host stops other websites from reaching the dashboard by
@@ -144,9 +184,16 @@ func (d *dash) handler() http.Handler {
 	})
 }
 
-// serve runs a for the page. With planning, a also runs while no network was
-// made on this computer, and then gets no session.
-func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action, planning bool) {
+// What the canvas needs works before there is a network, and so does
+// connecting this computer. These get no session then.
+var beforeNetwork = []string{"state", "plan", "plan-save", "plan-try", "here-connect"}
+
+// These never open the admin key: they are for a computer that has none, or
+// they look after the dashboard itself.
+var withoutKey = []string{"network-create", "network-recover", "admin-new", "admin-forget", "unlock", "quit", "shortcut", "here", "here-run"}
+
+// serve runs a for the page.
+func (d *dash) serve(w http.ResponseWriter, r *http.Request, path string, a action) {
 	reply := func(status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -156,25 +203,54 @@ func (d *dash) serve(w http.ResponseWriter, r *http.Request, a action, planning 
 	// programs on this computer.
 	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if subtle.ConstantTimeCompare([]byte(got), []byte(d.token)) != 1 {
-		reply(http.StatusUnauthorized, map[string]string{"error": "This page is out of date. Open the address shown where 'knock dashboard' is running."})
+		reply(http.StatusUnauthorized, map[string]string{"error": "This page is out of date. Open knock again, or the address shown where 'knock dashboard' is running."})
 		return
 	}
+	d.asked.Store(time.Now().UnixNano())
 	var body json.RawMessage
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&body); err != nil {
 		reply(http.StatusBadRequest, map[string]string{"error": "malformed request"})
 		return
 	}
-	s, err := open(r.Context())
-	if planning && notYet(err) {
-		s, err = nil, nil
+	var s *session
+	var err error
+	if !slices.Contains(withoutKey, path) {
+		s, err = open(r.Context())
+	}
+	// The key is locked, and whoever sits here has not opened it. Three
+	// wrong tries count as that too, or the window would come back at once.
+	locked := func(err error) bool {
+		if errors.Is(err, errPhrase) {
+			d.held.Store(true)
+		}
+		if errors.Is(err, errLocked) || errors.Is(err, errPhrase) {
+			reply(http.StatusLocked, map[string]any{"error": err.Error(), "locked": true})
+			return true
+		}
+		return false
+	}
+	if locked(err) {
+		return
+	}
+	var cause error
+	if slices.Contains(beforeNetwork, path) && notYet(err) {
+		cause, err = err, nil
 	}
 	if err == nil {
 		if s != nil {
 			defer s.client.Close()
 		}
 		var out any
-		if out, err = a(r.Context(), s, body); err == nil {
+		if path == "state" && s == nil {
+			out, err = d.planning(cause)
+		} else {
+			out, err = a(r.Context(), s, body)
+		}
+		if err == nil {
 			reply(http.StatusOK, out)
+			return
+		}
+		if path == "unlock" && locked(err) {
 			return
 		}
 		// Not a failure, but not what was asked for either: the page must not
@@ -340,6 +416,7 @@ type proposalPreview struct {
 	By      string      `json:"by"`
 	Rules   string      `json:"rules,omitempty"` // the whole new rules, if it replaces them
 	Changes []webChange `json:"changes"`
+	Notes   []string    `json:"notes"`
 }
 
 func previewProposal(s *session, id string) (proposalPreview, trust.Proposal, error) {
@@ -352,9 +429,11 @@ func previewProposal(s *session, id string) (proposalPreview, trust.Proposal, er
 		return proposalPreview{}, p, err
 	}
 	by, _ := s.log.Admin(p.By)
-	v := proposalPreview{Text: s.log.Describe(p), By: by.Name, Changes: webChanges(cs)}
+	v := proposalPreview{Text: s.log.Describe(p), By: by.Name, Changes: webChanges(cs), Notes: []string{}}
 	if p.Policy != nil {
 		v.Rules = policy.Format(p.Policy, s.log.Devices(), s.log.Routes())
+		// The second admin is the one whose signature makes it happen.
+		v.Notes = append(v.Notes, tooOld(p.Policy, s.log.Policy(), s.log.Devices(), s.said)...)
 	}
 	v.ID = digest(p.ID, s.log.Head(), v)
 	return v, p, nil
@@ -430,6 +509,71 @@ func activity(_ context.Context, s *session, _ []byte) (any, error) {
 	return out, nil
 }
 
+// webPast is the network as it was right after one of its changes.
+type webPast struct {
+	Seq     int         `json:"seq"`
+	Time    time.Time   `json:"time"`
+	Text    string      `json:"text"`
+	By      string      `json:"by"`
+	Rules   int         `json:"rules"`
+	Devices []webThen   `json:"devices"`
+	Routes  []webRoute  `json:"routes"`
+	Access  []webAccess `json:"access"` // null if there were too many devices
+}
+
+// webThen is a device as the log knew it then. Whether it was online is not
+// in the log, so nobody can say.
+type webThen struct {
+	Name    string   `json:"name"`
+	IP      string   `json:"ip"`
+	Groups  []string `json:"groups"`
+	Guest   string   `json:"guest,omitempty"`
+	Expired bool     `json:"expired"`
+}
+
+// rewind shows who could open what right after a change, by replaying the
+// signed log up to it. It is the rules alone: what devices said they ran
+// that day is not kept, so requirements are left out.
+func rewind(_ context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct{ Seq int }](body)
+	if err != nil {
+		return nil, err
+	}
+	all := s.log.Since(0)
+	if in.Seq < 0 || in.Seq >= len(all) {
+		return nil, errors.New("there is no such change")
+	}
+	then, err := trust.Load(s.Network, all[:in.Seq+1])
+	if err != nil {
+		return nil, err
+	}
+	events, err := trust.History(s.Network, all[:in.Seq+1])
+	if err != nil {
+		return nil, err
+	}
+	e := events[len(events)-1]
+	out := webPast{Seq: e.Seq, Time: e.Time, Text: e.Text, By: e.By, Devices: []webThen{}, Routes: []webRoute{}}
+	if p := then.Policy(); p != nil {
+		out.Rules = len(p.Rules)
+	}
+	v := policy.ViewOf(then)
+	v.At = e.Time
+	for _, x := range then.Devices() {
+		out.Devices = append(out.Devices, webThen{x.Name, x.IP.String(), x.Groups, guestText(then, x.Guest), x.Expired(e.Time)})
+	}
+	for _, r := range then.Routes() {
+		via, _ := then.Device(r.Via)
+		out.Routes = append(out.Routes, webRoute{r.Name, formatPrefix(r.Prefix), via.Name, r.Exit()})
+	}
+	if len(out.Devices) <= gridMax {
+		out.Access = []webAccess{}
+		for _, from := range then.Devices() {
+			out.Access = append(out.Access, accessFrom(v, from)...)
+		}
+	}
+	return out, nil
+}
+
 // onlineFor is a little over the time between two announcements.
 const onlineFor = 150 * time.Second
 
@@ -443,6 +587,14 @@ type webState struct {
 	Planning bool   `json:"planning"`
 	Problem  string `json:"problem,omitempty"`
 	Start    string `json:"start"` // the section a new page opens on
+	// Unknown is this computer's admin key while no owner has added it to
+	// the network: the public half, to pass on.
+	Unknown string `json:"unknown,omitempty"`
+	// Stops says that the page can end the dashboard, and Shortcut where
+	// a shortcut that starts it would go, if this system can have one.
+	Stops    bool   `json:"stops"`
+	Shortcut string `json:"shortcut,omitempty"`
+	KeyFile  string `json:"key_file"` // where this computer's admin key is
 
 	Network   string            `json:"network"`
 	ID        string            `json:"id"`      // of the network: the hash of its first entry
@@ -472,17 +624,29 @@ type webState struct {
 	Access    []webAccess       `json:"access"` // null if there are too many devices
 }
 
-// planning is the state of a network that exists only as a drawing.
-func (d *dash) planning() (any, error) {
-	out := webState{Planning: true, Start: "canvas", Me: webAdmin{Name: "you", Role: "owner", Groups: []string{}}, Admins: []webAdmin{}, TwoPerson: []string{}, Kinds: trust.Kinds, Proposals: []webProposal{},
+// planning is the state of a network that exists only as a drawing. cause is
+// why there is none to manage.
+func (d *dash) planning(cause error) (any, error) {
+	out := webState{Planning: true, Start: "start", Stops: d.stop != nil, Shortcut: shortcutPath(), Me: webAdmin{Name: "you", Role: "owner", Groups: []string{}}, Admins: []webAdmin{}, TwoPerson: []string{}, Kinds: trust.Kinds, Proposals: []webProposal{},
 		Servers: []webServer{}, Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example, Checks: []webCheck{}, Templates: policy.Templates, Access: []webAccess{}}
 	dir, err := adminDir()
 	if err != nil {
 		return nil, err
 	}
-	// A key without a network: 'knock create' was interrupted.
-	if dir.Load(adminFile, new(adminState)) == nil {
-		out.Problem = errUnfinished.Error()
+	if d.start == "canvas" {
+		out.Start = "canvas"
+	}
+	var late notAdded
+	var away unreachable
+	switch {
+	case errors.As(cause, &late):
+		out.Unknown = late.key.String()
+	case errors.As(cause, &away):
+		// A key without a network, and nobody to ask what became of it.
+		out.Problem = fmt.Sprintf("This computer has an admin key for a network that was never finished, and its server at %s does not answer. Check the address and that TCP port is open, then start the network again with the same claim link. Or start over below.", away.addr)
+	case errors.Is(cause, errUnfinished):
+		// A key without a network: creating one was interrupted.
+		out.Problem = "Creating the network did not finish. Do it again with the same claim link."
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -493,9 +657,10 @@ func (d *dash) planning() (any, error) {
 
 func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	if s == nil {
-		return d.planning()
+		return d.planning(nil)
 	}
 	out := webState{
+		Stops: d.stop != nil, Shortcut: shortcutPath(), KeyFile: filepath.Join(string(s.dir), adminFile),
 		Start: d.start, Network: s.log.Name(), ID: s.Network.String(), Admin: trust.PublicKey(s.key).String(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
 		Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
@@ -609,7 +774,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		out.Waiting[i].Email, out.Waiting[i].Problem = answer()
 	}
 	slices.SortFunc(out.Waiting, func(a, b webWaiting) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID)) })
-	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks)+len(p.Needs) > 0 {
+	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Off)+len(p.Checks)+len(p.Needs) > 0 {
 		out.Rules, out.Policy = len(p.Rules), policy.Format(p, s.log.Devices(), s.log.Routes())
 	}
 	out.Checks, out.Templates = webChecks(policy.Checks(withInvites(policy.ViewOf(s.log), s.log))), policy.Templates
@@ -659,7 +824,7 @@ func (d *dash) whoSoon(ctx context.Context, l *trust.Log, r api.JoinBody) func()
 }
 
 func accessFrom(v policy.View, from trust.Device) (out []webAccess) {
-	for _, to := range policy.Targets(v.Devices, v.Routes) {
+	for _, to := range v.Targets() {
 		if from.Identity == to.Identity || from.Identity == to.Route.Via {
 			continue
 		}
@@ -781,6 +946,72 @@ func (d *dash) approvePerson(ctx context.Context, s *session, body []byte) (any,
 		return map[string]string{"name": x.Name, "ip": x.IP.String()}, err
 	}
 	return nil, errors.New("this device is no longer waiting, or asks for something else now; look again")
+}
+
+// revokePerson removes every device one person signed in with, when that
+// person leaves. The page names the devices it showed, and nothing is removed
+// unless those are exactly the ones the person has now.
+func revokePerson(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		Owner string
+		IDs   []trust.Key `json:"ids"`
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	if in.Owner == "" {
+		return nil, errors.New("say whose devices to remove")
+	}
+	var theirs []trust.Device
+	for _, x := range s.log.Devices() {
+		if x.Owner == in.Owner {
+			theirs = append(theirs, x)
+		}
+	}
+	same := len(theirs) == len(in.IDs)
+	for _, x := range theirs {
+		same = same && slices.Contains(in.IDs, x.Identity)
+	}
+	if len(theirs) == 0 {
+		return nil, fmt.Errorf("%s has no devices here", in.Owner)
+	}
+	if !same {
+		return nil, fmt.Errorf("the devices of %s have changed since the page showed them: look again", in.Owner)
+	}
+	// Where removing a device takes two admins, each removal is proposed. One
+	// that already waits is not proposed again, and none is left out: someone
+	// who is told "it is proposed" must be able to rely on that for all of them.
+	waits := map[trust.Key]bool{}
+	for _, p := range s.log.Proposals() {
+		if p.RevokeDevice != nil && !p.Expired(time.Now()) && s.log.NeedsTwo(p.Kind()) {
+			waits[*p.RevokeDevice] = true
+		}
+	}
+	before := s.viewOf(s.log)
+	var proposed *waiting
+	for i, x := range theirs {
+		if waits[x.Identity] {
+			continue
+		}
+		err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignRevokeDevice(s.key, x.Identity) })
+		if w := new(waiting); errors.As(err, &w) {
+			proposed = w
+			continue
+		}
+		if err != nil {
+			if i > 0 {
+				return nil, fmt.Errorf("stopped at %s, device %d of %d, so look at what is left: %w", x.Name, i+1, len(theirs), err)
+			}
+			return nil, err
+		}
+	}
+	if proposed != nil {
+		return nil, proposed
+	}
+	if len(waits) > 0 {
+		return nil, fmt.Errorf("removing the devices of %s is proposed already and waits for a second admin, under Admins", in.Owner)
+	}
+	return webChanges(policy.Diff(before, s.viewOf(s.log))), nil
 }
 
 func revokeDevice(ctx context.Context, s *session, body []byte) (any, error) {
@@ -1068,6 +1299,26 @@ func webChecks(rs []policy.Result) []webCheck {
 	return out
 }
 
+// tooOld warns before a change that older programs could not read: the
+// devices that said they run one, and, the first time, the servers, which do
+// not say what they run.
+func tooOld(p, now *trust.Policy, devices []trust.Device, said map[trust.Key]trust.Report) (notes []string) {
+	if len(p.Off) == 0 {
+		return nil
+	}
+	if now == nil || len(now.Off) == 0 {
+		notes = append(notes, fmt.Sprintf("A rule that is turned off needs knock %s or newer on every server and device. Update the servers first: an older one refuses this change.", policy.OffSince))
+	}
+	if old := policy.TooOld(p, devices, said); len(old) > 0 {
+		runs := "run"
+		if len(old) == 1 {
+			runs = "runs"
+		}
+		notes = append(notes, fmt.Sprintf("%s %s an older knock. Until it is updated it will not take this change or any after it, and keeps the rules it has now. To be safe, delete the rule instead of turning it off.", strings.Join(old, ", "), runs))
+	}
+	return
+}
+
 func preview(s *session, text string) (policyPreview, trust.Policy, error) {
 	p, notes, err := policy.Parse(text, s.log.Devices(), s.log.Routes())
 	if err != nil {
@@ -1077,6 +1328,7 @@ func preview(s *session, text string) (policyPreview, trust.Policy, error) {
 	after := before
 	after.Policy = &p
 	v := policyPreview{Notes: append([]string{}, notes...), Changes: webChanges(policy.Diff(before, after)), Checks: webChecks(policy.Checks(withInvites(after, s.log))), Unfit: []webUnfit{}}
+	v.Notes = append(v.Notes, tooOld(&p, before.Policy, after.Devices, s.said)...)
 	for _, d := range after.Devices {
 		if u := policy.Unmet(&p, d, s.said[d.Identity]); len(u) > 0 {
 			v.Unfit = append(v.Unfit, webUnfit{d.Name, u})

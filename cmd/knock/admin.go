@@ -31,6 +31,19 @@ const (
 	adminLog  = "log.json"
 )
 
+// unreachable means that this computer holds a key for a network it has no
+// log of, and that the server it would ask does not answer: creating the
+// network, or being added to it, did not finish, and nobody can say which.
+type unreachable struct {
+	addr string
+	err  error
+}
+
+func (u unreachable) Error() string {
+	return fmt.Sprintf("the server at %s does not answer (%v), and this computer's admin key has no network yet", u.addr, u.err)
+}
+func (u unreachable) Unwrap() error { return u.err }
+
 var errUnfinished = errors.New("'knock create' did not finish; run it again with the same claim link")
 
 type adminState struct {
@@ -95,6 +108,14 @@ func (e noNetwork) Error() string {
 	return fmt.Sprintf("no admin key in %s; run this on the computer where you ran 'knock create'", e.dir)
 }
 
+// notAdded means that this computer made an admin key that no owner has
+// added to the network so far.
+type notAdded struct{ key trust.Key }
+
+func (e notAdded) Error() string {
+	return fmt.Sprintf("the network does not know this computer's admin key yet. Ask an owner to add it under Admins in their dashboard, or to run:\n\n    knock admin add %s <your name>", e.key)
+}
+
 // open loads the admin key and brings the log up to date.
 func open(ctx context.Context) (*session, error) {
 	dir, err := adminDir()
@@ -134,7 +155,10 @@ func open(ctx context.Context) (*session, error) {
 			return nil, errors.New("the servers no longer accept this computer's admin key; an owner may have removed it")
 		}
 		if s.log == nil && api.IsStatus(err, 403) {
-			return nil, fmt.Errorf("the network does not know this computer's admin key yet. Ask an owner to run:\n\n    knock admin add %s <your name>", trust.PublicKey(s.key))
+			return nil, notAdded{trust.PublicKey(s.key)}
+		}
+		if e := new(api.Error); s.log == nil && !errors.As(err, &e) && ctx.Err() == nil {
+			return nil, unreachable{s.Server, err}
 		}
 		return nil, err
 	}
@@ -284,103 +308,133 @@ func (s *session) link(kind string, secret trust.Key) link.Link {
 	return l
 }
 
+// created is what making a network left on this computer.
+type created struct {
+	Name    string `json:"name"`
+	Range   string `json:"range"`
+	KeyFile string `json:"key_file"`
+	Kit     string `json:"kit,omitempty"` // where the recovery kit is, if one was made
+}
+
 func create(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 	name := fset.String("name", "home", "network name")
-	cidr := fset.String("range", "100.80.0.0/16", "IPv4 range for device addresses; must not overlap your other networks")
+	cidr := fset.String("range", defaultRange, "IPv4 range for device addresses; must not overlap your other networks")
 	noKit := fset.Bool("no-recovery-kit", false, "do not make a second owner key to keep offline")
 	return func(args []string) error {
 		raw, err := readSecret(args[0])
 		if err != nil {
 			return err
 		}
-		l, err := link.Parse(raw)
+		c, err := createNetwork(ctx, raw, *name, *cidr, !*noKit)
 		if err != nil {
 			return err
 		}
-		if l.Kind != link.Claim {
-			return errors.New("this is not a claim link; the server prints one when it first starts")
-		}
-		prefix, err := netip.ParsePrefix(*cidr)
-		if err != nil {
-			return err
-		}
-		dir, err := adminDir()
-		if err != nil {
-			return err
-		}
-		unlock, err := dir.Lock()
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		// Never overwrite an admin key that might control a network. Reuse one
-		// from an interrupted create only if the server says it is unclaimed.
-		var old adminState
-		if err := dir.Load(adminFile, &old); err == nil {
-			if old.Sealed != nil || len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Servers[0].Key {
-				return fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to manage another network", dir)
-			}
-			if _, err := open(ctx); err == nil {
-				return errors.New("you have already created this network")
-			} else if !errors.Is(err, errUnfinished) {
-				return err
-			}
-			// The server says that nobody claimed it, so a kit from the
-			// earlier try belongs to a network that was never made.
-			if err := os.Remove(filepath.Join(string(dir), kitFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		key := trust.NewSigningKey()
-		if old.Seed != nil {
-			key = ed25519.NewKeyFromSeed(old.Seed)
-		}
-		// The second key is an owner from the first entry on, so it can do
-		// everything the first can, also change the servers.
-		var spare ed25519.PrivateKey
-		var more []trust.Key
-		if !*noKit {
-			spare = trust.NewSigningKey()
-			more = []trust.Key{trust.PublicKey(spare)}
-		}
-		log, err := trust.Create(key, *name, prefix.Masked(), more...)
-		if err != nil {
-			return err
-		}
-		s := &session{adminState: adminState{Server: l.Servers[0].Addr, ServerKey: l.Servers[0].Key, Network: log.ID(), Seed: key.Seed()}, dir: dir, key: key, log: log}
-		kit := ""
-		if spare != nil {
-			s.Recovery = more[0]
-			// Before the claim: a network whose spare key was never written
-			// down would have an owner nobody holds.
-			if kit, err = writeKit(dir, link.Link{Kind: link.Recover, Servers: l.Servers, Network: log.ID(), Secret: trust.Key(spare.Seed())}, log.Name(), "founder-2", true); err != nil {
-				return err
-			}
-		}
-		if s.client, err = api.NewClient(key, l.Servers...); err != nil {
-			return err
-		}
-		// Save the key first: losing it after the claim would lose the network.
-		if err := dir.Save(adminFile, s.adminState); err != nil {
-			return err
-		}
-		if err := s.client.Claim(ctx, l.Secret, log.Since(0)[0]); err != nil {
-			return err
-		}
-		if err := dir.Save(adminLog, log.Since(0)); err != nil {
-			return err
-		}
-		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\n", log.Name(), log.Prefix(), filepath.Join(string(dir), adminFile))
-		if kit != "" {
-			fmt.Printf("\nYour recovery kit is in %s\nIt holds a second owner key, for the day this computer is lost or stolen.\nPrint it or move it to a USB stick, keep that somewhere safe, and delete the\nfile from this computer. Anyone who has it controls the network.\n", kit)
+		fmt.Printf("Created network %q (%s).\n\nYour admin key is in %s\n", c.Name, c.Range, c.KeyFile)
+		if c.Kit != "" {
+			fmt.Printf("\nYour recovery kit is in %s\nIt holds a second owner key, for the day this computer is lost or stolen.\nPrint it or move it to a USB stick, keep that somewhere safe, and delete the\nfile from this computer. Anyone who has it controls the network.\n", c.Kit)
 		} else {
 			fmt.Println("Back it up somewhere safe. Without it, nobody can add or remove devices.")
 		}
 		fmt.Print("\nNext: run 'knock invite' and use the link on a device. Devices cannot reach\neach other until you apply a policy; see 'knock policy show'.\n")
 		return nil
 	}
+}
+
+const defaultRange = "100.80.0.0/16"
+
+// createNetwork claims the server that raw, a claim link, is for, and makes
+// this computer the network's first admin.
+func createNetwork(ctx context.Context, raw, name, cidr string, withKit bool) (created, error) {
+	none := created{}
+	l, err := link.Parse(raw)
+	if err != nil {
+		return none, err
+	}
+	if l.Kind != link.Claim {
+		return none, errors.New("this is not a claim link; the server prints one when it first starts")
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return none, err
+	}
+	dir, err := adminDir()
+	if err != nil {
+		return none, err
+	}
+	unlock, err := dir.Lock()
+	if err != nil {
+		return none, err
+	}
+	defer unlock()
+	// Never overwrite an admin key that might control a network. Reuse one
+	// from an interrupted create only if the server says it is unclaimed.
+	var old adminState
+	if err := dir.Load(adminFile, &old); err == nil {
+		if old.Sealed != nil || len(old.Seed) != ed25519.SeedSize || old.ServerKey != l.Servers[0].Key {
+			return none, fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to manage another network", dir)
+		}
+		// The same server under another address: the first try may have
+		// failed because the address was wrong or its port was shut.
+		if old.Server != l.Servers[0].Addr {
+			old.Server = l.Servers[0].Addr
+			if err := dir.Save(adminFile, old); err != nil {
+				return none, err
+			}
+		}
+		if _, err := open(ctx); err == nil {
+			return none, errors.New("you have already created this network")
+		} else if !errors.Is(err, errUnfinished) {
+			return none, err
+		}
+		// The server says that nobody claimed it, so a kit from the
+		// earlier try belongs to a network that was never made.
+		if err := os.Remove(filepath.Join(string(dir), kitFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return none, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return none, err
+	}
+	key := trust.NewSigningKey()
+	if old.Seed != nil {
+		key = ed25519.NewKeyFromSeed(old.Seed)
+	}
+	// The second key is an owner from the first entry on, so it can do
+	// everything the first can, also change the servers.
+	var spare ed25519.PrivateKey
+	var more []trust.Key
+	if withKit {
+		spare = trust.NewSigningKey()
+		more = []trust.Key{trust.PublicKey(spare)}
+	}
+	log, err := trust.Create(key, name, prefix.Masked(), more...)
+	if err != nil {
+		return none, err
+	}
+	s := &session{adminState: adminState{Server: l.Servers[0].Addr, ServerKey: l.Servers[0].Key, Network: log.ID(), Seed: key.Seed()}, dir: dir, key: key, log: log}
+	kit := ""
+	if spare != nil {
+		s.Recovery = more[0]
+		// Before the claim: a network whose spare key was never written
+		// down would have an owner nobody holds.
+		if kit, err = writeKit(dir, link.Link{Kind: link.Recover, Servers: l.Servers, Network: log.ID(), Secret: trust.Key(spare.Seed())}, log.Name(), "founder-2", true); err != nil {
+			return none, err
+		}
+	}
+	if s.client, err = api.NewClient(key, l.Servers...); err != nil {
+		return none, err
+	}
+	defer s.client.Close()
+	// Save the key first: losing it after the claim would lose the network.
+	if err := dir.Save(adminFile, s.adminState); err != nil {
+		return none, err
+	}
+	if err := s.client.Claim(ctx, l.Secret, log.Since(0)[0]); err != nil {
+		return none, err
+	}
+	if err := dir.Save(adminLog, log.Since(0)); err != nil {
+		return none, err
+	}
+	return created{Name: log.Name(), Range: log.Prefix().String(), KeyFile: filepath.Join(string(dir), adminFile), Kit: kit}, nil
 }
 
 func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {

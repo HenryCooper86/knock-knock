@@ -127,7 +127,7 @@ func showPolicy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Checks) > 0 {
+	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Off)+len(p.Checks)+len(p.Needs) > 0 {
 		fmt.Print(policy.Format(p, s.log.Devices(), s.log.Routes()))
 		return nil
 	}
@@ -160,6 +160,9 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	}
 	for _, w := range warnings {
 		fmt.Println("Note:", w)
+	}
+	for _, note := range tooOld(&p, s.log.Policy(), s.log.Devices(), s.said) {
+		fmt.Println("Note:", note)
 	}
 	before := s.viewOf(s.log)
 	after := before

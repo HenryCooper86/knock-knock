@@ -164,7 +164,14 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 			continue
 		}
 		warnings = append(warnings, warned...)
+		// A rule that is off stays in the file and opens nothing.
+		line, off := strings.CutPrefix(line, "off ")
+		line = strings.TrimSpace(line)
 		body, ok := strings.CutPrefix(line, "allow ")
+		if off && !ok {
+			bad("only a rule can be turned off: 'off allow <who> -> <where>: <services>'")
+			continue
+		}
 		who, rest, ok2 := strings.Cut(body, "->")
 		where, services, ok3 := strings.Cut(rest, ":")
 		if !ok || !ok2 || !ok3 {
@@ -179,7 +186,7 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 				err = nil
 				continue
 			}
-			if r.Ended(now()) {
+			if r.Ended(now()) && !off {
 				warnings = append(warnings, fmt.Sprintf("line %d: this rule has already ended, so it allows nothing", n))
 			}
 		}
@@ -194,12 +201,37 @@ func Parse(text string, devices []trust.Device, routes []trust.Route) (p trust.P
 			}
 			r.Allow = append(r.Allow, a)
 		}
+		if off {
+			p.Off = append(p.Off, r)
+			continue
+		}
 		p.Rules = append(p.Rules, r)
 	}
 	if len(errs) == 0 {
 		errs = append(errs, p.Check())
 	}
 	return p, warnings, errors.Join(errs...)
+}
+
+// OffSince is the first knock that reads a rule that is turned off.
+const OffSince = "0.2.0"
+
+// TooOld names the devices that said they run a knock from before a policy
+// like p could be read. Such a device stops taking changes at p, as it does
+// at anything it does not know, and keeps the rules it had. Devices that are
+// not heard from are left out: nobody knows what they run.
+func TooOld(p *trust.Policy, devices []trust.Device, said map[trust.Key]trust.Report) (names []string) {
+	if p == nil || len(p.Off) == 0 {
+		return nil
+	}
+	for _, d := range devices {
+		// One that is heard from and names no version is from before
+		// devices said what they run, which is older still.
+		if r, ok := said[d.Identity]; ok && (r.Knock == "" || !trust.AtLeast(r.Knock, OffSince)) {
+			names = append(names, d.Name)
+		}
+	}
+	return
 }
 
 // FormatRule writes a rule as it would appear in a file.
@@ -374,6 +406,23 @@ func Format(p *trust.Policy, devices []trust.Device, routes []trust.Route) strin
 		if len(later) > 0 {
 			r.From, r.To = from, later
 			b.WriteString("# applies again if a route gets this name: " + FormatRule(r, devices) + "\n")
+		}
+	}
+	if p != nil {
+		for _, r := range p.Off {
+			from, _ := split(r.From)
+			to, later := split(r.To)
+			if len(from) == 0 {
+				continue
+			}
+			if len(to) > 0 {
+				r.From, r.To = from, to
+				b.WriteString("off " + FormatRule(r, devices) + "\n")
+			}
+			if len(later) > 0 {
+				r.From, r.To = from, later
+				b.WriteString("# was turned off, and leads to a route that is gone: " + FormatRule(r, devices) + "\n")
+			}
 		}
 	}
 	known := func(x trust.Subject) bool {

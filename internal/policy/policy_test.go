@@ -487,3 +487,57 @@ func TestRequirements(t *testing.T) {
 		t.Fatal("a requirement for everyone must cover a guest, and no other does")
 	}
 }
+
+// A rule that is turned off stays in the text and opens nothing.
+func TestRulesTurnedOff(t *testing.T) {
+	text := "allow laptop -> web: tcp/443\noff allow laptop -> nas: tcp/22 # while the disk is replaced\noff allow @admins -> office: any until 2031-01-10\n"
+	p := parse(t, text)
+	if len(p.Rules) != 1 || len(p.Off) != 2 || p.Off[0].Note != "while the disk is replaced" || p.Off[1].Until == 0 {
+		t.Fatalf("parsed %+v", p)
+	}
+	if got := Between(p, devs[0], devs[1]); !got.Empty() {
+		t.Errorf("a rule that is off opens %s", got)
+	}
+	if got := Between(p, devs[0], devs[2]); !got.TCP(443) {
+		t.Errorf("the rule beside it opens %s", got)
+	}
+	if ok, why := Explain(p, devs[0], Target{Device: devs[1]}, nil); ok || len(why) != 0 {
+		t.Errorf("explained with a rule that is off: %v %v", ok, why)
+	}
+	out := Format(p, devs, routes)
+	if again := parse(t, out); Format(again, devs, routes) != out || len(again.Off) != 2 || !strings.Contains(out, "off allow laptop -> nas: tcp/22") {
+		t.Errorf("round trip:\n%s", out)
+	}
+	// Turning it on again is deleting one word.
+	on := parse(t, strings.Replace(out, "off allow laptop -> nas", "allow laptop -> nas", 1))
+	if got := Between(on, devs[0], devs[1]); !got.TCP(22) {
+		t.Errorf("turned on, it opens %s", got)
+	}
+	changes := Diff(view(p), view(on))
+	if len(changes) != 1 || !changes[0].Gained.TCP(22) || !changes[0].Lost.Empty() {
+		t.Errorf("turning it on changes %+v", changes)
+	}
+	for _, bad := range []string{"off check not laptop -> nas", "off require *: knock 0.4+", "off laptop -> nas: tcp/22", "off allow nobody -> nas: tcp/22"} {
+		if _, _, err := Parse(bad, devs, routes); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	// A rule that is off is checked like any other, and counts.
+	big := trust.Policy{Rules: []trust.Rule{}, Off: []trust.Rule{{From: []trust.Subject{trust.Everyone}, To: []trust.Subject{trust.Everyone}}}}
+	if big.Check() == nil {
+		t.Error("a rule with no services was accepted because it is off")
+	}
+}
+
+// A device from before rules could be turned off stops at such a policy, so
+// the admin is told which ones would.
+func TestTooOldForRulesTurnedOff(t *testing.T) {
+	said := map[trust.Key]trust.Report{devs[0].Identity: {Knock: "0.1.0"}, devs[1].Identity: {Knock: OffSince}, devs[2].Identity: {Knock: "1.0"}}
+	off := parse(t, "off allow laptop -> nas: tcp/22\n")
+	if got := TooOld(off, devs, said); !slices.Equal(got, []string{"laptop"}) {
+		t.Errorf("too old: %v", got)
+	}
+	if got := TooOld(parse(t, "allow laptop -> nas: tcp/22\n"), devs, said); got != nil {
+		t.Errorf("nothing is off, and yet: %v", got)
+	}
+}

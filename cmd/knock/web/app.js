@@ -1,5 +1,6 @@
 import { ICONS } from "./icons.js";
 import { makeCanvas } from "./canvas.js";
+import { makeSetup } from "./setup.js";
 
 // All text from the network is inserted as text, never as HTML.
 const $ = (id) => document.getElementById(id);
@@ -32,9 +33,11 @@ async function api(path, body = {}) {
   try {
     r = await fetch("/api/" + path, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   } catch {
-    throw new Error("The dashboard has stopped. Run 'knock dashboard' again.");
+    throw new Error("The dashboard has stopped. Open knock again.");
   }
   const v = await r.json();
+  // The admin key needs its passphrase, and nobody has given it.
+  if (r.status === 423) throw Object.assign(new Error(v.error), { locked: true });
   if (!r.ok) throw new Error(v.error);
   // Signed and sent, but only as a proposal: nothing has changed yet.
   if (r.status === 202) throw Object.assign(new Error(v.proposed), { proposed: true });
@@ -67,6 +70,7 @@ async function refresh(force = false) {
     if (got.head !== events.head) events = { head: got.head, list: await api("activity") };
     if (n !== asked) return;
     state = got;
+    landed();
     // The program says where a new page starts: on the canvas, if it was asked for.
     if (arrived) history.replaceState(null, "", "/#" + state.start);
     // Rules that were edited and not signed are kept with the canvas's plan.
@@ -74,9 +78,11 @@ async function refresh(force = false) {
     arrived = false;
     if (stale) say("");
     stale = false;
+    locked("");
     live(true);
   } catch (e) {
     if (n !== asked) return;
+    if (e.locked) return locked(e.message);
     stale = true;
     live(false);
     return say(e.message, true);
@@ -84,6 +90,21 @@ async function refresh(force = false) {
     busy--;
   }
   render(force);
+}
+
+// locked shows, in place of everything else, that the admin key needs its
+// passphrase. Nothing of the network is on the page until it is given.
+let lockedNow = false;
+function locked(message) {
+  const on = message !== "";
+  if (on === lockedNow && on) return;
+  lockedNow = on;
+  document.body.classList.toggle("lockedout", on);
+  if (!on) return;
+  state = undefined;
+  shown.view = "";
+  $("dialog").close();
+  $("view").replaceChildren(...setup.lockedView(message).flat(4).filter(Boolean));
 }
 
 // redraw replaces what is in box if it changed, and keeps what someone typed.
@@ -99,6 +120,15 @@ function redraw(box, now, draw, force) {
   box.replaceChildren(...draw().flat(4).filter(Boolean));
   for (const e of box.querySelectorAll("form input, form select")) if (typed.has(keyOf(e))) e.value = typed.get(keyOf(e));
   if (focus) [...box.querySelectorAll("a, button, input, textarea, select")].find((e) => keyOf(e) === focus)?.focus({ preventScroll: true });
+}
+
+// again plays an element's one-shot animation from its start.
+function again(e, name) {
+  if (!e) return;
+  e.classList.remove(name);
+  void e.getBoundingClientRect();
+  e.classList.add(name);
+  e.addEventListener("animationend", () => e.classList.remove(name), { once: true });
 }
 
 // run does something, says what happened and shows the result.
@@ -163,8 +193,8 @@ const actions = (...buttons) => h("div", { className: "actions" }, buttons);
 // sure asks before act. Its button works only after a moment, so that a double
 // click, or a click on something that just moved, confirms nothing.
 function sure(title, label, look, act, ...content) {
-  const b = h("button", { className: look, disabled: true, onclick: () => act(b) }, label);
-  setTimeout(() => { b.disabled = false; }, 700);
+  const b = h("button", { className: look + " arming", disabled: true, onclick: () => act(b) }, label);
+  setTimeout(() => { b.disabled = false; b.classList.remove("arming"); }, 700);
   ask(title, ...content, problem(), actions(b, cancel()));
 }
 
@@ -258,13 +288,14 @@ function addDevice() {
   const choice = (ic, title, text, act) => h("button", { type: "button", className: "choice", onclick: act }, icon(ic), h("strong", {}, title), h("span", {}, text));
   ask("Add a device", lede("A device is anything that runs knock: a laptop, a phone, a server. Adding one takes about a minute, and it can reach nothing until a rule allows it."),
     h("div", { className: "choices" },
-      choice("devices", "I have the device here", "Run one command on it, then approve it on this page."),
-      choice("invites", "Send a link instead", "For someone else's device, or to add several at once.")),
+      choice("computer", "This computer", "The one you are sitting at. It lets itself in.", () => { $("dialog").close(); location.hash = "here"; }),
+      choice("devices", "Another device I have here", "Open knock on it, then approve it on this page.", joinHere),
+      choice("invites", "Send a link instead", "For someone else's device, or to add several at once.", inviteDialog)),
     actions(cancel()));
-  const [here, link] = $("dialog").querySelectorAll(".choice");
-  here.onclick = joinHere;
-  link.onclick = inviteDialog;
 }
+// How a device joins: from its own knock window, or from a terminal.
+const terminal = (...commands) => h("details", { className: "term" }, h("summary", {}, "Or in a terminal"), commands.map(command));
+const onDevice = (who, name) => [who === "they" ? "On their device" : "On the device", `${who === "they" ? "They open" : "Open"} knock, choose Connect this computer, and paste the link when a window asks for it.`, terminal(`sudo knock join ${name ? `--name ${name} ` : ""}-`, "sudo knock service install")];
 function joinHere() {
   const box = h("div", { className: "waitbox" });
   let last;
@@ -276,9 +307,9 @@ function joinHere() {
   };
   ask("Add a device you have here", steps([
     ["Put knock on the device", "Copy the knock program to it. It runs on Linux and macOS."],
-    ["Run this on the device", state.sign_in ? "It opens a sign-in page, so that you see whose device it is." : "It shows a code. Leave it on the screen.", command("sudo knock join " + state.join_link)],
-    ["Let it in", state.sign_in ? "It appears here once its owner has signed in." : "Type the code here. It proves that this is the device in front of you.", box],
-    ["Start it", "Once it is in, this connects it.", command("sudo knock up")],
+    ["Open knock on it and choose Connect this computer", "A window asks for a link. Give it this one, which is not a secret.", h("div", { className: "command plain" }, h("code", {}, state.join_link), copy(state.join_link)),
+      terminal("sudo knock join " + state.join_link, "sudo knock service install")],
+    ["Let it in", state.sign_in ? "It appears here once its owner has signed in." : "The device shows a code. Type it here: it proves that this is the device in front of you.", box],
   ]), actions(h("button", { type: "button", onclick: addDevice }, "Back"), cancel("Close")));
   $("dialog").classList.add("wide");
   liveDialog = draw;
@@ -292,7 +323,7 @@ function inviteDialog() {
       if (!made) return;
       next("Your invite link", lede("It is shown only once. Send it to the person, by a private channel."),
         h("code", { className: "secret" }, made.link),
-        steps([["On the device", "Run this and paste the link when asked.", command("sudo knock join -")], ["Then start it", null, command("sudo knock up")]]),
+        steps([onDevice("you")]),
         actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
     },
     h("div", { className: "row" }, field("How many devices can use it", "uses", { type: "number", min: 1, max: 1000, value: 1, required: true }),
@@ -334,16 +365,23 @@ const dot = (d) => { const s = status(d); return h("span", { className: "state "
 // The map puts devices on a ring and draws a line for each open door. Lines
 // between two devices that can open each other have no arrow.
 let lit; // the device whose doors are highlighted
-function map(tall = 480) {
+// map draws world: the network as it is, or as it was. then says what is new in
+// a picture of the past, and such a picture answers no clicks, because why a
+// door is open and what a device runs are known only for today.
+function map(tall = 480, world = state, then = null) {
   const W = 760, cx = W / 2, cy = tall / 2, rx = W / 2 - 230, ry = tall / 2 - 92;
-  const ds = state.devices, pos = new Map();
-  ds.forEach((d, i) => {
-    const a = (i / ds.length) * 2 * Math.PI - Math.PI / 2;
+  const ds = world.devices, pos = new Map();
+  // In a picture of the past a device stands where it stands today, so that
+  // nothing but the doors moves while the clock runs. One that has left since
+  // takes a place after the others.
+  const ring = then ? [...new Set([...state.devices.map((d) => d.name), ...then.ever])] : ds.map((d) => d.name);
+  ds.forEach((d) => {
+    const a = (ring.indexOf(d.name) / ring.length) * 2 * Math.PI - Math.PI / 2;
     pos.set(d.name, { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), a, d });
   });
   // Networks sit just outside the ring, fanned out around the device they are behind.
   const behind = {};
-  for (const r of state.routes) (behind[r.via] ??= []).push(r);
+  for (const r of world.routes) (behind[r.via] ??= []).push(r);
   for (const [via, list] of Object.entries(behind)) {
     const p = pos.get(via);
     if (!p) continue;
@@ -352,9 +390,9 @@ function map(tall = 480) {
       pos.set(r.name, { x: cx + (rx + 84) * Math.cos(a), y: cy + (ry + 44) * Math.sin(a), a, r });
     });
   }
-  const pairs = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow]));
+  const pairs = new Map(world.access.map((a) => [a.from + "/" + a.to, a.allow]));
   const edges = [];
-  for (const a of state.access) {
+  for (const a of world.access) {
     const back = pairs.has(a.to + "/" + a.from);
     if (back && a.from > a.to) continue; // drawn once, from the other side
     const p = pos.get(a.from), q = pos.get(a.to);
@@ -366,7 +404,8 @@ function map(tall = 480) {
     const tip = !back && `${(e.x + e.ux * 7).toFixed(1)},${(e.y + e.uy * 7).toFixed(1)} ${(e.x - e.uy * 4.5).toFixed(1)},${(e.y + e.ux * 4.5).toFixed(1)} ${(e.x + e.uy * 4.5).toFixed(1)},${(e.y - e.ux * 4.5).toFixed(1)}`;
     const label = back ? `${a.from} and ${a.to} can open each other. Show why.` : `${a.from} can open ${a.allow} on ${a.to}. Show why.`;
     const up = pos.get(a.from).d?.online && (pos.get(a.to).r || pos.get(a.to).d?.online);
-    edges.push(svg("g", { class: "edge" + (back ? " both" : "") + (up ? " up" : ""), "data-ends": a.from + " " + a.to, tabindex: 0, role: "button", "aria-label": label,
+    const fresh = then && (then.fresh.has(a.from + "/" + a.to) || (back && then.fresh.has(a.to + "/" + a.from)));
+    edges.push(svg("g", then ? { class: "edge" + (back ? " both" : "") + (fresh ? " fresh" : ""), "data-ends": a.from + " " + a.to } : { class: "edge" + (back ? " both" : "") + (up ? " up" : ""), "data-ends": a.from + " " + a.to, tabindex: 0, role: "button", "aria-label": label,
       onclick: () => explain(a.from, a.to), onkeydown: (ev) => { if (ev.key === "Enter") explain(a.from, a.to); } },
     svg("title", {}, back ? `${a.from} → ${a.to}: ${a.allow}\n${a.to} → ${a.from}: ${pairs.get(a.to + "/" + a.from)}` : `${a.from} → ${a.to}: ${a.allow}`),
     svg("path", { class: "hit", d: line }), svg("path", { class: "line", d: line }), tip && svg("polygon", { class: "tip", points: tip })));
@@ -375,24 +414,26 @@ function map(tall = 480) {
     lit = name;
     root.classList.toggle("lit", !!name);
     for (const g of root.querySelectorAll(".edge")) g.classList.toggle("on", !!name && g.dataset.ends.split(" ").includes(name));
-    const near = new Set(name ? [name, ...state.access.filter((a) => a.from === name || a.to === name).flatMap((a) => [a.from, a.to])] : []);
+    const near = new Set(name ? [name, ...world.access.filter((a) => a.from === name || a.to === name).flatMap((a) => [a.from, a.to])] : []);
     for (const g of root.querySelectorAll(".node")) g.classList.toggle("on", near.has(g.dataset.name));
   };
   const nodes = [...pos].map(([name, p]) => {
     // A device with networks behind it is named above, out of their way.
     const side = p.d && behind[name] ? "middle" : Math.cos(p.a) > 0.25 ? "start" : Math.cos(p.a) < -0.25 ? "end" : "middle";
     const lx = side === "start" ? 22 : side === "end" ? -22 : 0, ly = side === "middle" ? (Math.sin(p.a) < 0 || (p.d && behind[name]) ? -23 : 32) : 4;
-    const look = p.r ? "net" : status(p.d).look;
+    const look = p.r ? "net" : then ? (p.d.expired ? "gone" : "then") : status(p.d).look;
     const open = () => (p.r ? (location.hash = "networks") : deviceDrawer(p.d.name));
-    return svg("g", { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
-      "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
-      onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
+    return svg("g", then ? { class: `node ${look}${then.born.has(name) ? " born" : ""}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, onmouseenter: () => light(name), onmouseleave: () => light() }
+      : { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
+        "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
+        onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
     p.r ? svg("rect", { class: "door", x: -13, y: -13, width: 26, height: 26 }) : svg("rect", { class: "door", x: -14, y: -14, width: 28, height: 28 }),
     svg("g", { class: "glyph", transform: "translate(-7.200 -7.200) scale(.6)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : p.d.guest ? "guest" : "devices")),
-    !p.r && svg("circle", { class: "lamp", cx: 10.500, cy: -10.500, r: 3.500 }),
+    !p.r && !then && svg("circle", { class: "lamp", cx: 10.500, cy: -10.500, r: 3.500 }),
     svg("text", { x: lx, y: ly, "text-anchor": side }, name), p.r && svg("text", { class: "sub", x: lx, y: ly + 14, "text-anchor": side }, p.r.prefix));
   });
-  const root = svg("svg", { class: "map", viewBox: `0 0 ${W} ${tall}`, role: "group", "aria-label": "Map of devices and the doors open between them" }, edges, nodes);
+  const root = svg("svg", { class: then ? "map past" : "map", viewBox: `0 0 ${W} ${tall}`, role: "group", "aria-label": then ? "Map of the devices there were and the doors that were open between them" : "Map of devices and the doors open between them" }, edges, nodes);
+  if (then) return h("figure", { className: "mapbox" }, root);
   return h("figure", { className: "mapbox" }, root, h("figcaption", {},
     h("span", { className: "key on" }, "online"), h("span", { className: "key off" }, "offline"), h("span", { className: "key net" }, "network behind a device"),
     h("span", { className: "quiet" }, "A line is an open door, and an arrow shows who may open it. Point at a device to see only its doors; click one for details.")));
@@ -479,11 +520,65 @@ let picked; // the device whose access is listed, in a large network
 const accessList = h("div"), tested = h("div", { className: "answer" });
 const deviceOptions = () => state.devices.map((d) => [d.name, d.name]);
 const targetOptions = () => [...deviceOptions(), ...state.routes.map((r) => [r.name, r.exit ? `${r.name} (the internet)` : `${r.name} (${r.prefix})`])];
+// Rewind shows the network right after any of its changes. It is replayed from
+// the signed log on this computer, so it is what every device was told, and
+// not what a server remembers.
+const past = { seq: -1, asked: 0, seen: new Map(), ever: [], timer: 0, stage: h("div", { className: "stage" }) };
+const pastOf = async (seq) => { if (!past.seen.has(seq)) past.seen.set(seq, await api("rewind", { seq })); return past.seen.get(seq); };
+function rewindBox() {
+  const last = state.entries - 1;
+  if (past.seq < 0 || past.seq > last) past.seq = last;
+  const slide = h("input", { type: "range", min: 0, max: last, step: 1, value: past.seq, "aria-label": "Which change to look at", oninput: () => go(Number(slide.value)) });
+  const stop = () => { clearInterval(past.timer); past.timer = 0; play.replaceChildren(icon("play"), "Play"); };
+  const play = h("button", { type: "button", onclick: () => {
+    if (past.timer) return stop();
+    if (past.seq >= last) go(0);
+    play.replaceChildren(icon("pause"), "Pause");
+    past.timer = setInterval(() => { if (past.seq >= last || !document.contains(slide)) return stop(); go(past.seq + 1); }, 1200);
+  } }, icon("play"), "Play");
+  const step = (by, label) => h("button", { type: "button", className: "small", "aria-label": label, onclick: () => { stop(); go(Math.max(0, Math.min(last, past.seq + by))); } }, by < 0 ? "Earlier" : "Later");
+  async function go(seq) {
+    past.seq = seq;
+    slide.value = seq;
+    const n = ++past.asked;
+    try {
+      const [now, before] = await Promise.all([pastOf(seq), seq > 0 ? pastOf(seq - 1) : null]);
+      for (const d of now.devices) if (!past.ever.includes(d.name)) past.ever.push(d.name);
+      if (n !== past.asked) return;
+      if (!now.access) return past.stage.replaceChildren(h("p", { className: "quiet" }, "The network was too large to draw at that point."));
+      const had = new Set((before?.access ?? []).map((a) => a.from + "/" + a.to + "=" + a.allow)), were = new Set((before?.devices ?? []).map((d) => d.name));
+      const fresh = new Set(now.access.filter((a) => !had.has(a.from + "/" + a.to + "=" + a.allow)).map((a) => a.from + "/" + a.to));
+      const born = new Set(now.devices.filter((d) => !were.has(d.name)).map((d) => d.name));
+      const shut = (before?.access ?? []).filter((a) => !now.access.some((b) => b.from === a.from && b.to === a.to));
+      // What differs from today, door by door.
+      const today = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow])), thenOpen = new Map(now.access.map((a) => [a.from + "/" + a.to, a.allow]));
+      const diff = [...new Set([...today.keys(), ...thenOpen.keys()])].filter((k) => today.get(k) !== thenOpen.get(k)).sort();
+      past.stage.replaceChildren(
+        h("p", { className: "moment" }, h("span", { className: "n" }, `${seq + 1} of ${last + 1}`), h("strong", {}, now.text), h("small", {}, when(now.time), ", signed by ", now.by)),
+        map(500, now, { fresh, born, ever: past.ever }),
+        h("p", { className: "quiet" }, seq === last ? "This is the network as it is now." : `${plural(now.devices.length, "device")}, ${plural(now.rules, "rule")} and ${plural(now.access.length, "open door")} right after this change.`,
+          fresh.size > 0 && ` It opened ${plural(fresh.size, "door")}, drawn in amber.`, shut.length > 0 && ` It shut ${plural(shut.length, "door")}: ${shut.slice(0, 4).map((a) => `${a.from} to ${a.to}`).join(", ")}${shut.length > 4 ? " and more" : ""}.`),
+        seq !== last && diff.length > 0 && h("details", { className: "since" }, h("summary", {}, `${plural(diff.length, "door is", "doors are")} different today`),
+          table(["From", "To", "Then", "Today"], diff.slice(0, 60).map((k) => { const [from, to] = k.split("/"); return [from, to, thenOpen.get(k) ?? "shut", today.get(k) ?? "shut"]; }))));
+    } catch (e) {
+      if (n === past.asked) past.stage.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message));
+    }
+  }
+  go(past.seq);
+  return h("div", { className: "rewind" }, h("div", { className: "scrub" }, play, step(-1, "The change before"), slide, step(1, "The change after"),
+    h("button", { type: "button", className: "small", onclick: () => { stop(); go(last); } }, "Now")), past.stage);
+}
+
 function accessView() {
   const intro = head("Who can open what", "Think of every device as a house with its doors shut. A rule opens one door, for one visitor. This page shows every door that is open right now.");
   if (!state.devices.length) return [intro, empty("access", "No devices yet", "Doors appear here once devices have joined.", add("Add a device", addDevice))];
   const tab = (mode, text) => h("button", { type: "button", role: "tab", "aria-selected": String(accessMode === mode), onclick: () => { accessMode = mode; render(true); } }, text);
-  const tabs = h("div", { className: "tabs", role: "tablist" }, state.access && tab("map", "Map"), state.access && tab("grid", "Table"), !state.access && tab("map", "One device"), tab("test", "Test a connection"));
+  const tabs = h("div", { className: "tabs", role: "tablist" }, state.access && tab("map", "Map"), state.access && tab("grid", "Table"), !state.access && tab("map", "One device"), tab("test", "Test a connection"), state.access && tab("past", "Rewind"));
+  if (accessMode === "past" && state.access) {
+    return [intro, tabs, cols(card(null, lede("Every change to this network was signed and is kept. Drag the handle, or press Play, to see who could open what after each one."), rewindBox()),
+      help("What the past can tell", "A door that was open for a week and is shut today shows here. So does the day a device arrived, and who signed it in.",
+        "It is replayed on this computer from the signed changes, so no server can tidy it up.", "Whether a device was switched on that day is not in the record, and neither is what it said it ran, so requirements are left out."))];
+  }
   const none = !state.rules && h("p", { className: "banner warn" }, "No rules exist, so every door is shut. ", h("button", { className: "link", onclick: () => writeRule() }, "Write the first rule"));
   const about = help("How to read this", "Each device checks the rules itself. A server cannot open a door, and neither can a stolen password, because there are none.",
     "Click a line or a cell to see which rule opens it.", h("button", { onclick: () => writeRule() }, "Open another door"));
@@ -552,7 +647,7 @@ function drawDevices() {
   const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))))
     .sort((a, b) => (SORTS[sortBy](a, b) || a.name.localeCompare(b.name)) * (sortUp ? 1 : -1));
   deviceList.replaceChildren(list.length ? table([by("name", "Device"), by("ip", "Address"), "Groups", by("system", "System"), by("knock", "knock"), by("state", "State"), by("expires", "Expires"), ""], list.map((d) => [
-    h("button", { className: "name", onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
+    h("button", { className: "name", "data-name": d.name, onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
     h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups),
     runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
     h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
@@ -615,7 +710,7 @@ function shareDialog(d) {
       if (!made) return;
       next("Your link for the guest", lede(`It is shown only once and works once, until ${when(made.until)}. Send it by a private channel.`),
         h("code", { className: "secret" }, made.link),
-        steps([["On their device", "They install knock, run this and paste the link when asked.", command("sudo knock join -")], ["Then they start it", null, command("sudo knock up")],
+        steps([onDevice("they"),
           ["It leaves by itself", `On ${when(made.expires)}. You can remove it sooner, or let it stay longer, on the Devices page.`]]),
         h("p", { className: "quiet" }, "A guest does see the names and addresses of your devices, though it can reach only this one."),
         actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
@@ -636,8 +731,18 @@ function expiryDialog(d) {
     actions(h("button", { className: "main" }, d.expired ? "Renew" : "Set expiry"), cancel())));
 }
 function removeDialog(d) {
+  const theirs = d.owner ? state.devices.filter((x) => x.owner === d.owner) : [];
   sure(`Remove ${d.name}?`, `Remove ${d.name}`, "remove", (b) => run(b, "revoke", { id: d.id }, (c) => { showChanges(`Removed ${d.name}`, c); return `Removed ${d.name}.`; }),
-    h("p", {}, "Other devices stop talking to it as soon as they hear. It can come back only by being added again as a new device."));
+    h("p", {}, "Other devices stop talking to it as soon as they hear. It can come back only by being added again as a new device."),
+    theirs.length > 1 && h("p", { className: "quiet" }, `${d.owner} signed in on ${plural(theirs.length, "device")}. `, h("button", { type: "button", className: "link", onclick: () => removePerson(d.owner) }, `Remove all ${theirs.length} instead`)));
+}
+// When someone leaves, everything they signed in with goes in one step.
+function removePerson(owner) {
+  const theirs = state.devices.filter((x) => x.owner === owner);
+  sure(`Remove every device of ${owner}?`, `Remove ${plural(theirs.length, "device")}`, "remove", (b) => run(b, "revoke-person", { owner, ids: theirs.map((x) => x.id) }, (c) => { showChanges(`Removed the devices of ${owner}`, c); return `Removed ${plural(theirs.length, "device")} of ${owner}.`; }),
+    h("p", {}, "These are the devices this person signed in with:"),
+    h("ul", { className: "held" }, theirs.map((x) => h("li", {}, icon("devices"), h("span", {}, h("strong", {}, x.name), h("small", {}, `${x.ip}, ${status(x).text}`))))),
+    h("p", {}, "Other devices stop talking to them as soon as they hear. If the person can still sign in where you check who people are, take them off there too, or they can ask to join again."));
 }
 
 function groupsView() {
@@ -680,9 +785,9 @@ function addNetwork(v, button, confirmed = "") {
       return "";
     }
     next(exit ? `${v.name} is an exit` : `Added ${v.name}`, lede("Two things are left. Until both are done, nobody can use it."),
-      steps([[`On ${v.via}, restart knock like this`, exit ? "This is how that device agrees to carry other devices' internet traffic." : "This is how that device agrees to pass traffic on.", command(exit ? "sudo knock up --exit-node" : "sudo knock up --router")],
+      steps([[`On ${v.via}, open knock and go to This computer`, exit ? "Tick that it carries other devices' internet traffic, and save. This is how that device agrees to it." : "Tick that it passes traffic on to a network behind it, and save. This is how that device agrees to it.", terminal(exit ? "sudo knock service install --exit-node" : "sudo knock service install --router")],
         ["Say who may use it", exit ? "A rule for it opens the internet only, not private networks." : "Like any door, it stays shut until a rule opens it."],
-        exit && ["On each device that should use it", "Its internet traffic then leaves through the exit.", command("sudo knock up --use-exit " + v.name)]]),
+        exit && ["On each device that should use it", "Under This computer, choose this exit and save. Its internet traffic then leaves through it.", terminal("sudo knock service install --use-exit " + v.name)]]),
       actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ to: v.name }); } }, "Write the rule"), cancel("Later")));
     return "";
   });
@@ -759,6 +864,10 @@ const unfitNote = (v) => v.unfit?.length > 0 && [h("p", { className: "banner war
 function readRules(text) {
   return text.split("\n").map((line, i) => {
     const [rule, ...note] = line.split("#");
+    // A rule that is turned off is kept as its line, so that whatever draws
+    // open doors passes it by, and it carries what it would open.
+    const off = rule.trim().match(/^off\s+allow\s+(.+?)\s*->\s*(.+?)\s*:\s*(.+?)(?:\s+until\s+(\S+))?$/);
+    if (off) return { i, raw: line, off: true, from: off[1], to: off[2], what: off[3], until: off[4], note: note.join("#").trim() };
     const m = rule.trim().match(/^allow\s+(.+?)\s*->\s*(.+?)\s*:\s*(.+?)(?:\s+until\s+(\S+))?$/);
     const c = rule.trim().match(/^check\s+(not\s+)?(.+?)\s*->\s*([^:]+?)\s*(?::\s*(.+))?$/);
     if (c) return { i, check: true, not: !!c[1], from: c[2], to: c[3], what: c[4], note: note.join("#").trim() };
@@ -789,11 +898,17 @@ function rulesView() {
       h("span", {}, checkText(c), holds(n) && !holds(n).ok && h("small", { className: "alarm" }, `Broken: ${holds(n).why}.`), c.note && h("small", {}, c.note)),
       h("button", { className: "small remove", "aria-label": `Delete check ${n + 1}`, onclick: () => drop(c) }, "Delete"))))
       : h("p", { className: "quiet" }, "No checks. A check is a promise the rules must keep, such as: guests must never open anything on the servers."));
-    ruleList.replaceChildren(list.length ? h("ol", { className: "rulelist" }, list.map((r, n) => h("li", {},
-      h("span", { className: "mark" }, String(n + 1)),
-      r.raw ? h("code", {}, r.raw) : h("span", {}, h("strong", {}, whoText(r.from)), " can open ", h("em", {}, whatText(r.what).toLowerCase()), " on ", h("strong", {}, whoText(r.to)), r.until && h("span", { className: "chip" }, "until " + r.until), r.note && h("small", {}, r.note)),
-      h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, onclick: () => drop(r) }, "Delete"))))
+    // Turning a rule off keeps its line and shuts its door. Like every edit,
+    // it is previewed and signed before it counts.
+    const turn = (r) => edit(text.value.split("\n").map((line, i) => (i !== r.i ? line : r.off ? line.replace(/^(\s*)off\s+/, "$1") : line.replace(/^(\s*)/, "$1off "))).join("\n"));
+    const lines = text.value.split("\n"), fresh = (r) => (moved.rules && !moved.rules.has(lines[r.i].trim()) ? " fresh" : "");
+    ruleList.replaceChildren(list.length ? h("ol", { className: "rulelist" }, list.map((r, n) => h("li", { className: (r.off ? "off" : "") + fresh(r) },
+      h("span", { className: "mark" }, r.off ? icon("pause") : String(n + 1)),
+      r.raw && !r.off ? h("code", {}, r.raw) : h("span", {}, h("strong", {}, whoText(r.from)), r.off ? " could open " : " can open ", h("em", {}, whatText(r.what).toLowerCase()), " on ", h("strong", {}, whoText(r.to)), r.off && h("span", { className: "chip" }, "turned off"), r.until && h("span", { className: "chip" }, "until " + r.until), r.note && h("small", {}, r.note)),
+      h("span", { className: "acts" }, (!r.raw || r.off) && h("button", { className: "small", "aria-label": `Turn rule ${n + 1} ${r.off ? "on" : "off"}`, onclick: () => turn(r) }, r.off ? "Turn on" : "Turn off"),
+        h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, onclick: () => drop(r) }, "Delete")))))
       : h("p", { className: "quiet" }, "No rules, so every door is shut. Add one above."));
+    moved.rules = new Set(lines.map((l) => l.trim()));
   };
   drawRules();
   const check = async (button) => {
@@ -853,7 +968,7 @@ function rulesView() {
   },
   lede("Fill in what matters and leave the rest empty."),
   h("div", { className: "row" }, choose("Who", "who", who, "*"), h("span", { className: "join" }, "must run"),
-    field("knock, at least", "knock", { placeholder: newest ?? "0.1.0" }), choose("System", "system", [["", "Any system"], ["macos", "macOS"], ["linux", "Linux"], ["macos linux", "macOS or Linux"]], "")),
+    field("knock, at least", "knock", { placeholder: newest ?? "0.2.0" }), choose("System", "system", [["", "Any system"], ["macos", "macOS"], ["linux", "Linux"], ["macos linux", "macOS or Linux"]], "")),
   h("div", { className: "row" }, field("macOS, at least", "macos", { placeholder: "14" }), field("Linux kernel, at least", "linux", { placeholder: "6.1" }), h("button", {}, icon("plus"), "Add requirement")));
   needer.className = "builder";
   const useTemplate = (t) => sure(`Start from “${t.name}”?`, "Use this template", "main", (b) => { $("dialog").close(); edit(t.text); check(b); },
@@ -873,7 +988,7 @@ function rulesView() {
       !fresh && h("section", { className: "card" }, h("details", {}, h("summary", {}, "Start again from a template"), templates)), previewed],
       [h("section", { className: "card" }, h("details", { open: draft !== undefined && !readRules(draft).length }, h("summary", {}, "Edit as text"),
         lede("The same rules, one per line. Edit here if you prefer typing."), text,
-        h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"),
+        h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"), h("dt", {}, "off"), h("dd", {}, h("code", {}, "off allow who -> where: what"), " keeps a rule and shuts its door"),
           h("dt", {}, "check"), h("dd", {}, h("code", {}, "check not who -> where"), " must stay impossible; ", h("code", {}, "check who -> where: what"), " must stay possible"),
           h("dt", {}, "require"), h("dd", {}, h("code", {}, "require who: knock 0.4+, system macos linux, macos 14+"), " is what those devices must run to open anything")))),
       help("How rules work", "A rule opens a door in one direction. If the laptop may open the server, the server still cannot open the laptop.",
@@ -908,11 +1023,9 @@ function activityView() {
 function serversView() {
   const look = (s) => (!s.working ? "bad" : s.state === "active" ? "on" : s.state.startsWith("standby") ? "on" : "wait");
   return [head("Servers", "Servers pass messages between your devices. They cannot read the traffic, add a device or change a rule."),
-    cols([h("section", { className: "card flush" }, table(["Address", "State"], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1))]))),
+    cols([h("section", { className: "card flush" }, table(["Address", "State", ""], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1)), setup.serverActs(s)]))),
       h("p", { className: "banner note" }, state.advice),
-      card("Add or replace a server", steps([["Start knock-server on another machine", "It prints a claim link."], ["On this computer, run", "It asks for the claim link.", command("knock server add -")]]),
-        h("p", {}, "To take one out for good:"), command("knock server remove ADDRESS"),
-        h("p", { className: "quiet" }, "These stay commands on purpose: a claim link is a secret that should not pass through a browser."))],
+      setup.serverCard()],
     help("How many do I need?", "One is enough to start. If it fails, devices that are connected stay connected, but nothing can be changed until it is back.",
       "Three, on different machines, let any one of them fail without anyone noticing."))];
 }
@@ -925,13 +1038,12 @@ function settingsView() {
       h("dl", { className: "facts wide" }, row("Name", state.network, `Devices are reachable as name.${state.network}.internal`), row("Addresses", h("span", { className: "num" }, state.range)),
         row("Network ID", key(state.id), "The hash of the first signed entry. Devices accept only a history that starts there."),
         row("Latest entry", key(state.head), `${plural(state.entries, "signed change")} so far.`),
-        row("You sign as", `${state.me.name}, ${roleOf(state.me).toLowerCase()}`), row("Your admin key", key(state.admin), "The public half. The private half is in a file on this computer: back it up, because losing it means losing control of the network."))),
-    card("Signing in",
-      state.sign_in ? h("p", {}, "People sign in with ", h("strong", {}, new URL(state.sign_in).host), " when they add a device, and you see their verified email address before you let it in.")
-        : h("p", {}, "Off. New devices show a code that you type here. With an OpenID Connect provider, such as Google or Microsoft, you approve a verified email address instead."),
-      command(state.sign_in ? "knock sign-in off" : "knock sign-in set https://accounts.example.com CLIENT_ID"),
-      h("p", { className: "quiet" }, "After changing this, make new join links. Signing in never lets a device in by itself: you still approve each one.")),
-    card("The join command", h("p", {}, "This command is safe to share. A device that runs it waits here until you let it in."), command("sudo knock join " + state.join_link))],
+        row("You sign as", `${state.me.name}, ${roleOf(state.me).toLowerCase()}`), row("Your admin key", key(state.admin), "The public half. The private half is in a file on this computer: back it up, because losing it means losing control of the network."),
+        row("Where the key is", h("code", {}, state.key_file), state.kit.locked ? "It needs a passphrase, so a copy of the file is not a copy of the key." : "It has no passphrase. Give it one under Admins."))),
+    setup.signInCard(),
+    card("The join link", h("p", {}, "This link is safe to share. A device that is given it waits here until you let it in, and someone who is to become an admin makes their key with it."),
+      h("div", { className: "command plain" }, h("code", {}, state.join_link), copy(state.join_link)), terminal("sudo knock join " + state.join_link)),
+    setup.programCard()],
     help("Keep the admin key safe", "Whoever holds the file with your admin key controls the network. Keep a copy somewhere safe and offline.", "Under Admins you can give other people keys of their own, with limits.",
       h("a", { href: "#admins", className: "button" }, "Go to admins")))];
 }
@@ -947,6 +1059,7 @@ async function signDialog(p) {
   try { v = await api("proposal-check", { id: p.id }); } catch (e) { return say(e.message, true); }
   const act = (b) => run(b, "proposal-sign", { id: p.id, confirmed: v.id }, (c) => { showChanges("Signed and made", c); return `Signed. ${v.text}.`; });
   const content = [h("p", {}, h("strong", {}, v.by), ` proposed this ${when(p.at)}. `, p.can_sign ? "Your signature makes it happen. Every device checks that two different admins signed." : p.mine ? "It waits for another admin. You cannot be the second to sign your own proposal." : "Your role cannot sign this kind of change."),
+    (v.notes ?? []).map((n) => h("p", { className: "banner warn" }, "Note: " + n)),
     v.rules !== undefined && v.rules !== "" && [h("h3", {}, "The rules would be")], v.rules ? h("pre", { className: "secret" }, v.rules) : null,
     h("h3", {}, "What it changes"), changes(v.changes)];
   if (p.can_sign) sure(v.text, "Sign as second admin", "main", act, ...content);
@@ -960,7 +1073,7 @@ function adminDialog(a) {
 }
 function adminAddDialog() {
   ask("Add an admin", lede("An admin is a person who may sign changes. Each has a key of their own, made on their own computer, so the secret half never travels."),
-    steps([["They run this on their computer", "It makes their key and prints the public half.", command("knock admin new " + state.join_link)],
+    steps([["They open knock on their computer and choose Help manage a network", "It asks for this link, which is not a secret, and makes their key.", h("div", { className: "command plain" }, h("code", {}, state.join_link), copy(state.join_link)), terminal("knock admin new " + state.join_link)],
       ["They tell you the key", "Check by voice or in person that it is really theirs. A chat program could swap it."],
       ["You add it here", null, form("admin", (v, b) => run(b, "admin-set", { key: v.key, name: v.name, role: v.role, groups: groups(v.groups) }, `Added ${v.name}.`),
         field("Their key", "key", { required: true, className: "code" }), h("div", { className: "row" }, field("Name", "name", { required: true, placeholder: "sam" }), roleField("manager")),
@@ -985,13 +1098,14 @@ function adminsView() {
       state.kit.file ? h("p", { className: "banner warn" }, "Your recovery kit is still on this computer, where it protects nothing. Print it or move it to a USB stick, keep that somewhere safe, then delete the file: ", h("code", {}, state.kit.file))
         : state.kit.admin ? h("p", { className: "fact yes" }, icon("ok"), h("span", {}, "A recovery kit was made here and is no longer on this computer. Its key is the admin ", h("strong", {}, state.kit.admin), "."))
         : h("p", { className: "fact no" }, icon("bad"), h("span", {}, "No recovery kit was made on this computer. If its key is lost and no other owner exists, nobody can ever change the network again.")),
-      h("p", { className: "fact " + (state.kit.locked ? "yes" : "no") }, icon(state.kit.locked ? "lock" : "key"), h("span", {}, state.kit.locked ? "The admin key on this computer needs a passphrase, so a copy of its file is not a copy of the key." : ["The admin key on this computer has no passphrase: anyone who can read its file, or a backup of it, has the key. To give it one, run ", h("code", {}, "knock admin lock"), " in a terminal."])),
+      h("p", { className: "fact " + (state.kit.locked ? "yes" : "no") }, icon(state.kit.locked ? "lock" : "key"), h("span", {}, state.kit.locked ? "The admin key on this computer needs a passphrase, so a copy of its file is not a copy of the key." : "The admin key on this computer has no passphrase: anyone who can read its file, or a backup of it, has the key.")),
+      actions(setup.keyActs()),
       owner && !state.kit.file && actions(h("button", { onclick: () => sure("Make a recovery kit?", "Make the kit", "main", async (b) => {
         let made;
         await run(b, "kit-make", {}, (x) => { made = x; });
         if (made) next("Your recovery kit", lede(made.waiting ? "The kit is written. Its key works once a second admin has signed it, under Waiting for a second admin." : "It is a text file with a new owner key and the steps to use it."),
           h("code", { className: "secret" }, made.file),
-          steps([["Print it, or move it to a USB stick", "Keep that somewhere safe, away from this computer."], ["Delete the file from this computer", "Next to the admin key it protects nothing. This page reminds you until it is gone."], ["If this computer is ever lost", "On another one, run the command below and paste the long line from the kit.", command("knock recover -")]]),
+          steps([["Print it, or move it to a USB stick", "Keep that somewhere safe, away from this computer."], ["Delete the file from this computer", "Next to the admin key it protects nothing. This page reminds you until it is gone."], ["If this computer is ever lost", "On another one, open knock, choose Take over with a recovery kit, and paste the long line from the kit.", terminal("knock recover -")]]),
           actions(cancel("Done")));
       }, h("p", {}, "This adds a new owner key to the network and writes it to a file on this computer. The key is never shown on this page."), state.kit.admin && h("p", {}, `The earlier kit's key, ${state.kit.admin}, keeps working. Remove it in the list above if that kit is lost.`)) }, state.kit.admin ? "Make another kit" : "Make a recovery kit"))),
     card("Changes that need two admins",
@@ -1006,9 +1120,9 @@ function warning() {
   const forked = names("forked"), ahead = names("ahead");
   const hiding = "the server may be hiding a change, such as a removed device. Find out before you let anyone in.";
   if (forked) return `The server gave a different network history to: ${forked}. So ${hiding}`;
-  const down = state.servers.filter((s) => !s.working).map((s) => s.addr).join(", ");
+  const down = state.servers.filter((s) => !s.working && !s.state.startsWith("removed")).map((s) => s.addr).join(", ");
   if (ahead) return `These devices have network changes that this page has not received: ${ahead}. If this stays, ${hiding}`;
-  if (down) return `The active server cannot reach ${down}. The network keeps working, but repair or replace it before another one fails. See "knock server list".`;
+  if (down) return `The active server cannot reach ${down}. The network keeps working, but repair or replace it before another one fails. See Servers.`;
   return "";
 }
 
@@ -1087,25 +1201,44 @@ $("theme").onclick = () => theme(theme() === "dark" ? "light" : "dark");
 
 // The canvas draws all of this, and what is planned, and keeps unsigned edits
 // to the rules in the plan, so that they outlive this page.
-const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups,
+const setup = makeSetup({ h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, add, groupNames,
+  refresh: (force) => refresh(force), state: () => state, dialog: () => $("dialog"), section: () => section() });
+const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups, terminal, copy, create: (name) => setup.createDialog(name),
   status, deviceDrawer, removeDialog, shareDialog, explain, addNetwork, state: () => state, events: () => events,
   rules: { get: () => draft ?? state.policy, raw: () => draft, set: (text) => { draft = text; shown.view = ""; } } });
 
-const views = { canvas: () => [canvas.root], overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
-// Until a network exists there is only the canvas.
-const section = () => (state?.planning ? "canvas" : location.hash.slice(1) in views ? location.hash.slice(1) : "overview");
+const views = { start: () => setup.startView(), here: () => setup.hereView(), canvas: () => [canvas.root], overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
+// Until a network exists there is where to start, the canvas and this computer.
+const BEFORE = ["start", "canvas", "here"];
+function section() {
+  const at = location.hash.slice(1);
+  if (state?.planning) return BEFORE.includes(at) ? at : "start";
+  return at in views && at !== "start" ? at : "overview";
+}
 function render(force = false) {
   if (!state) return;
   const online = state.devices.filter((d) => d.online).length, at = section();
   document.title = `${state.waiting.length ? `(${state.waiting.length}) ` : ""}${state.network || "A new network"}, knock-knock`;
-  document.body.classList.toggle("planning", state.planning);
+  document.body.classList.toggle("planning", !!state.planning);
   $("page").classList.toggle("board", at === "canvas");
   $("network").textContent = state.network || "A new network";
-  $("summary").textContent = state.planning ? "Not built yet" : `${online} of ${plural(state.devices.length, "device")} online`;
+  $("summary").textContent = state.planning ? (state.unknown ? "Waiting for an owner" : "Not built yet") : `${online} of ${plural(state.devices.length, "device")} online`;
   $("me").replaceChildren(h("span", { className: "avatar me" }, state.me.name.slice(0, 1).toUpperCase()), h("span", {}, h("strong", {}, state.me.name), h("small", {}, roles[state.me.role] + ", on this computer")));
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
   const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length };
-  for (const c of document.querySelectorAll("[data-count]")) c.textContent = counts[c.dataset.count] || "";
+  for (const c of document.querySelectorAll("[data-count]")) {
+    const now = String(counts[c.dataset.count] || "");
+    if (c.textContent === now) continue;
+    const had = c.textContent !== "" || moved.drawn;
+    c.textContent = now;
+    if (had && now) again(c, "tick");
+  }
+  // Someone new at the door: the woodpecker knocks.
+  if (state.waiting.length > moved.waiting) again(document.querySelector(".brand img"), "knocks");
+  moved.waiting = state.waiting.length;
+  const turned = new Set(state.devices.filter((d) => moved.online.has(d.name) && moved.online.get(d.name) !== d.online).map((d) => d.name));
+  moved.online = new Map(state.devices.map((d) => [d.name, d.online]));
+  moved.drawn = true;
   for (const a of document.querySelectorAll("nav a")) {
     if (a.hash === "#" + at) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -1120,6 +1253,19 @@ function render(force = false) {
     return canvas.sync(force);
   }
   redraw($("view"), [at, accessMode, only, events.head].join() + JSON.stringify(at === "rules" ? state.policy : { ...state, waiting: state.waiting.length }), views[at], force);
+  // A page that was just opened arrives; one that only caught up does not move.
+  if (moved.at !== at + accessMode) again($("view"), "arrive");
+  moved.at = at + accessMode;
+  // A device that came or went since the last look says so where it is shown.
+  if (turned.size) for (const e of $("view").querySelectorAll("[data-name]")) if (turned.has(e.dataset.name)) again(e, "turned");
+}
+// What the last drawing showed, to move only what changed.
+const moved = { at: "", waiting: 0, online: new Map(), drawn: false, rules: null };
+// A network that was just made, taken over or joined opens where it starts.
+let wasPlanning;
+function landed() {
+  if (wasPlanning && state && !state.planning && BEFORE.includes(location.hash.slice(1)) && location.hash !== "#here") history.replaceState(null, "", "/#overview");
+  wasPlanning = state?.planning;
 }
 addEventListener("hashchange", () => { render(true); $("page").scrollTo?.(0, 0); });
 await refresh();

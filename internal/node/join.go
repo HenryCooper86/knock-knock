@@ -14,6 +14,9 @@ import (
 	"knock-knock/internal/trust"
 )
 
+// ErrEnrolled means that this device joined its network before.
+var ErrEnrolled = errors.New("this device is already enrolled; run 'knock up'")
+
 // SignInFunc has a person sign in and returns a statement that includes nonce.
 type SignInFunc func(ctx context.Context, s trust.SignIn, nonce string) (string, error)
 
@@ -44,7 +47,7 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 	default:
 		_, err := dir.LoadLog(id.Network)
 		if err == nil {
-			return none, errors.New("this device is already enrolled; run 'knock up'")
+			return none, ErrEnrolled
 		}
 		if !missing(err) {
 			return none, err

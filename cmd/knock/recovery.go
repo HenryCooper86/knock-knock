@@ -175,56 +175,76 @@ func recoverCommand(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		l, err := link.Parse(raw)
-		if err != nil || l.Kind != link.Recover {
-			return errors.New("this needs the long line at the end of a recovery kit; check that it was copied completely")
-		}
-		dir, err := adminDir()
+		s, err := recoverNetwork(ctx, raw)
 		if err != nil {
 			return err
 		}
-		key := ed25519.NewKeyFromSeed(l.Secret[:])
-		unlock, err := dir.Lock()
-		if err != nil {
-			return err
-		}
-		var old adminState
-		err = dir.Load(adminFile, &old)
-		unlock()
-		if err == nil {
-			return fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to keep another one", dir)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		// The kit lists every server of the day it was made. Any one that
-		// answers will do.
-		var s *session
-		for _, server := range l.Servers {
-			if err = dir.Save(adminFile, adminState{Server: server.Addr, ServerKey: server.Key, Network: l.Network, Seed: key.Seed()}); err != nil {
-				return err
-			}
-			if s, err = open(ctx); err == nil {
-				break
-			}
-			// Leave nothing behind that looks like a working admin key.
-			os.Remove(filepath.Join(string(dir), adminFile))
-			var said *api.Error
-			if errors.As(err, &said) {
-				break // a server answered, and the answer was no
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("the kit's key was not accepted: %w", err)
-		}
+		defer s.client.Close()
 		fmt.Printf("This computer now manages %q as %s.\n\n", s.log.Name(), s.me().Name)
 		fmt.Println("If the old admin computer may be in someone else's hands, take its key away now:")
 		fmt.Println()
-		for _, a := range s.log.Admins() {
-			if a.Key != trust.PublicKey(s.key) && a.Role == trust.Owner {
-				fmt.Printf("    knock admin remove %s\n", a.Name)
-			}
+		for _, a := range s.otherOwners() {
+			fmt.Printf("    knock admin remove %s\n", a)
 		}
 		fmt.Println("\nThen make a new kit to keep, because this one is now in use:\n\n    knock recovery-kit")
 		return nil
 	}
+}
+
+// otherOwners names the owners that are not this computer's key. One of them
+// is the key on the computer that was lost.
+func (s *session) otherOwners() (names []string) {
+	for _, a := range s.log.Admins() {
+		if a.Key != trust.PublicKey(s.key) && a.Role == trust.Owner {
+			names = append(names, a.Name)
+		}
+	}
+	return names
+}
+
+// recoverNetwork takes the key from raw, the long line of a recovery kit, and
+// makes it this computer's admin key.
+func recoverNetwork(ctx context.Context, raw string) (*session, error) {
+	l, err := link.Parse(raw)
+	if err != nil || l.Kind != link.Recover {
+		return nil, errors.New("this needs the long line at the end of a recovery kit; check that it was copied completely")
+	}
+	dir, err := adminDir()
+	if err != nil {
+		return nil, err
+	}
+	key := ed25519.NewKeyFromSeed(l.Secret[:])
+	unlock, err := dir.Lock()
+	if err != nil {
+		return nil, err
+	}
+	var old adminState
+	err = dir.Load(adminFile, &old)
+	unlock()
+	if err == nil {
+		return nil, fmt.Errorf("%s already holds an admin key; set KNOCK_ADMIN_DIR to keep another one", dir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	// The kit lists every server of the day it was made. Any one that
+	// answers will do.
+	var s *session
+	for _, server := range l.Servers {
+		if err = dir.Save(adminFile, adminState{Server: server.Addr, ServerKey: server.Key, Network: l.Network, Seed: key.Seed()}); err != nil {
+			return nil, err
+		}
+		if s, err = open(ctx); err == nil {
+			break
+		}
+		// Leave nothing behind that looks like a working admin key.
+		os.Remove(filepath.Join(string(dir), adminFile))
+		var said *api.Error
+		if errors.As(err, &said) {
+			break // a server answered, and the answer was no
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the kit's key was not accepted: %w", err)
+	}
+	return s, nil
 }

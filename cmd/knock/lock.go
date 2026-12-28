@@ -148,28 +148,35 @@ func (a *adminState) seed() ([]byte, error) {
 	if seed, ok := opened.seeds[id]; ok {
 		return seed, nil
 	}
+	prompt := "Passphrase for the admin key: "
 	for try := 0; ; try++ {
-		phrase, err := askPassphrase("Passphrase for the admin key: ")
+		phrase, err := askPassphrase(prompt)
 		if err != nil {
 			return nil, err
 		}
 		seed, err := a.Sealed.open(phrase, a.Network)
 		if err == nil {
-			if opened.seeds == nil {
-				opened.seeds = map[string][]byte{}
-			}
-			opened.seeds[id] = seed
+			keep(id, seed)
 			return seed, nil
 		}
 		if !errors.Is(err, errPhrase) || try == 2 {
 			return nil, err
 		}
-		fmt.Fprintln(os.Stderr, "That is not the passphrase. Try again.")
+		prompt = "That is not the passphrase. Try again: "
 	}
 }
 
-// lockKey puts the admin key in dir behind a passphrase, or takes it out.
-func lockKey(dir node.Dir, lock bool) error {
+// keep remembers an unlocked key for this process. Callers hold opened.
+func keep(id string, seed []byte) {
+	if opened.seeds == nil {
+		opened.seeds = map[string][]byte{}
+	}
+	opened.seeds[id] = seed
+}
+
+// lockKey puts the admin key in dir behind a passphrase, or takes it out. It
+// asks for a new passphrase, twice, with ask.
+func lockKey(dir node.Dir, lock bool, ask func(prompt string) (string, error)) error {
 	unlock, err := dir.Lock()
 	if err != nil {
 		return err
@@ -183,7 +190,7 @@ func lockKey(dir node.Dir, lock bool) error {
 	}
 	switch {
 	case lock && a.Sealed != nil:
-		return errors.New("the admin key already has a passphrase; run 'knock admin unlock' first to change it")
+		return errors.New("the admin key already has a passphrase; take it off first to change it")
 	case !lock && a.Sealed == nil:
 		return errors.New("the admin key has no passphrase")
 	}
@@ -193,20 +200,16 @@ func lockKey(dir node.Dir, lock bool) error {
 	}
 	if !lock {
 		a.Seed, a.Sealed = seed, nil
-		if err := dir.Save(adminFile, a); err != nil {
-			return err
-		}
-		fmt.Println("The admin key no longer needs a passphrase. Anyone who can read the file has the key.")
-		return nil
+		return dir.Save(adminFile, a)
 	}
-	phrase, err := askPassphrase("New passphrase for the admin key: ")
+	phrase, err := ask(fmt.Sprintf("New passphrase for the admin key, at least %d characters: ", minPhrase))
 	if err != nil {
 		return err
 	}
 	if len(phrase) < minPhrase {
 		return fmt.Errorf("use at least %d characters; several words are easier to type than symbols", minPhrase)
 	}
-	if again, err := askPassphrase("The same again: "); err != nil || again != phrase {
+	if again, err := ask("The same again: "); err != nil || again != phrase {
 		return errors.Join(errors.New("the two were not the same, so nothing was changed"), err)
 	}
 	if a.Sealed, err = seal(seed, phrase, a.Network); err != nil {
@@ -216,7 +219,10 @@ func lockKey(dir node.Dir, lock bool) error {
 	if err := dir.Save(adminFile, a); err != nil {
 		return err
 	}
-	fmt.Println("The admin key now needs this passphrase for every change. There is no way to get it back if you forget it:")
-	fmt.Println("keep a recovery kit ('knock recovery-kit'). Copies of the key file made before now are not protected.")
+	// Whoever just chose the passphrase is not asked for it again by this
+	// program.
+	opened.Lock()
+	keep(string(a.Sealed.Box)+string(a.Network[:]), seed)
+	opened.Unlock()
 	return nil
 }

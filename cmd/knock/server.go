@@ -64,6 +64,12 @@ func serverCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
+		switch args[0] {
+		case "add":
+			fmt.Printf("Added %s.\n", l.Servers[0].Addr)
+		case "remove":
+			fmt.Printf("Removed %s. Keep it running, if it still does, until the list below no longer shows it.\nDelete its data if you want to add it again later.\n\n", args[1])
+		}
 		return s.settle(ctx)
 	}
 }
@@ -96,7 +102,6 @@ func (s *session) addServer(ctx context.Context, l link.Link) error {
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("Added %s.\n", added.Addr)
 	return nil
 }
 
@@ -114,7 +119,6 @@ func (s *session) removeServer(ctx context.Context, addr string) error {
 	}); err != nil {
 		return err
 	}
-	fmt.Printf("Removed %s. Keep it running, if it still does, until the list below no longer shows it.\nDelete its data if you want to add it again later.\n\n", addr)
 	return nil
 }
 

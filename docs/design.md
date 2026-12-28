@@ -101,8 +101,44 @@ could be changed to steal the admin key, which would undo the whole design.
 - The page chooses light or dark colours and remembers that choice in the browser. Nothing else is
   stored there.
 
+- Rewind, on the Access page, replays the log up to any change and draws who could open what right
+  after it, as of the time that change was signed. It is computed on this computer from entries it
+  verified. What devices said they ran on that day is not in the log, so requirements are left out,
+  and whether a device was switched on is not known either.
+- Motion says that something happened: a page that was opened, a rule that was changed, a device that
+  came or went, someone waiting at the door. Nothing moves for a person who asked for stillness.
+
 Someone who can run programs as the admin's user can read the admin key anyway; the dashboard does
 not protect against that.
+
+### Everything from the page
+
+Whatever a command does, the page does too, so that nobody needs a terminal on their own computer.
+The commands stay, and each dialog shows the one that does the same.
+
+- **Before a network exists** the page opens on Start: start a network, connect this computer to
+  someone's network, make a key for an owner to add, take over with a recovery kit, or draw first.
+  These requests are served without an admin key. A key that no owner has added yet shows "waiting
+  for an owner" and can be put aside; the file is renamed, never deleted.
+- **A secret never passes through the browser.** A claim link, a recovery key, an invite link on a
+  computer with no admin key, and the key's passphrase are asked for in a window that the operating
+  system draws (`osascript` on macOS; `zenity` or `kdialog` on Linux) and go straight to knock. The
+  page only learns that it happened. Extensions, the clipboard history of a page and the browser's
+  saved form data are thereby out of the picture. `KNOCK_ASKPASS` names a program to ask instead,
+  as `SSH_ASKPASS` does. With no way to open a window the page says so and gives the command.
+- **A key with a passphrase** leaves the page locked until the passphrase is given in such a window.
+  One closed window does not bring up another: the page waits for the person to ask again.
+- **Connecting this computer** installs `knock up` as a service (`knock service install`: a launchd
+  daemon on macOS, a systemd unit on Linux) so that it starts with the computer. That takes the
+  administrator's password, which the system asks for itself (`osascript … with administrator
+  privileges`, or `pkexec`); knock never sees it. Only fixed words reach that command, and the invite
+  link travels in a file only this user can read. The program the service runs is copied to a place
+  that only root can write, so no user can swap it afterwards.
+- **The code of this computer** is the one exception to "the page never shows a code": while this
+  computer itself waits to be let in, its page is the device's own screen, and shows the code for
+  an admin elsewhere to type. It never shows the code of another device.
+- **A shortcut** on the desktop opens the dashboard. A dashboard started that way stops ten minutes
+  after its page was closed, and the page can stop it at once.
 
 ### Canvas
 
@@ -333,6 +369,14 @@ Nothing is allowed until a signed policy allows it. A policy is a short text fil
 - **Changes are shown first.** `knock policy check` and `apply` list what each device gains and
   loses. `knock explain laptop nas tcp/22` names the rule that allows something.
 
+A rule can be **turned off** without being deleted: `off allow laptop -> nas: tcp/22`. It stays in
+the signed policy, is checked like any rule, and opens nothing, so that shutting a door for a while
+does not mean remembering how it was opened. Turning it on is deleting one word, previewed and
+signed like every change. A device or server from before 0.2 does not know such a rule. A server
+refuses the change, so servers are updated first; a device, as with anything it does not know, stops
+taking changes there and keeps the rules it had. The preview says so the first time a rule is turned
+off, and names the devices that said they run an older knock.
+
 Rules are one-way. Replies are recognized as follows:
 
 | Protocol | A reply is |
@@ -390,7 +434,7 @@ A policy can say what devices must run to open anything:
 - **A server can only make it worse for a device, not better.** It can hide a device's newest
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
-- A release sets the version of knock when it is built; a build from source says `0.1.0`.
+- A release sets the version of knock when it is built; a build from source says `0.2.0`.
   `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
   `knock explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a

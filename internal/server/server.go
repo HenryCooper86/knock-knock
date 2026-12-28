@@ -615,7 +615,11 @@ func (s *Server) handleSubmit(who trust.Key, _ http.ResponseWriter, r *http.Requ
 		return nil, err
 	}
 	signer, at, err := trust.EntrySigner(in.Entry)
-	if err != nil || signer != who {
+	if err != nil {
+		// Most often a change of a kind that this server is too old to know.
+		return nil, fail(http.StatusBadRequest, "this server cannot read the entry (%v); if it is of a newer kind, update the server first", err)
+	}
+	if signer != who {
 		return nil, fail(http.StatusBadRequest, "entry must be signed by the caller")
 	}
 	s.mu.Lock()

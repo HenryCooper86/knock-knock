@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -53,6 +54,33 @@ func newTestNet(t *testing.T, flags ...string) *testNet {
 	n.ok(dispatch(t.Context(), "create", append(flags, link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: addr, Key: trust.PublicKey(key)}}, Secret: code}.String())))
 	n.relink()
 	return n
+}
+
+// newServer starts a server that nobody has claimed, as knock-server does,
+// and returns its claim link.
+func newServer(t *testing.T) link.Link {
+	t.Helper()
+	s, err := server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Serve(ctx, ln)
+	}()
+	t.Cleanup(func() {
+		stop()
+		<-done
+		s.Close()
+	})
+	code, _ := s.ClaimCode()
+	return link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: ln.Addr().String(), Key: s.Key()}}, Secret: code}
 }
 
 // relink gets a new join link, as an admin does after changing how to sign in.
@@ -364,7 +392,32 @@ func TestDashboardSignIn(t *testing.T) {
 	n.ok(<-joined)
 	n.must("state", m{}, &s)
 	if len(s.Devices) != 1 || s.Devices[0].Owner != "alice@example.com" {
-		t.Errorf("%+v", s.Devices)
+		t.Fatalf("%+v", s.Devices)
+	}
+	// When Alice leaves, everything she signed in with goes in one step,
+	// and only if the page showed exactly those devices.
+	alice := s.Devices[0].ID
+	n.enroll("nas")
+	n.must("state", m{}, &s)
+	other := s.Devices[0].ID
+	if other == alice {
+		other = s.Devices[1].ID
+	}
+	for name, in := range map[string]m{
+		"nobody":         {"owner": "", "ids": []string{alice}},
+		"a stranger":     {"owner": "bob@example.com", "ids": []string{}},
+		"an old list":    {"owner": "alice@example.com", "ids": []string{}},
+		"another device": {"owner": "alice@example.com", "ids": []string{other}},
+		"one too many":   {"owner": "alice@example.com", "ids": []string{alice, other}},
+	} {
+		if n.call("revoke-person", in, nil) == "" {
+			t.Errorf("%s: removed", name)
+		}
+	}
+	n.must("revoke-person", m{"owner": "alice@example.com", "ids": []string{alice}}, nil)
+	n.must("state", m{}, &s)
+	if len(s.Devices) != 1 || s.Devices[0].Name != "nas" {
+		t.Errorf("after Alice left: %+v", s.Devices)
 	}
 }
 
@@ -754,8 +807,17 @@ func TestSecondAdminAndTwoPersonRule(t *testing.T) {
 	var made adminState
 	n.ok(node.Dir(second).Load(adminFile, &made))
 	key := trust.PublicKey(ed25519.NewKeyFromSeed(made.Seed)).String()
-	if e := n.call("state", m{}, nil); !strings.Contains(e, "knock admin add "+key) {
-		t.Fatalf("a key nobody added: %q", e)
+	// The page shows the key to pass on, and can do nothing else with it.
+	var late struct {
+		Planning bool
+		Unknown  string
+	}
+	n.must("state", m{}, &late)
+	if !late.Planning || late.Unknown != key {
+		t.Fatalf("a key nobody added: %+v", late)
+	}
+	if e := n.call("invite", m{"uses": 1, "hours": 1, "groups": []string{}}, nil); !strings.Contains(e, "knock admin add "+key) {
+		t.Fatalf("a key nobody added made an invite: %q", e)
 	}
 
 	as(first)
@@ -1126,6 +1188,19 @@ func TestAdminKeyPassphrase(t *testing.T) {
 		t.Fatal("recording the kit took the passphrase away")
 	}
 
+	// The program that locked the key still holds it. One that starts later
+	// has to ask.
+	forget := func() {
+		opened.Lock()
+		opened.seeds = nil
+		opened.Unlock()
+	}
+	answers, asked = nil, 0
+	n.must("invite", m{"uses": 1, "hours": 1, "groups": []string{}}, nil)
+	if asked != 0 {
+		t.Fatalf("asked %d times right after locking", asked)
+	}
+	forget()
 	// Wrong three times is refused. Right once is enough for the process.
 	answers = []string{"a", "b", "c"}
 	if e := n.call("state", m{}, nil); !strings.Contains(e, "not the passphrase") {
