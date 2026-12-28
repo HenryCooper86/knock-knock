@@ -1081,7 +1081,7 @@ export function makeCanvas(k) {
         if (!made) return;
         const mine = plan.things.find((x) => x.id === t.id);
         if (mine) { mine.invite = made.id; changed(); }
-        next(`The link for ${t.name}`, lede(`It is shown only once and works until ${when(made.until)}. Send it by a private channel.`), h("code", { className: "secret" }, made.link),
+        next(`The link for ${t.name}`, lede(`It is shown only once and works until ${when(made.until)}. Send it by a private channel.`), h("code", { className: "secret" }, made.link), k.forPhone(made.link),
           steps([["On the device", `They open knock, choose Connect this computer, call it ${t.name}, and paste the link when a window asks for it.`, k.terminal(`sudo knock join --name ${t.name} -`, "sudo knock service install")],
             ["The canvas notices", `${t.name} turns from planned to real here, and the doors that waited for it can be signed.`]]),
           actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));

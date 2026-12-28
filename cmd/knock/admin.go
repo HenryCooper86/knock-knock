@@ -442,6 +442,7 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	expires := fs.Duration("expires", 24*time.Hour, "how long the link works")
 	groupList := fs.String("groups", "none", "groups for devices that use the link")
 	devices := fs.String("devices-expire", "never", "when its devices expire: 90d, 2027-01-10 or never")
+	code := fs.Bool("qr", false, "also show the link as a QR code, for a phone to scan")
 	return func([]string) error {
 		groups, err := parseGroups(*groupList)
 		if err != nil {
@@ -461,6 +462,12 @@ func invite(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		}
 		fmt.Fprintf(os.Stderr, "On the device, run 'sudo knock join -' and paste this link:\n\n")
 		fmt.Println(l)
+		if *code {
+			fmt.Fprintf(os.Stderr, "\nOr scan it with the knock app on a phone:\n\n")
+			if err := printQR(os.Stderr, l.String()); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintf(os.Stderr, "\nKeep it private. It enrolls %d device(s) without approval until %s.\n", *uses, until.Format("2 Jan 15:04"))
 		if !end.IsZero() {
 			fmt.Fprintf(os.Stderr, "They expire on %s unless you renew them with 'knock expire'.\n", end.Format("2 Jan 2006 15:04"))
@@ -616,13 +623,19 @@ func guestText(l *trust.Log, g *trust.Guest) string {
 	return strings.Join(allow, ", ") + " on " + to.Name
 }
 
-func joinLink(ctx context.Context, _ *flag.FlagSet) func([]string) error {
+func joinLink(ctx context.Context, fs *flag.FlagSet) func([]string) error {
+	code := fs.Bool("qr", false, "also show the link as a QR code, for a phone to scan")
 	return func([]string) error {
 		s, err := open(ctx)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("sudo knock join %s\n", s.link(link.Join, trust.Key{}))
+		l := s.link(link.Join, trust.Key{})
+		fmt.Printf("sudo knock join %s\n", l)
+		if *code {
+			fmt.Fprintf(os.Stderr, "\nOr scan it with the knock app on a phone:\n\n")
+			return printQR(os.Stderr, l.String())
+		}
 		return nil
 	}
 }

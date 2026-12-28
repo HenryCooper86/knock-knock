@@ -109,12 +109,18 @@ class MainActivity : ComponentActivity() {
 private fun App(opened: String?, taken: () -> Unit) {
     val p = LocalPalette.current
     val state by Knock.state.collectAsStateWithLifecycle()
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var scanned by rememberSaveable { mutableStateOf<String?>(null) }
     Box(Modifier.fillMaxSize().background(p.bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
         val device = state.device
         when {
             device != null -> Home(device, state, opened, taken)
             state.code != null -> Waiting(state.code!!)
-            else -> Join(state, opened, taken)
+            else -> {
+                Join(state, opened ?: scanned, taken = { taken(); scanned = null }, scan = { scanning = true })
+                // Over the join screen, which keeps what was typed in it.
+                if (scanning) Scan(found = { scanned = it; scanning = false }, close = { scanning = false })
+            }
         }
     }
 }
@@ -136,7 +142,7 @@ private fun inspect(text: String): Result<LinkInfo>? {
 }
 
 @Composable
-private fun Join(state: Knock.State, opened: String?, taken: () -> Unit) {
+private fun Join(state: Knock.State, opened: String?, taken: () -> Unit, scan: () -> Unit) {
     val p = LocalPalette.current
     val context = LocalContext.current
     var link by rememberSaveable { mutableStateOf("") }
@@ -155,13 +161,14 @@ private fun Join(state: Knock.State, opened: String?, taken: () -> Unit) {
         Spacer(Modifier.height(28.dp))
         Title("Join a network")
         Spacer(Modifier.height(10.dp))
-        Body("Paste the link your admin gave you. A knock:// link that you tap on this phone also opens here.")
+        Body("Scan the code on your admin's screen, or paste the link they gave you. A knock:// link that you tap on this phone also opens here.")
         Spacer(Modifier.height(28.dp))
 
         Label("Link")
         Field(link, { link = it.trim() }, placeholder = "knock://…", mono = true, lines = 4)
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Quiet("Scan a code", Icons.Scan, scan)
             Quiet("Paste", Icons.Copy) {
                 val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
                 clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { link = it.trim() }

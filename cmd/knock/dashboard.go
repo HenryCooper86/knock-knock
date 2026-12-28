@@ -169,7 +169,7 @@ func (d *dash) handler() http.Handler {
 		"server-add": addServerHere, "server-remove": removeServerHere, "sign-in": setSignIn, "key-lock": lockHere,
 		"state": d.state, "access": deviceAccess, "explain": explainAccess, "activity": activity, "rewind": rewind,
 		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "revoke-person": revokePerson, "groups": changeGroups, "expiry": changeExpiry,
-		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice,
+		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice, "qr": linkQR,
 		"route-add": routeAdd, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
@@ -202,7 +202,7 @@ var beforeNetwork = []string{"state", "plan", "plan-save", "plan-try", "here-con
 
 // These never open the admin key: they are for a computer that has none, or
 // they look after the dashboard itself.
-var withoutKey = []string{"network-create", "network-recover", "admin-new", "admin-forget", "unlock", "quit", "shortcut", "here", "here-run", "logs-add", "logs-remove"}
+var withoutKey = []string{"network-create", "network-recover", "admin-new", "admin-forget", "unlock", "quit", "shortcut", "here", "here-run", "logs-add", "logs-remove", "qr"}
 
 // serve runs a for the page.
 func (d *dash) serve(w http.ResponseWriter, r *http.Request, path string, a action) {
