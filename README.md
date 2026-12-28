@@ -222,6 +222,23 @@ Each dialog also shows the command that does the same.
     `--history` also sends every change so far; `--send changes,alarms` chooses. The dashboard has
     the same under This computer. These were tested against stand-ins, not the real services.
 
+18. **Let it tell you, and get changes ready.** A workflow says: when this happens, tell somebody
+    and prepare a change. In the dashboard, open Workflows and drag blocks into place. From a
+    terminal:
+
+        sudo ./bin/knock workflows channel add slack                   # asks for the webhook address, without showing it
+        sudo ./bin/knock workflows channel add email --server smtp://mail.example.com:587 --from knock@example.com --to you@example.com
+        ./bin/knock workflows show > flows.json                        # edit, then:
+        sudo ./bin/knock workflows set --file flows.json
+        sudo ./bin/knock workflows test new-devices                    # once, with a made-up event
+        ./bin/knock workflows                                          # what runs, and what waits for you to sign
+
+    A workflow can tell a chat, a web address or a mailbox, and it can prepare a change for a device:
+    remove it, renew it, or move it into or out of a group. It cannot make that change. What it
+    prepared waits in the dashboard until an admin reviews and signs it. The device runs its
+    workflows itself, on what it verified, so a server can neither start one nor silence one.
+    Tested against stand-ins for a chat, a web address and a mail server, not the real services.
+
 When two devices do not talk, run `knock doctor <name>` on one of them. It says which of these is the
 reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
 off, or traffic the rules refused.

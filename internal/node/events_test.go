@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"knock-knock/internal/filter"
+	"knock-knock/internal/flow"
 	"knock-knock/internal/stream"
 	"knock-knock/internal/trust"
 )
@@ -70,6 +71,65 @@ func TestChangesAreSentOn(t *testing.T) {
 		s, err := a.Status()
 		return err == nil && len(s.Streams) == 1 && s.Streams[0].Sent == len(events()) && s.Streams[0].Error == "" && s.Streams[0].To == hook.URL
 	})
+}
+
+// A device runs its workflows on the changes it verified: it tells a chat,
+// and leaves a change for an admin to sign. What was signed before the
+// workflow was made starts nothing.
+func TestWorkflowsRunOnVerifiedChanges(t *testing.T) {
+	t.Parallel()
+	n := newNetwork(t)
+	var mu sync.Mutex
+	var got []string
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		var in struct{ Text string }
+		b, _ := io.ReadAll(q.Body)
+		json.Unmarshal(b, &in)
+		mu.Lock()
+		got = append(got, in.Text)
+		mu.Unlock()
+	}))
+	t.Cleanup(chat.Close)
+	said := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }
+
+	dir := n.join("nas")
+	c := flow.Config{Channels: []flow.Channel{{Name: "chat", Kind: "slack", URL: chat.URL, Made: time.Now()}}, Flows: []flow.Flow{
+		{Name: "new-devices", On: flow.Trigger{Event: "device_added"}, Do: []flow.Step{{Kind: "tell", Channel: "chat", Text: "{device} joined {network}"}, {Kind: "prepare", Change: "add_group", Group: "new"}}},
+	}}
+	n.ok(c.Check())
+	n.ok(c.Save(string(dir)))
+	a := n.with(dir, func(o *Options) { o.streamTick = 20 * time.Millisecond })
+	eventually(t, "the workflow to be in use", func() bool { s, err := a.Status(); return err == nil && len(s.Workflows) == 1 && len(s.Channels) == 1 })
+	if s, _ := a.Status(); s.Channels[0].Where != "a chat at 127.0.0.1" || strings.Contains(s.Channels[0].Where, chat.URL) {
+		t.Fatalf("the status gives the channel as %+v", s.Channels[0])
+	}
+
+	n.join("tv")
+	n.refresh()
+	eventually(t, "the chat to hear of tv", func() bool { return len(said()) == 1 })
+	if text := said()[0]; text != "tv joined home\nFrom knock on nas, network home. Workflow: new-devices." {
+		t.Fatalf("the chat got %q", text)
+	}
+	eventually(t, "the change to be prepared", func() bool { s, err := a.Status(); return err == nil && len(s.Prepared) == 1 })
+	s, _ := a.Status()
+	if d := s.Prepared[0]; d.Text() != "Put tv in the group new" || d.Flow != "new-devices" || !strings.HasPrefix(d.Why, "Added tv") {
+		t.Fatalf("prepared: %+v", d)
+	}
+	if st := s.WorkflowStatus[0]; st.Runs != 1 || st.Error != "" {
+		t.Fatalf("status: %+v", st)
+	}
+	// nas itself joined before the workflow was made, and the workflow did
+	// not change the network: tv is in no group.
+	if len(said()) != 1 {
+		t.Fatalf("the chat heard %q", said())
+	}
+	a.mu.Lock()
+	for _, d := range a.log.Devices() {
+		if len(d.Groups) != 0 {
+			t.Errorf("%s is in %v, and nobody signed that", d.Name, d.Groups)
+		}
+	}
+	a.mu.Unlock()
 }
 
 func TestWatcher(t *testing.T) {

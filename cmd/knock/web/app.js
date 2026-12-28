@@ -1,6 +1,7 @@
 import { ICONS } from "./icons.js";
 import { makeCanvas } from "./canvas.js";
 import { makeSetup } from "./setup.js";
+import { makeWorkflows } from "./workflows.js";
 
 // All text from the network is inserted as text, never as HTML.
 const $ = (id) => document.getElementById(id);
@@ -1319,7 +1320,11 @@ const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run
   status, deviceDrawer, removeDialog, shareDialog, explain, addNetwork, state: () => state, events: () => events,
   rules: { get: () => draft ?? state.policy, raw: () => draft, set: (text) => { draft = text; shown.view = ""; } } });
 
-const views = { start: () => setup.startView(), here: () => setup.hereView(), canvas: () => [canvas.root], overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, admins: adminsView, servers: serversView, settings: settingsView };
+// Workflows are this computer's, like its log destinations; what they prepared is signed with the dialogs of this page.
+const flows = makeWorkflows({ h, icon, api, say, ask, sure, run, actions, cancel, problem, form, field, lede, cols, help, head, table, changes, plural, ago, when, showGroups, removeDialog, groupNames,
+  render: () => render(), state: () => state, dialog: () => $("dialog"), section: () => section() });
+
+const views = { start: () => setup.startView(), here: () => setup.hereView(), canvas: () => [canvas.root], overview: overviewView, devices: devicesView, groups: groupsView, invites: invitesView, access: accessView, rules: rulesView, networks: networksView, activity: activityView, workflows: () => flows.view(), admins: adminsView, servers: serversView, settings: settingsView };
 // Until a network exists there is where to start, the canvas and this computer.
 const BEFORE = ["start", "canvas", "here"];
 function section() {
@@ -1337,7 +1342,7 @@ function render(force = false) {
   $("summary").textContent = state.planning ? (state.unknown ? "Waiting for an owner" : "Not built yet") : `${online} of ${plural(state.devices.length, "device")} online`;
   $("me").replaceChildren(h("span", { className: "avatar me" }, state.me.name.slice(0, 1).toUpperCase()), h("span", {}, h("strong", {}, state.me.name), h("small", {}, roles[state.me.role] + ", on this computer")));
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
-  const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length };
+  const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length, prepared: flows.waiting() };
   for (const c of document.querySelectorAll("[data-count]")) {
     const now = String(counts[c.dataset.count] || "");
     if (c.textContent === now) continue;

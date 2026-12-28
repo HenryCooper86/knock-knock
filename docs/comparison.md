@@ -64,7 +64,7 @@ knock-knock stands on each:
 | **AI security:** a gateway to model providers with budgets | Not planned. A different product |
 | **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
 | **Logging:** Datadog, Elastic, Wazuh, generic HTTP | Done, and sent by a device that verified the events instead of by the server: those four, plus syslog and a file. Checked against stand-ins built from each service's documentation, not against the services |
-| **Every platform:** Linux, Windows, macOS, iOS, Android | Linux and macOS. Windows is next, then phones (row 3) |
+| **Every platform:** Linux, Windows, macOS, iOS, Android | Linux and macOS. Windows and Android are built and being tested; iPhone is next (row 3) |
 
 ## What NetBird has that knock-knock lacks
 
@@ -102,7 +102,7 @@ without trusting the server.
 | 27 | **Operating it:** backup and restore, monitoring dashboards, Helm and Ansible | Backup is the admin's copy of the log, which we have but cannot restore from yet (H). |
 | 28 | **An AI gateway** (models, usage limits, guardrails), an assistant, and an MCP server | A different product. Not planned. |
 | 29 | **A read-only role** (auditor), and one that may change networking only | A fourth role in the signed log that may sign nothing. Reading needs no key at all here: `knock dashboard` on a computer with a copy of the log could show everything and change nothing. |
-| 30 | **Notifications to a webhook or to Slack** (a device waits, a router is down) | **Partly done:** a device posts alarms and changes to any HTTP endpoint (item 11). Missing: Slack's message format, email, and "a device waits", which only an admin's computer knows. The server must not be the one that tells. |
+| 30 | **Notifications to a webhook or to Slack** (a device waits, a router is down) | **Done, as workflows:** a device tells a chat (Slack's webhook format), a web address or a mailbox when a device joins or leaves, is about to expire, knocks where it may not, when access or admins change, or when a server looks dishonest. The same workflow can prepare a change for an admin to sign. Built by dragging blocks in the dashboard, or `knock workflows`. Missing: "a device waits", which only the server claims, and Teams. Tested against stand-ins. The device tells, never the server. |
 | 31 | **Choosing among several routers** by an order, by direct before relayed, then by latency; and a router that keeps source addresses | Belongs with item 7. |
 | 32 | **Turning managed DNS off** for a group or one device | A local flag, like blocking inbound in item 26. |
 | 33 | **Locked settings and enrolment through device management** (MDM) | Packaging, once there are releases (C). |
@@ -178,6 +178,10 @@ apps. We have Linux and macOS.
   step from the Devices page. Doing it automatically when the directory drops them is item 12.
 - **Hardware-held admin key** (passkey or security key), so that malware on the admin's computer
   cannot copy it.
+- ~~Automation that cannot act alone.~~ **Done:** workflows. When something happens that a device
+  verified, a workflow tells a channel and prepares a change; an admin reviews and signs it, or
+  does not. Automation elsewhere acts with the control plane's authority. Here it has none: it
+  holds no key, and the server cannot start it or stop it.
 
 ## Suggested order
 
@@ -192,7 +196,7 @@ apps. We have Linux and macOS.
 8. Version in the announcement, then the device list details (24, g).
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
 10. Route failover and the choice among routers (items 7 and 31), then exit failover (1).
-11. A read-only role (29) and the rest of notifications (30). ~~Events to a log system (11, k).~~ Done.
+11. A read-only role (29). ~~Notifications (30), as workflows that tell and prepare.~~ ~~Events to a log system (11, k).~~ Done.
 12. Windows client, then mobile (item 3).
 
 The items already listed at the end of the design document (hardware admin key protection, WireGuard key

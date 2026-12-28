@@ -128,6 +128,9 @@ func TestTwoPersonRule(t *testing.T) {
 	if l.Policy() == nil || len(l.Proposals()) != 0 {
 		t.Fatal("approval did not apply the change")
 	}
+	if evs := must[[]Event](t)(History(l.ID(), l.Since(0))); evs[len(evs)-1].Kind != "approve" || evs[len(evs)-1].Applied != "policy" {
+		t.Fatalf("an approval does not say what it made: %+v", evs[len(evs)-1])
+	}
 	refuse(t, l, must[Signed](t)(l.SignApprove(manager, id)), "no such proposal")
 
 	// Other kinds are still one admin's to make. A proposal can be withdrawn

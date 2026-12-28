@@ -19,6 +19,7 @@ import (
 
 	"knock-knock/internal/api"
 	"knock-knock/internal/filter"
+	"knock-knock/internal/flow"
 	"knock-knock/internal/path"
 	"knock-knock/internal/policy"
 	"knock-knock/internal/stream"
@@ -111,6 +112,8 @@ type Agent struct {
 
 	// streams sends what this device verified and saw to log systems.
 	streams *stream.Runner
+	// flows runs this device's workflows on the same events.
+	flows *flow.Runner
 
 	routeProblems map[string]string // by route name
 	exitProblem   string
@@ -139,8 +142,10 @@ func NewAgent(opt Options) (*Agent, error) {
 	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
 	a.routing.Store(&routing{})
 	a.streams = stream.NewRunner(string(opt.Dir), a)
+	a.flows = flow.NewRunner(string(opt.Dir), a)
 	if opt.streamTick > 0 {
 		a.streams.Tick = opt.streamTick
+		a.flows.Tick = opt.streamTick
 	}
 	if p := opt.Platform; p != nil {
 		a.report.System, a.report.Release = p.System, clean(p.Release)
@@ -220,7 +225,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer cancel(nil)
 	var wg sync.WaitGroup
 	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop, a.clockLoop, a.watchLoop,
-		func(ctx context.Context) error { a.bind.Run(ctx); return nil }, func(ctx context.Context) error { a.streams.Run(ctx); return nil }} {
+		func(ctx context.Context) error { a.bind.Run(ctx); return nil }, func(ctx context.Context) error { a.streams.Run(ctx); return nil }, func(ctx context.Context) error { a.flows.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
 				cancel(err)
@@ -238,6 +243,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		// reads its events should hear that from it, and not only silence.
 		last, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		a.streams.Flush(last)
+		stop()
+		last, stop = context.WithTimeout(context.Background(), 10*time.Second)
+		a.flows.Flush(last)
 		stop()
 	}
 	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {

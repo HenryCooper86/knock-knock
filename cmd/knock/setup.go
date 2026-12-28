@@ -254,16 +254,21 @@ var asRoot = func(ctx context.Context, why string, args ...string) error {
 // into 'knock join' instead of being read from one.
 func byHand(args []string) string {
 	var keep, join []string
-	if len(args) > 2 && args[0] == "logs" {
+	if len(args) > 2 && (args[0] == "logs" || args[0] == "workflows") {
 		// A key is typed where the command asks for it, and the address of
 		// an endpoint was in a file too.
+		token := args[2] == "http" || (len(args) > 3 && args[3] == "web")
 		for _, a := range args {
 			switch {
 			case a == "--page":
 			case strings.HasPrefix(a, "--key-file="):
-				if args[2] == "http" {
+				if token {
 					keep = append(keep, "--auth")
 				}
+			case strings.HasPrefix(a, "--file="):
+				keep = append(keep, "--file", "'a file with the workflows, as knock workflows show prints them'")
+			case strings.HasPrefix(a, "--url-file=") && args[0] == "workflows":
+				// The command asks for the address itself.
 			case strings.HasPrefix(a, "--sign-file="):
 				keep = append(keep, "--sign")
 			case strings.HasPrefix(a, "--url-file="):
@@ -318,7 +323,9 @@ type connecting struct {
 	Busy    bool   `json:"busy"`
 	Code    string `json:"code,omitempty"`    // shown on this device; an admin has to enter it
 	Problem string `json:"problem,omitempty"` // why the last try failed
-	note    string
+	// Declined says that the last try ended because nobody gave the password.
+	Declined bool `json:"declined,omitempty"`
+	note     string
 }
 
 // webHere is this computer as a device of the network.
@@ -405,7 +412,7 @@ func (d *dash) elevate(why, scratch string, args ...string) error {
 		err := asRoot(ctx, why, args...)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		d.trying = connecting{}
+		d.trying = connecting{Declined: errors.Is(err, errDeclined)}
 		if err != nil && !errors.Is(err, errDeclined) {
 			d.trying.Problem = err.Error()
 		}
