@@ -1,5 +1,7 @@
-// The canvas shows the network as a drawing that can be changed: devices as
-// cards, groups as boxes around them, and a line for every door a rule opens.
+// The canvas shows the network as a network diagram that can be changed:
+// devices as pictures with their name under them, groups as dashed frames
+// around them, the server apart in its cloud, and an arrow for every door a
+// rule opens.
 // Things can be drawn before they exist. Those are the plan, which is a file on
 // this computer that nobody signs. Making a planned thing real is always one of
 // the ordinary signed changes, shown first and confirmed like anywhere else.
@@ -8,7 +10,10 @@
 // out, draws lines between them and follows the pointer. The second half says
 // what the boxes and lines mean.
 
-const CW = 176, CH = 46, PAD = 12, HEAD = 36, GAP = 8, ROOM = 28;
+const CW = 96, CH = 80, PAD = 10, HEAD = 34, GAP = 4, ROOM = 28;
+// A device's picture is a square of PL. A group's name stands above its frame, which starts LIFT lower.
+const PL = 36, LIFT = 20, LEAST = 156;
+const CLOUD = "M33 112H137a27 27 0 0 0 4.500-53.600a36 36 0 0 0-65.700-18a24.300 24.300 0 0 0-39.600 12.600a29.700 29.700 0 0 0-1.800 59z";
 const LOOKS = [["laptop", "Laptop", "devices"], ["phone", "Phone", "phone"], ["computer", "Desktop computer", "computer"], ["server", "Server", "servers"], ["storage", "Storage, such as a NAS", "storage"], ["tv", "TV or media box", "tv"], ["printer", "Print server", "printer"]];
 const lookIcon = (look) => LOOKS.find(([v]) => v === look)?.[2] ?? "devices";
 // Short names for what a door opens, for the label on its line.
@@ -35,6 +40,19 @@ function edgeOf(b, p) {
   return { x: c.x + dx * t, y: c.y + dy * t };
 }
 const N = (n) => n.toFixed(1);
+const plateOf = (b) => ({ x: b.x + b.w / 2 - PL / 2 - 3, y: b.y + 1, w: PL + 6, h: PL + 6 });
+const frameOf = (b) => ({ ...b, y: b.y + LIFT, h: b.h - LIFT });
+// heart is the point of a box that lines aim at: a device's picture, the middle of a frame.
+const heart = (b) => middle(b.t.kind === "group" ? frameOf(b) : b.t.kind === "server" ? b : plateOf(b));
+// rimOf says where a line from b towards p leaves b. A device's name stands
+// under its picture, so a line that leaves downwards starts under the name.
+function rimOf(b, p) {
+  if (b.t.kind === "group") return edgeOf(frameOf(b), p);
+  if (b.t.kind === "server") return edgeOf(b, p);
+  const pl = plateOf(b), c = middle(pl), q = edgeOf(pl, p);
+  if (p.y > c.y && q.y >= pl.y + pl.h - 0.5) { const t = (b.y + b.h - c.y) / (p.y - c.y); return { x: c.x + (p.x - c.x) * Math.min(1, t), y: c.y + (p.y - c.y) * Math.min(1, t) }; }
+  return q;
+}
 
 export function makeCanvas(k) {
   const { h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups } = k;
@@ -269,6 +287,8 @@ export function makeCanvas(k) {
     const zones = [...groups].sort().map((g) => ({ key: "g:" + g, kind: "group", name: g, members: things.filter((t) => t.groups?.[0] === g), also: things.filter((t) => t.groups?.slice(1).includes(g)) }));
     const free = things.filter((t) => !t.groups?.length);
     if (all) free.push({ key: "all", kind: "all", name: "*" });
+    // The server is no part of the plan: it is drawn so that the picture is whole.
+    if (things.length + zones.length + free.length > 0) free.push({ key: "srv", kind: "server", name: "the server" });
     const keyOf = (x) => (x === "*" ? "all" : x.startsWith("@") ? "g:" + x.slice(1) : names.get(x)?.key);
     const doors = [], lost = [];
     let nth = 0;
@@ -284,9 +304,10 @@ export function makeCanvas(k) {
   }
 
   function sizeOf(t) {
-    if (t.kind !== "group") return { w: t.kind === "all" ? 132 : CW, h: t.kind === "all" ? 34 : CH };
-    const n = t.members.length, cols = n > 8 ? 3 : n > 3 ? 2 : 1, rows = Math.max(1, Math.ceil(n / cols));
-    return { w: cols * CW + (cols - 1) * GAP + 2 * PAD, h: HEAD + rows * CH + (rows - 1) * GAP + PAD + (t.also.length ? 20 : 0), cols };
+    if (t.kind === "server") return { w: 168, h: 102 };
+    if (t.kind !== "group") return { w: CW, h: CH };
+    const n = t.members.length, cols = n <= 3 ? Math.max(1, n) : n <= 8 ? Math.ceil(n / 2) : 4, rows = Math.max(1, Math.ceil(n / cols));
+    return { w: Math.max(LEAST, cols * CW + (cols - 1) * GAP + 2 * PAD), h: HEAD + rows * CH + (rows - 1) * GAP + PAD + (t.also.length ? 18 : 0), cols };
   }
   // freeSpot finds room for a box that has no place yet, next to what is there.
   // Groups keep room between them for the doors and what they say.
@@ -297,15 +318,85 @@ export function makeCanvas(k) {
     for (let y = y0; y < y0 + 6000; y += 40) for (let x = x0; x === x0 || x + w <= wide; x += 40) if (!hits(x, y)) return [x, y];
     return [x0, y0];
   }
+  // arrange lays the whole board out as a network diagram, the way the map
+  // does: who opens something in a row at the top, what is opened in a row at
+  // the bottom, the server at the left between them, and each network beyond
+  // the device that leads to it. It returns a place for everything.
+  function arrange(m) {
+    const top = [...m.zones, ...m.free], size = new Map(top.map((t) => [t.key, sizeOf(t)])), home = new Map(), named = new Map(m.things.map((t) => [t.name, t]));
+    for (const z of m.zones) { home.set(z.key, z.key); for (const t of z.members) home.set(t.key, z.key); }
+    for (const t of m.free) home.set(t.key, t.key);
+    const out = new Map(), into = new Map(), links = [];
+    for (const e of m.doors) {
+      const a = home.get(e.a), b = home.get(e.b);
+      if (!a || !b || a === b) continue;
+      links.push([a, b]);
+      // A promise says nothing about who opens what, so it does not choose the row.
+      if (e.rec.check) continue;
+      out.set(a, (out.get(a) ?? 0) + 1);
+      into.set(b, (into.get(b) ?? 0) + 1);
+    }
+    const behind = (t) => t.kind === "network" || t.kind === "exit", homeOf = (name) => home.get(named.get(name)?.key);
+    const score = (t) => (out.get(t.key) ?? 0) - (into.get(t.key) ?? 0), MID = 230, X0 = 60 + 168 + 70;
+    // Neighbours with a door between them stand further apart, for what the door says.
+    const gap = (a, b) => (links.some(([x, y]) => (x === a.key && y === b.key) || (x === b.key && y === a.key)) ? 170 : 56);
+    let up = [], down = [];
+    const width = (row) => row.reduce((n, t, i) => n + size.get(t.key).w + (i ? gap(row[i - 1], t) : 0), 0), tall = (row) => Math.max(0, ...row.map((t) => size.get(t.key).h));
+    // What has most doors chooses first; what has none goes to the shorter row.
+    for (const t of top.filter((t) => t.kind !== "server" && !behind(t) && !t.guestOf).sort((a, b) => Math.abs(score(b)) - Math.abs(score(a)) || size.get(b.key).w - size.get(a.key).w)) (score(t) > 0 ? up : score(t) < 0 ? down : width(up) <= width(down) ? up : down).push(t);
+    // In each row, a thing stands near what its doors lead to.
+    const near = (row, other) => {
+      const at = new Map(other.map((t, i) => [t.key, i])), own = new Map(row.map((t, i) => [t.key, i * (other.length / Math.max(1, row.length))]));
+      const mean = (t) => { const xs = links.flatMap(([a, b]) => (a === t.key && at.has(b) ? [at.get(b)] : b === t.key && at.has(a) ? [at.get(a)] : [])); return xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : own.get(t.key); };
+      return row.map((t) => [mean(t), t]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    };
+    down = near(down, up);
+    up = near(up, down);
+    // A guest stands next to the device it is a guest of.
+    for (const t of top.filter((t) => t.guestOf)) {
+      const host = homeOf(t.guestOf), row = down.some((x) => x.key === host) ? down : up.some((x) => x.key === host) ? up : width(up) <= width(down) ? up : down;
+      row.splice(row.findIndex((x) => x.key === host) + 1 || row.length, 0, t);
+    }
+    const nets = top.filter(behind), over = nets.filter((t) => up.some((x) => x.key === homeOf(t.via))), under = nets.filter((t) => !over.includes(t));
+    const wide = Math.max(width(up), width(down)), yUp = 60 + (over.length ? CH + 64 : 0), yDown = yUp + (up.length ? tall(up) + (down.length ? MID : 0) : 0);
+    const places = {};
+    const row = (list, y, foot) => { let x = X0 + (wide - width(list)) / 2; list.forEach((t, i) => { if (i) x += gap(list[i - 1], t); places[t.key] = [Math.round(x), Math.round(foot ? y + tall(list) - size.get(t.key).h : y)]; x += size.get(t.key).w; }); };
+    row(up, yUp, true);
+    row(down, yDown, false);
+    // Networks stand in a row of their own, each under or over its device.
+    const beyond = (list, y) => {
+      // Side by side in the order of their devices, so that their lines do not cross.
+      const col = (t) => { const z = m.byKey?.get(homeOf(t.via)) ?? top.find((x) => x.key === homeOf(t.via)), i = z?.members?.findIndex((x) => x.name === t.via) ?? 0; return i < 0 ? 0 : i % (size.get(z?.key)?.cols ?? 1); };
+      const want = list.map((t) => { const at = places[homeOf(t.via)], w = at ? size.get(homeOf(t.via)).w : 0; return [at ? at[0] + w / 2 : X0 + wide, t, col(t)]; }).sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+      const span = want.length * CW + (want.length - 1) * 16, groups = new Map();
+      for (const [x] of want) groups.set(x, (groups.get(x) ?? 0) + 1);
+      let last = -Infinity, seen = new Map();
+      for (const [x, t] of want) {
+        const n = groups.get(x), i = seen.get(x) ?? 0, at = Math.max(last + CW + 16, x - (n * CW + (n - 1) * 16) / 2 + i * (CW + 16));
+        seen.set(x, i + 1);
+        places[t.key] = [Math.round(at), y];
+        last = at;
+      }
+      return span;
+    };
+    beyond(over, 60);
+    beyond(under, yDown + tall(down) + 70);
+    const both = up.length && down.length, mid = both ? yUp + tall(up) + MID / 2 : yUp + Math.max(tall(up), tall(down)) / 2;
+    if (top.some((t) => t.kind === "server")) places.srv = [60, Math.round(mid - 51)];
+    return places;
+  }
   // layout gives every thing a box. Groups and things in no group sit where
   // they were put; what is inside a group is laid out by the group.
   function layout(m) {
     const out = new Map(), top = [...m.zones, ...m.free];
+    // A board on which nothing was ever put anywhere is arranged as a whole.
+    if (top.length && !top.some((t) => t.kind !== "server" && plan.places[t.key])) Object.assign(plan.places, arrange(m));
     const taken = () => [...out.values()].filter((b) => !b.zone);
     const place = (t, xy) => {
       const size = sizeOf(t), b = { x: xy[0], y: xy[1], w: size.w, h: size.h, t };
       out.set(t.key, b);
-      if (t.kind === "group") t.members.forEach((c, i) => out.set(c.key, { x: b.x + PAD + (i % size.cols) * (CW + GAP), y: b.y + HEAD + Math.floor(i / size.cols) * (CH + GAP), w: CW, h: CH, t: c, zone: t.key }));
+      const inset = (size.w - size.cols * CW - (size.cols - 1) * GAP) / 2;
+      if (t.kind === "group") t.members.forEach((c, i) => out.set(c.key, { x: b.x + inset + (i % size.cols) * (CW + GAP), y: b.y + HEAD + Math.floor(i / size.cols) * (CH + GAP), w: CW, h: CH, t: c, zone: t.key }));
     };
     for (const t of top) if (plan.places[t.key]) place(t, plan.places[t.key]);
     for (const t of top) {
@@ -381,41 +472,59 @@ export function makeCanvas(k) {
   const port = (x, y) => svg("g", { class: "port", transform: `translate(${N(x)} ${N(y)})` }, svg("circle", { r: 9 }), svg("path", { d: "M-4 0H4M0-4V4" }), svg("title", {}, "Drag from here to what it may open"));
   const stateOf = (t) => (t.real ? (t.kind === "device" ? k.status(t.real) : { look: "net", text: t.kind === "exit" ? "The internet" : t.prefix }) : { look: "plan", text: t.plan?.invite ? "Invited, not here yet" : "Planned" });
 
-  function drawThing(b, m) {
-    const t = b.t, s = stateOf(t), sel = picked === t.key;
-    const can = reach(t, m);
-    const cls = ["thing", t.kind, s.look, t.real || t.kind === "all" ? "real" : "planned", sel && "sel", can, tool?.from === t.key && "from", drag?.over === t.key && "over"].filter(Boolean).join(" ");
-    const label = t.kind === "all" ? "Every device" : `${t.name}, ${t.kind === "device" ? "device" : t.kind === "exit" ? "exit to the internet" : "network behind a device"}, ${s.text.toLowerCase()}`;
-    if (t.kind === "all") return svg("g", { class: cls, "data-key": t.key, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": String(sel) },
-      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h }), glyph("all", b.x + 11, b.y + 8), svg("text", { class: "name", x: b.x + 36, y: b.y + 22 }, "Every device"), port(b.x + b.w, b.y + b.h / 2));
-    const ic = t.kind === "exit" ? "globe" : t.kind === "network" ? "networks" : t.look === "guest" ? "guest" : lookIcon(t.look);
-    const sub = t.kind === "device" ? (t.look === "guest" ? "Guest of " + (t.guestOf || "a removed device") : s.text) : t.kind === "exit" ? `The internet, through ${t.via}` : `${t.prefix} through ${t.via}`;
-    return svg("g", { class: cls, "data-key": t.key, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": String(sel) },
-      svg("rect", { class: "plate", x: b.x, y: b.y, width: b.w, height: b.h }),
-      svg("rect", { class: "tile", x: b.x + 8, y: b.y + 8, width: 30, height: 30 }), glyph(ic, b.x + 14, b.y + 14),
-      svg("text", { class: "name", x: b.x + 47, y: b.y + 20 }, clip(t.name, 17)), svg("text", { class: "sub", x: b.x + 47, y: b.y + 35 }, clip(sub, 23)),
-      t.kind === "device" && t.real && svg("circle", { class: "lamp", cx: b.x + b.w - 13, cy: b.y + 13, r: 4 }),
-      t.look !== "guest" && port(b.x + b.w, b.y + b.h / 2), svg("title", {}, `${t.name}: ${sub}`));
+  const square = (cls, x, y, side) => svg("rect", { class: cls, x: N(x), y: N(y), width: side, height: side });
+  // The server stands apart in a cloud, as it does on the map: every device
+  // talks to it, and it opens nothing.
+  function drawCloud(b) {
+    const s = st(), n = s.servers?.length ?? 0, sel = picked === b.t.key, cx = b.x + 84, cy = b.y + 50, down = (s.servers ?? []).filter((x) => !x.working).length;
+    const text = building() || !n ? "not set up yet" : down ? `${down} not answering` : "holds no key";
+    return svg("g", { class: ["thing", "server", building() || !n ? "planned" : "real", down && "bad", sel && "sel"].filter(Boolean).join(" "), "data-key": b.t.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `${n > 1 ? n + " servers" : "The server"}, ${text}. It passes signed changes on and opens nothing.` },
+      svg("path", { class: "puff", transform: `translate(${N(b.x)} ${N(b.y - 12)})`, d: CLOUD }),
+      square("plate", cx - 15, cy - 24, 30), glyph("servers", cx - 8.4, cy - 17.4, 16.8), !building() && n > 0 && square("lamp", cx + 9, cy - 27, 7),
+      svg("text", { class: "name", x: N(cx), y: N(cy + 22), "text-anchor": "middle" }, n > 1 ? `${n} servers` : "the server"), svg("text", { class: "sub", x: N(cx), y: N(cy + 35), "text-anchor": "middle" }, text));
   }
+  function drawThing(b, m) {
+    const t = b.t;
+    if (t.kind === "server") return drawCloud(b);
+    const s = stateOf(t), sel = picked === t.key, guest = t.look === "guest";
+    const can = reach(t, m);
+    const cls = ["thing", t.kind, s.look, t.real || t.kind === "all" ? "real" : "planned", b.zone && "in", sel && "sel", can, tool?.from === t.key && "from", drag?.over === t.key && "over"].filter(Boolean).join(" ");
+    const about = t.kind === "all" ? "Every device, also those added later" : t.kind === "device" ? (guest ? "Guest of " + (t.guestOf || "a removed device") : s.text) : t.kind === "exit" ? `The internet, through ${t.via}` : `${t.prefix} through ${t.via}`;
+    const label = t.kind === "all" ? "Every device" : `${t.name}, ${t.kind === "device" ? "device" : t.kind === "exit" ? "exit to the internet" : "network behind a device"}, ${s.text.toLowerCase()}`;
+    const ic = t.kind === "all" ? "all" : t.kind === "exit" ? "globe" : t.kind === "network" ? "networks" : guest ? "guest" : lookIcon(t.look);
+    // Under the name: what a network is, or what is not as usual about a device.
+    const sub = clip(t.kind === "all" ? "also later ones" : t.kind === "exit" ? "the internet" : t.kind === "network" ? t.prefix : guest ? "guest" : !t.real ? (t.plan?.invite ? "invited" : "planned") : s.look === "on" ? "" : s.text.toLowerCase(), 17);
+    const name = clip(t.kind === "all" ? "Every device" : t.name, 14), cx = b.x + b.w / 2, px = cx - PL / 2, py = b.y + 4, wide = Math.max(name.length * 7, sub.length * 5.800) + 8;
+    return svg("g", { class: cls, "data-key": t.key, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": String(sel) },
+      svg("rect", { class: "pad", x: N(b.x), y: N(b.y), width: b.w, height: b.h }),
+      // The name hides the lines that pass behind it.
+      svg("rect", { class: "back", x: N(cx - wide / 2), y: N(py + PL + 5), width: N(wide), height: sub ? 30 : 17 }),
+      square("plate", px, py, PL), glyph(ic, cx - 10, py + 8, 20),
+      t.kind === "device" && t.real && square("lamp", px + PL - 4, py - 3, 7),
+      svg("text", { class: "name", x: N(cx), y: N(py + PL + 17), "text-anchor": "middle" }, name), sub && svg("text", { class: "sub", x: N(cx), y: N(py + PL + 30), "text-anchor": "middle" }, sub),
+      !guest && port(px + PL + 1, py + PL / 2), svg("title", {}, `${t.kind === "all" ? "Every device" : t.name}: ${about}`));
+  }
+  // A group is a dashed frame around its devices, with its name above it.
   function drawZone(b) {
-    const z = b.t, sel = picked === z.key, n = z.members.length + z.also.length;
+    const z = b.t, sel = picked === z.key, n = z.members.length + z.also.length, top = b.y + LIFT;
     const cls = ["zone", hue(z.name), sel && "sel", tool?.from === z.key && "from", drag?.over === z.key && "over"].filter(Boolean).join(" ");
     return svg("g", { class: cls, "data-key": z.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `Group ${z.name}, ${plural(n, "device")}` },
-      svg("rect", { class: "area", x: b.x, y: b.y, width: b.w, height: b.h }),
-      glyph("groups", b.x + 13, b.y + 10, 16), svg("text", { class: "tag", x: b.x + 35, y: b.y + 23 }, "@" + clip(z.name, 16)), svg("text", { class: "count", x: b.x + b.w - 14, y: b.y + 23, "text-anchor": "end" }, n ? String(n) : ""),
-      !z.members.length && svg("text", { class: "empty", x: b.x + b.w / 2, y: b.y + HEAD + CH / 2 + 2, "text-anchor": "middle" }, "Drop a device here"),
-      z.also.length > 0 && svg("text", { class: "also", x: b.x + PAD + 2, y: b.y + b.h - 10 }, clip("also: " + z.also.map((t) => t.name).join(", "), 30)),
-      port(b.x + b.w, b.y + HEAD / 2));
+      svg("rect", { class: "pad", x: N(b.x), y: N(b.y), width: b.w, height: LIFT }),
+      svg("rect", { class: "area", x: N(b.x), y: N(top), width: b.w, height: b.h - LIFT }),
+      glyph("groups", b.x + 1, b.y + 2, 13), svg("text", { class: "tag", x: N(b.x + 19), y: N(b.y + 13) }, "@" + clip(z.name, 16)), svg("text", { class: "count", x: N(b.x + b.w - 2), y: N(b.y + 13), "text-anchor": "end" }, n ? String(n) : ""),
+      !z.members.length && svg("text", { class: "empty", x: N(b.x + b.w / 2), y: N(b.y + HEAD + CH / 2 - (z.also.length ? 6 : 0)), "text-anchor": "middle" }, "Drop a device here"),
+      z.also.length > 0 && svg("text", { class: "also", x: N(b.x + PAD), y: N(b.y + b.h - 9) }, clip("also: " + z.also.map((t) => t.name).join(", "), Math.floor((b.w - 2 * PAD) / 5.800))),
+      port(b.x + b.w, top + 16));
   }
   // A line from a device to the network it leads to, or to the device it is a guest of.
-  function drawTie(a, b, text) {
-    const p = edgeOf(a, middle(b)), q = edgeOf(b, middle(a));
-    return svg("g", { class: "tie" }, svg("path", { d: `M${N(p.x)} ${N(p.y)}L${N(q.x)} ${N(q.y)}` }), text && svg("text", { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 5, "text-anchor": "middle" }, text));
+  function drawTie(a, b, text, guest) {
+    const p = rimOf(a, heart(b)), q = rimOf(b, heart(a));
+    return svg("g", { class: guest ? "tie guest" : "tie" }, svg("path", { d: `M${N(p.x)} ${N(p.y)}L${N(q.x)} ${N(q.y)}` }), text && svg("text", { x: N((p.x + q.x) / 2), y: N((p.y + q.y) / 2 - 5), "text-anchor": "middle" }, text));
   }
   // The state of a promise, once the rules were tried.
   const kept = (e) => (e.rec.check && trial && tried && !trial.problems.length ? trial.checks[e.number] : null);
   // shape says where the line of a door runs and where its label sits.
-  function shape(e, nth) {
+  function shape(e, nth, back) {
     let a = boxes.get(e.a), b = boxes.get(e.b);
     if (!a || !b) return null;
     const r = e.rec;
@@ -423,34 +532,37 @@ export function makeCanvas(k) {
     const text = e.a === e.b ? "each other: " + what : what;
     let d, mid;
     if (e.a === e.b) {
-      // Things in a group opening each other: a loop on the group's corner.
-      const x = a.x + a.w, y = a.y;
+      // Things in a group opening each other: a loop on the corner of its frame.
+      const x = a.x + a.w, y = a.y + LIFT;
       d = `M${N(x - 34)} ${N(y)}C${N(x - 34)} ${N(y - 46)} ${N(x + 46)} ${N(y - 12)} ${N(x)} ${N(y + 30)}`;
       mid = { x: x + 8, y: y - 22 };
-    } else if (a.zone && a.zone === b.zone && boxes.get(a.zone)) {
-      // Two things in one group: the line leaves the group on its right and comes back.
-      const z = boxes.get(a.zone), x = z.x + z.w + 90 + nth * 30, ya = a.y + a.h / 2, yb = b.y + b.h / 2;
-      d = `M${N(a.x + a.w)} ${N(ya)}C${N(x)} ${N(ya)} ${N(x)} ${N(yb)} ${N(b.x + b.w)} ${N(yb)}`;
-      mid = { x: (a.x + a.w) / 4 + (x * 3) / 4, y: (ya + yb) / 2 };
     } else {
-      // A thing and the group it is in meet at the group's name.
+      // A thing and the group it is in meet at the top of the frame.
       if (b.zone === e.a) a = { ...a, h: HEAD };
       if (a.zone === e.b) b = { ...b, h: HEAD };
-      const ca = middle(a), cb = middle(b), len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1, ux = (cb.x - ca.x) / len, uy = (cb.y - ca.y) / len;
-      let bend = Math.min(60, len * 0.14) + nth * 26;
-      // The line bows further to pass a box that lies between its ends.
+      const ca = heart(a), cb = heart(b), len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1, ux = (cb.x - ca.x) / len, uy = (cb.y - ca.y) / len;
+      // The line is straight, unless a box lies between its ends: then it bows to pass it.
+      let bend = 0;
       for (const o of boxes.values()) {
-        if (o.zone || [e.a, e.b, a.zone, b.zone].includes(o.t.key)) continue;
-        const c = middle(o), along = (c.x - ca.x) * ux + (c.y - ca.y) * uy, off = (c.y - ca.y) * ux - (c.x - ca.x) * uy, half = (Math.abs(uy) * o.w + Math.abs(ux) * o.h) / 2;
+        const inside = a.zone && a.zone === b.zone && o.zone === a.zone;
+        if ((o.zone && !inside) || [e.a, e.b, a.zone, b.zone].includes(o.t.key)) continue;
+        const f = o.t.kind === "group" ? frameOf(o) : o, c = middle(f), along = (c.x - ca.x) * ux + (c.y - ca.y) * uy, off = (c.y - ca.y) * ux - (c.x - ca.x) * uy, half = (Math.abs(uy) * f.w + Math.abs(ux) * f.h) / 2;
         if (along > 0 && along < len && Math.abs(off) < half + 12) bend = Math.min(460, Math.max(bend, 2 * (off + half + 26) + nth * 26));
       }
-      const c = { x: (ca.x + cb.x) / 2 - uy * bend, y: (ca.y + cb.y) / 2 + ux * bend };
-      const p = edgeOf(a, c), q = edgeOf(b, c);
-      d = `M${N(p.x)} ${N(p.y)}Q${N(c.x)} ${N(c.y)} ${N(q.x)} ${N(q.y)}`;
-      mid = { x: p.x / 4 + c.x / 2 + q.x / 4, y: p.y / 4 + c.y / 2 + q.y / 4 };
+      if (bend) {
+        const c = { x: (ca.x + cb.x) / 2 - uy * bend, y: (ca.y + cb.y) / 2 + ux * bend };
+        const p = rimOf(a, c), q = rimOf(b, c);
+        d = `M${N(p.x)} ${N(p.y)}Q${N(c.x)} ${N(c.y)} ${N(q.x)} ${N(q.y)}`;
+        mid = { x: p.x / 4 + c.x / 2 + q.x / 4, y: p.y / 4 + c.y / 2 + q.y / 4 };
+      } else {
+        // Several doors between the same two run side by side, and a door back runs on the other side.
+        const side = (back ? 6 : 0) + nth * 11, p = rimOf(a, cb), q = rimOf(b, ca), sx = -uy * side, sy = ux * side;
+        d = `M${N(p.x + sx)} ${N(p.y + sy)}L${N(q.x + sx)} ${N(q.y + sy)}`;
+        mid = { x: (p.x + q.x) / 2 + sx, y: (p.y + q.y) / 2 + sy };
+      }
     }
     const shown = clip(text, 34);
-    return { d, mid, shown, w: shown.length * 6.3 + 18 };
+    return { d, mid, shown, w: shown.length * 6.700 + 14 };
   }
   function drawDoor(e, m, { d, mid, shown, w }) {
     const r = e.rec, sel = picked === e.key, k2 = kept(e);
@@ -493,11 +605,20 @@ export function makeCanvas(k) {
     for (const b of boxes.values()) (b.t.kind === "group" ? zones : cards).push(b.t.kind === "group" ? drawZone(b) : drawThing(b, M));
     for (const t of M.things) {
       const other = M.things.find((x) => x.name === (t.via ?? t.guestOf));
-      if (other && boxes.has(t.key) && boxes.has(other.key)) ties.push(drawTie(boxes.get(other.key), boxes.get(t.key), t.guestOf ? clip((t.real.guest ?? "").replace(/ on \S+$/, ""), 22) : ""));
+      if (other && boxes.has(t.key) && boxes.has(other.key)) ties.push(drawTie(boxes.get(other.key), boxes.get(t.key), t.guestOf ? clip((t.real.guest ?? "").replace(/ on \S+$/, ""), 22) : "", !!t.guestOf));
     }
-    const seen = {}, labels = [];
+    // The way to the server: from every frame and every device outside one.
+    const srv = boxes.get("srv"), ways = [];
+    if (srv) for (const b of boxes.values()) {
+      const mine = b.zone ? [] : b.t.kind === "group" ? b.t.members.filter((t) => t.kind === "device") : b.t.kind === "device" ? [b.t] : [];
+      if (!mine.length) continue;
+      // It runs level from the cloud and then straight up or down, so that the ways share one line.
+      const c = middle(srv), f = b.t.kind === "group" ? frameOf(b) : b, x = heart(b).x, level = c.y > f.y && c.y < f.y + f.h, q = rimOf(b, c);
+      ways.push(svg("path", { class: mine.some((t) => t.real) ? "uplink" : "uplink planned", d: level ? `M${N(c.x)} ${N(c.y)}L${N(q.x)} ${N(q.y)}` : `M${N(c.x)} ${N(c.y)}H${N(x)}V${N(f.y > c.y ? (b.t.kind === "group" ? f.y : f.y + 1) : f.y + f.h)}` }));
+    }
+    const seen = {}, labels = [], pairs = new Set(M.doors.map((e) => e.a + ">" + e.b));
     for (const e of M.doors) {
-      const pair = [e.a, e.b].join(">"), nth = (seen[pair] = (seen[pair] ?? -1) + 1), g = shape(e, nth);
+      const pair = [e.a, e.b].join(">"), nth = (seen[pair] = (seen[pair] ?? -1) + 1), g = shape(e, nth, pairs.has(e.b + ">" + e.a));
       if (!g) continue;
       // A label that would lie on another, or on a thing outside the groups, steps aside.
       const lone = [...boxes.values()].filter((o) => !o.zone && o.t.kind !== "group").map((o) => ({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }));
@@ -508,7 +629,7 @@ export function makeCanvas(k) {
     }
     let wire = null;
     if (drag?.kind === "door" && drag.to) {
-      const from = boxes.get(drag.from), to = boxes.get(drag.over), end = to ? edgeOf(to, middle(from)) : drag.to, p = edgeOf(from, end);
+      const from = boxes.get(drag.from), to = boxes.get(drag.over), end = to ? rimOf(to, heart(from)) : drag.to, p = rimOf(from, end);
       wire = svg("path", { class: "wire", d: `M${N(p.x)} ${N(p.y)}L${N(end.x)} ${N(end.y)}`, "marker-end": "url(#tip-on)" });
     }
     // What is dragged lies on top, with what is in it.
@@ -516,7 +637,7 @@ export function makeCanvas(k) {
     const focus = board.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
     // Drawing replaces every shape, so the keyboard would lose its place.
     const held = board.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
-    world.replaceChildren(...zones, ...ties, ...doors, ...cards, ...dragged, ...(wire ? [wire] : []));
+    world.replaceChildren(...ways, ...zones, ...ties, ...doors, ...cards, ...dragged, ...(wire ? [wire] : []));
     if (held) ([...world.children].find((c) => c.dataset.key === held) ?? board).focus({ preventScroll: true });
     board.classList.toggle("lit", !!picked);
     board.classList.toggle("drawing", !!tool || drag?.kind === "door");
@@ -542,10 +663,11 @@ export function makeCanvas(k) {
   // under names the innermost thing at p, other than not.
   function under(p, not, zonesOnly) {
     let found = null;
-    for (const [key, b] of boxes) if (key !== not && inside(b, p) && !(zonesOnly && b.t.kind !== "group") && (!found || b.zone)) found = key;
+    for (const [key, b] of boxes) if (key !== not && b.t.kind !== "server" && inside(b, p) && !(zonesOnly && b.t.kind !== "group") && (!found || b.zone)) found = key;
     return found;
   }
   function pick(key) {
+    if (tool && key === "srv") return say("No door leads to the server or from it: it opens nothing, and every device reaches it anyway.");
     if (tool && key && !key.startsWith("e:")) {
       if (!tool.from) { tool = { from: key }; return draw(); }
       const from = tool.from;
@@ -713,7 +835,7 @@ export function makeCanvas(k) {
     let name = "group";
     for (let n = 2; M.zones.some((z) => z.name === name); n++) name = "group-" + n;
     plan.groups.push(name);
-    plan.places["g:" + name] = centre(CW + 2 * PAD, HEAD + CH + PAD);
+    plan.places["g:" + name] = centre(LEAST, HEAD + CH + PAD);
     picked = "g:" + name;
     relax("g:" + name);
     changed();
@@ -755,7 +877,7 @@ export function makeCanvas(k) {
       picked = null;
       return changed();
     }
-    if (!t) return;
+    if (!t || t.kind === "server") return;
     if (t.kind === "all") { mark(); delete plan.places.all; picked = null; return changed(); }
     if (t.real) return t.kind === "device" ? k.removeDialog(t.real) : say(`${t.name} is real. Remove it on the Networks page.`);
     const mine = M.doors.filter((d) => d.a === key || d.b === key), name = t.kind === "group" ? "@" + t.name : t.name;
@@ -887,6 +1009,16 @@ export function makeCanvas(k) {
 
   // --- Blueprints ---------------------------------------------------------------
 
+  // tidy arranges everything again. It can be undone like any other change.
+  function tidyUp() {
+    if (!boxes.size) return;
+    mark();
+    Object.assign(plan.places, arrange(M));
+    placed = false;
+    save();
+    draw();
+    tools();
+  }
   function useBlueprint(t) {
     mark();
     const before = new Set(M.zones.map((z) => z.name));
@@ -897,7 +1029,8 @@ export function makeCanvas(k) {
     const m = model(), floor = Math.max(20, ...[...boxes.values()].filter((b) => !b.zone).map((b) => b.y + b.h + 70));
     const wide = Math.max(620, board.getBoundingClientRect().width - 60);
     let x = 60, y = floor + 40, tall = 0;
-    for (const g of t.groups) {
+    // On an empty board the whole blueprint is arranged at once (see layout).
+    for (const g of boxes.size ? t.groups : []) {
       const z = m.zones.find((q) => q.name === g);
       if (!z || plan.places[z.key]) continue;
       const size = sizeOf(z);
@@ -978,7 +1111,16 @@ export function makeCanvas(k) {
   };
   const validName = (name) => (/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name) ? "" : "A name is made of lower-case letters, digits and hyphens, such as living-room-tv.");
 
+  function inspectServer() {
+    const s = st(), n = s.servers?.length ?? 0;
+    return [h("h2", {}, icon("servers"), n > 1 ? `${n} servers` : "The server"),
+      h("p", { className: "cv-state " + (building() || !n ? "plan" : "on") }, building() || !n ? "Not set up yet" : n > 1 ? `${n} servers, each a copy of the others` : "In the network"),
+      h("p", {}, "Devices find each other through it and get every signed change from it. It holds no key: each device checks a change itself, so a server cannot open anything."),
+      h("p", { className: "quiet" }, "The dotted lines show who talks to it. That needs no rule, and no door leads to it or from it."),
+      h("div", { className: "actions" }, building() ? h("button", { className: "main", onclick: createDialog }, "Create the network") : h("a", { className: "button", href: "#servers" }, "Manage on the Servers page"))];
+  }
   function inspectThing(t) {
+    if (t.kind === "server") return inspectServer();
     const s = stateOf(t), opens = trial?.access?.filter((a) => a.from === t.name) ?? [], opened = trial?.access?.filter((a) => a.to === t.name) ?? [];
     const acc = (rows, other) => (rows.length ? h("ul", { className: "cv-reach" }, rows.map((a) => h("li", {}, h("strong", {}, a[other], t.real && M.things.some((x) => x.name === a[other] && !x.real) && h("small", {}, " planned")), h("span", {}, shortWhat(a.allow))))) : h("p", { className: "quiet" }, "Nothing."));
     if (t.kind === "all") return [h("h2", {}, icon("all"), "Every device"), h("p", {}, "Stands for all devices at once, also those added later. Networks behind a device and exits are not included: each needs a door of its own."), sect("Doors and promises", doorList(t.key)),
@@ -1107,6 +1249,7 @@ export function makeCanvas(k) {
       sect("How to read the canvas", h("ul", { className: "cv-key" },
         h("li", {}, h("i", { className: "k" }), "A door in effect. The arrow shows who may open it."), h("li", {}, h("i", { className: "k new" }), "A door you drew that is not signed yet."),
         h("li", {}, h("i", { className: "k plan" }), "A planned door or thing. It exists only here."), h("li", {}, h("i", { className: "k no" }), "A promise: must never be possible."),
+        h("li", {}, h("i", { className: "k frame" }), "A group, around the devices in it."), h("li", {}, h("i", { className: "k way" }), "The way to the server. It opens nothing."),
         h("li", {}, h("span", {}, "Nothing is open unless a door opens it. Drag from the ", h("b", {}, "+"), " on a device or a group to draw one."))))];
   }
   let sideKey = "";
@@ -1132,6 +1275,7 @@ export function makeCanvas(k) {
       h("div", { className: "cv-set" }, b("door", "Draw a door", () => { tool = tool ? null : { from: picked && !picked.startsWith("e:") ? picked : null }; draw(); }, { "aria-pressed": String(!!tool), title: "Click who, then what it may open" })),
       h("div", { className: "cv-set" }, b("undo", "Undo", () => back(undone, redone), { bare: true, disabled: !undone.length, "aria-label": "Undo" }), b("redo", "Redo", () => back(redone, undone), { bare: true, disabled: !redone.length, "aria-label": "Redo" })),
       h("div", { className: "cv-set" }, b("zoomout", "Zoom out", () => zoom(1 / 1.2), { bare: true, "aria-label": "Zoom out" }), h("output", { title: "Zoom" }, Math.round(at.z * 100) + "%"), b("zoomin", "Zoom in", () => zoom(1.2), { bare: true, "aria-label": "Zoom in" }), b("fit", "Fit", () => { fit(); tools(); }, { bare: true, "aria-label": "Show everything", title: "Show everything" })),
+      h("div", { className: "cv-set" }, b("overview", "Tidy up", tidyUp, { title: "Arrange everything as a network diagram: who opens on top, what is opened below" })),
       h("div", { className: "cv-set" }, b("template", "Blueprints", blueprints, { title: "Start from a ready-made network" })),
       h("div", { className: "cv-set end" }, h("small", { title: "The plan is a file on this computer. Nobody signs it and no server sees it." }, building() ? "A plan, kept on this computer" : n ? `${plural(n, "change")} not signed` : "All signed"),
         !building() && n > 0 && h("button", { type: "button", className: "main", onclick: (e) => review(e.target) }, "Review and sign")));
