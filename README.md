@@ -186,6 +186,20 @@ Each dialog also shows the command that does the same.
         ./bin/knock recovery-kit           # a new kit, since the old one is now in use
         ./bin/knock admin lock             # any time: put the admin key behind a passphrase
 
+17. **Send what happens to your log system.** On a device that is always on:
+
+        sudo ./bin/knock logs add datadog --site datadoghq.eu          # asks for the API key, without showing it
+        sudo ./bin/knock logs add elastic --url https://es.example:9200
+        sudo ./bin/knock logs add wazuh --url udp://10.0.0.5:514
+        sudo ./bin/knock logs add http --url https://example.com/events --sign
+        ./bin/knock logs                                               # where events go, and how that is going
+
+    The device sends every signed change after it verified it, what it refused, and alarms such as
+    "another device has changes that the server did not give me". The server takes no part, so it
+    cannot leave an event out or invent one. A test event is sent before a destination is saved.
+    `--history` also sends every change so far; `--send changes,alarms` chooses. The dashboard has
+    the same under This computer. These were tested against stand-ins, not the real services.
+
 When two devices do not talk, run `knock doctor <name>` on one of them. It says which of these is the
 reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
 off, or traffic the rules refused.

@@ -155,6 +155,7 @@ progress, meter { accent-color: var(--fill); height: .4rem; width: 6.5rem; }
 .card > h2 { display: flex; align-items: center; gap: .5rem; }
 .card.flush { padding: 0; gap: 0; overflow: hidden; }
 .card.flush > h2 { padding: 1rem 1.15rem; border-bottom: 1px solid var(--line); }
+.card.flush > .cardhead { padding: .7rem 1.15rem; border-bottom: 1px solid var(--line); }
 .card.attn { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .card.attn h2 .icon { color: var(--accent); }
 .cardhead { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; min-height: 2rem; }
@@ -702,6 +703,12 @@ details.term > summary:hover { color: var(--ink); }
 details.term[open] > summary { margin-bottom: .45rem; }
 details.term .command + .command { margin-top: .4rem; }
 .herebox { display: grid; gap: 1.2rem; min-width: 0; }
+/* Where this computer sends its events. */
+table.logs td small { display: block; color: var(--faint); margin-top: .15rem; overflow-wrap: anywhere; }
+table.logs td:nth-child(2) { min-width: 13rem; }
+table.logs td:nth-child(4) { min-width: 10rem; }
+table.logs th, table.logs td { padding-left: 1.15rem; padding-right: .6rem; }
+table.logs .state.bad + small { color: var(--soft); }
 .finds { padding: .4rem 1.15rem 1rem; }
 .finds li small { display: block; color: var(--faint); margin-top: .1rem; }
 label.inline { display: flex; align-items: center; gap: .6rem; font: 400 .84rem/1 var(--mono); color: var(--faint); }

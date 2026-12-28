@@ -19,6 +19,7 @@ import (
 	"knock-knock/internal/netif"
 	"knock-knock/internal/node"
 	"knock-knock/internal/oidc"
+	"knock-knock/internal/stream"
 	"knock-knock/internal/trust"
 )
 
@@ -285,6 +286,28 @@ var asRoot = func(ctx context.Context, why string, args ...string) error {
 // into 'knock join' instead of being read from one.
 func byHand(args []string) string {
 	var keep, join []string
+	if len(args) > 2 && args[0] == "logs" {
+		// A key is typed where the command asks for it, and the address of
+		// an endpoint was in a file too.
+		for _, a := range args {
+			switch {
+			case a == "--page":
+			case strings.HasPrefix(a, "--key-file="):
+				if args[2] == "http" {
+					keep = append(keep, "--auth")
+				}
+			case strings.HasPrefix(a, "--sign-file="):
+				keep = append(keep, "--sign")
+			case strings.HasPrefix(a, "--url-file="):
+				keep = append(keep, "--url", "'the address'")
+			case strings.ContainsAny(a, " &;|<>()$`\\\"'*?#~!"):
+				keep = append(keep, "'"+strings.ReplaceAll(a, "'", `'\''`)+"'")
+			default:
+				keep = append(keep, a)
+			}
+		}
+		return "sudo knock " + strings.Join(keep, " ")
+	}
 	linked := false
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
@@ -356,6 +379,8 @@ type webHere struct {
 	Status  *node.Status `json:"status,omitempty"`
 	Finds   []webFinding `json:"findings"`
 	Trying  connecting   `json:"trying"`
+	// Sites are the Datadog sites that events can be sent to.
+	Sites []string `json:"sites"`
 }
 
 type webFinding struct {
@@ -372,7 +397,7 @@ func (d *dash) here(_ context.Context, _ *session, body []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := webHere{System: runtime.GOOS, Name: defaultName(), Forward: netif.CanForward, Finds: []webFinding{}}
+	out := webHere{System: runtime.GOOS, Name: defaultName(), Forward: netif.CanForward, Finds: []webFinding{}, Sites: stream.DatadogSites}
 	out.Options, out.Service = theHost().installed()
 	if _, err := os.Stat(string(stateDir())); err == nil {
 		out.Joined = true
@@ -417,7 +442,9 @@ func (d *dash) elevate(why, scratch string, args ...string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	d.work.Add(1)
 	go func() {
+		defer d.work.Done()
 		err := asRoot(ctx, why, args...)
 		d.mu.Lock()
 		defer d.mu.Unlock()

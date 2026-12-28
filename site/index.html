@@ -227,12 +227,69 @@
     <div><dt>A history nobody can edit, and can replay</dt><dd>The list of signed changes is the audit trail. Rewind shows who could open what after any of them.</dd></div>
     <div><dt>Turn a door off, and on again</dt><dd>A rule that is off is kept and opens nothing, so nobody has to remember how it was written.</dd></div>
     <div><dt>When someone leaves</dt><dd>Every device a person signed in with is removed in one step.</dd></div>
+    <div><dt>Events in your log system</dt><dd>Datadog, Elastic, Wazuh, syslog or your own endpoint. A device sends what it verified; the server is not asked.</dd></div>
     <div><dt>Everything in the browser</dt><dd>Start a network, connect this computer, add servers and admins from the page. A secret is typed into a window of your own system, never into the page.</dd></div>
     <div><dt>A dashboard on your computer</dt><dd>Not on the server, because a page from the server could take your key.</dd></div>
     <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
   </dl>
 </section>
 
+<!-- fits -->
+<section id="fits" class="band">
+  <div class="head"><h2>Fits into what you have</h2><p class="lede"><b>Events go to the log system you already run, sent by a device that checked them.</b> Not by the server, which could leave one out or make one up.</p></div>
+  <div class="fits">
+    <figure class="fits-draw">
+      <svg class="fig net fits-fig" viewBox="0 0 560 300" aria-hidden="true"><g class="host srv"><rect class="plate" x="81" y="27" width="38" height="38"/><use href="#i-server" x="89" y="35" width="22" height="22"/><text x="100" y="19" text-anchor="middle">the server</text></g><g class="deny"><path class="line" d="M100 65V127"/><path class="x" d="M94 90l12 12M106 90L94 102"/><text x="112" y="100">not asked</text></g><g class="host yes"><rect class="plate" x="81" y="131" width="38" height="38"/><use href="#i-nas" x="89" y="139" width="22" height="22"/><rect class="mark" x="112" y="128" width="7" height="7"/><text x="100" y="185" text-anchor="middle">nas</text><text class="dim" x="100" y="201" text-anchor="middle">checks each signature,</text><text class="dim" x="100" y="216" text-anchor="middle">then sends</text></g><g class="chain"><path d="M28 258H40M84 258H96"/><rect x="-16" y="246" width="44" height="24"/><rect x="40" y="246" width="44" height="24"/><rect x="96" y="246" width="44" height="24"/><text x="6" y="262" text-anchor="middle">#39</text><text x="62" y="262" text-anchor="middle">#40</text><text class="bright" x="118" y="262" text-anchor="middle">#41</text><text class="dim" x="-16" y="288">signed by ana</text></g><g class="allow"><path class="line" pathLength="1" d="M119 150H230V46H332"/><path class="flow" d="M119 150H230V46H332"/><polygon class="tip" points="340,46 332,41.5 332,50.5"/></g><g class="host"><rect class="plate" x="340" y="27" width="38" height="38"/><use href="#i-activity" x="348" y="35" width="22" height="22"/><text class="bright" x="390" y="43">Datadog</text><text class="dim" x="390" y="59">logs intake, API key</text></g><g class="allow"><path class="line" pathLength="1" d="M119 150H230V118H332"/><path class="flow" d="M119 150H230V118H332"/><polygon class="tip" points="340,118 332,113.5 332,122.5"/></g><g class="host"><rect class="plate" x="340" y="99" width="38" height="38"/><use href="#i-rules" x="348" y="107" width="22" height="22"/><text class="bright" x="390" y="115">Elastic</text><text class="dim" x="390" y="131">bulk, a data stream</text></g><g class="allow"><path class="line" pathLength="1" d="M119 150H230V190H332"/><path class="flow" d="M119 150H230V190H332"/><polygon class="tip" points="340,190 332,185.5 332,194.5"/></g><g class="host"><rect class="plate" x="340" y="171" width="38" height="38"/><use href="#i-shield" x="348" y="179" width="22" height="22"/><text class="bright" x="390" y="187">Wazuh</text><text class="dim" x="390" y="203">syslog, event as JSON</text></g><g class="allow"><path class="line" pathLength="1" d="M119 150H230V262H332"/><path class="flow" d="M119 150H230V262H332"/><polygon class="tip" points="340,262 332,257.5 332,266.5"/></g><g class="host"><rect class="plate" x="340" y="243" width="38" height="38"/><use href="#i-globe" x="348" y="251" width="22" height="22"/><text class="bright" x="390" y="259">your endpoint</text><text class="dim" x="390" y="275">POST, signed</text></g></svg>
+      <figcaption>Pick a device that is always on. It sends every signed change after verifying it, the connections it refused, and alarms. A test event goes first; a key is typed into a window of your own system.</figcaption>
+    </figure>
+    <div class="fits-side">
+      <div>
+        <h3>Where events go</h3>
+        <ul class="runs">
+          <li class="now"><b>Datadog</b><span>logs intake</span></li>
+          <li class="now"><b>Elastic</b><span>an index or a data stream</span></li>
+          <li class="now"><b>Wazuh</b><span>syslog with JSON</span></li>
+          <li class="now"><b>Any HTTP endpoint</b><span>JSON, with a signature</span></li>
+          <li class="now"><b>Syslog, or a file</b><span>TLS, TCP or UDP</span></li>
+        </ul>
+        <p class="note">Built from each service's documentation and tested against stand-ins, not yet against the services themselves.</p>
+      </div>
+      <div>
+        <h3>Where it runs</h3>
+        <ul class="runs">
+          <li class="now"><b>Linux</b><span>today; also the server</span></li>
+          <li class="now"><b>macOS</b><span>today</span></li>
+          <li class="next"><b>Windows</b><span>next</span></li>
+          <li><b>iOS</b><span>later</span></li>
+          <li><b>Android</b><span>later</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="fits-events">
+      <h3>What arrives</h3>
+      <pre><code>{ "kind": "change",
+  "action": "revoke_device",
+  "text": "Removed tablet-sam",
+  "by": "ana",
+  "seq": 41, "hash": "q3ZkW1…",
+  "reporter": "nas" }</code></pre>
+      <pre><code>{ "kind": "refused",
+  "severity": "warning",
+  "text": "Refused tcp/22 from
+    tablet-sam, 3 times: no rule
+    allows it",
+  "reporter": "nas" }</code></pre>
+      <pre><code>{ "kind": "alarm",
+  "severity": "warning",
+  "text": "laptop has had changes
+    for 2m0s that this device was
+    not given. A server may be
+    holding something back…",
+  "reporter": "nas" }</code></pre>
+    </div>
+  </div>
+</section>
+<!-- /fits -->
 <section id="setup" class="band">
   <div class="head"><h2>Set it up</h2><p class="lede"><b>One command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
   <div class="setup">

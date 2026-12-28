@@ -21,6 +21,7 @@ import (
 	"knock-knock/internal/filter"
 	"knock-knock/internal/path"
 	"knock-knock/internal/policy"
+	"knock-knock/internal/stream"
 	"knock-knock/internal/trust"
 )
 
@@ -57,6 +58,7 @@ type Options struct {
 	onlyEndpoints bool          // tests: announce nothing else
 	noUDP         bool          // tests: start with UDP blocked
 	noForwarder   bool          // tests: do not listen for DNS questions
+	streamTick    time.Duration // tests: how often events are sent on
 	report        *trust.Report // tests: say this instead of what the device runs
 }
 
@@ -100,6 +102,9 @@ type Agent struct {
 	lastErr   string
 	announce  chan struct{}
 
+	// streams sends what this device verified and saw to log systems.
+	streams *stream.Runner
+
 	routeProblems map[string]string // by route name
 	exitProblem   string
 	dnsProblem    string
@@ -126,6 +131,10 @@ func NewAgent(opt Options) (*Agent, error) {
 	}
 	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
 	a.routing.Store(&routing{})
+	a.streams = stream.NewRunner(string(opt.Dir), a)
+	if opt.streamTick > 0 {
+		a.streams.Tick = opt.streamTick
+	}
 	if opt.report != nil {
 		a.report = *opt.report
 	}
@@ -200,8 +209,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop, a.clockLoop,
-		func(ctx context.Context) error { a.bind.Run(ctx); return nil }} {
+	for _, loop := range []func(context.Context) error{a.syncLoop, a.announceLoop, a.kickLoop, a.systemLoop, a.clockLoop, a.watchLoop,
+		func(ctx context.Context) error { a.bind.Run(ctx); return nil }, func(ctx context.Context) error { a.streams.Run(ctx); return nil }} {
 		wg.Go(func() {
 			if err := loop(ctx); err != nil {
 				cancel(err)
@@ -214,6 +223,13 @@ func (a *Agent) Run(ctx context.Context) error {
 		cancel(errors.New("the network interface was closed or removed"))
 	}
 	wg.Wait()
+	if errors.Is(context.Cause(ctx), ErrRevoked) {
+		// The last change this device verified is its own removal. Whoever
+		// reads its events should hear that from it, and not only silence.
+		last, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		a.streams.Flush(last)
+		stop()
+	}
 	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
 		return err
 	}

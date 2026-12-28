@@ -104,6 +104,20 @@ Device commands:
                                              keep this device connected: start knock with the computer,
                                              and again if it stops; 'sudo knock service remove' undoes it
   knock status [--json]
+
+Events, sent by this device to a log system (it sends only what it verified or saw itself):
+  sudo knock logs add datadog [--site datadoghq.eu]
+  sudo knock logs add elastic --url https://es.example:9200 [--index logs-knock-default]
+  sudo knock logs add wazuh --url udp://wazuh.example:514
+  sudo knock logs add http --url https://example.com/events [--auth] [--sign]
+  sudo knock logs add syslog --url tls://logs.example:6514
+  sudo knock logs add file --url /var/log/knock-events.json
+                                             a key is asked for and not shown; a test event is sent first.
+                                             With any: [--name N] [--send changes,refused,alarms,devices]
+                                             [--history] sends every change so far as well
+  knock logs                                 list them, and how the sending goes
+  sudo knock logs test <name>
+  sudo knock logs remove <name>
   knock doctor [device]                      say what keeps this device from the others, or from one
                                              of them, and what to do about it
 `
@@ -120,6 +134,7 @@ var commands = map[string]command{
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
+	"logs": {-1, logsCommand},
 }
 
 func main() {

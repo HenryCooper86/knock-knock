@@ -16,6 +16,7 @@ import (
 
 	"knock-knock/internal/filter"
 	"knock-knock/internal/policy"
+	"knock-knock/internal/stream"
 )
 
 // Status is what `knock status` shows.
@@ -43,6 +44,10 @@ type Status struct {
 	DNS        []DNSStatus    `json:"dns,omitempty"`
 	DNSProblem string         `json:"dns_problem,omitempty"`
 	Blocked    []filter.Block `json:"blocked"`
+	// Streams says how each log destination of this device is doing, and
+	// StreamProblem why none is in use although some were set up.
+	Streams       []stream.Status `json:"streams,omitempty"`
+	StreamProblem string          `json:"stream_problem,omitempty"`
 }
 
 // RouteStatus describes a route this device may use or serves.
@@ -139,6 +144,7 @@ func (a *Agent) Status() (Status, error) {
 		s.DNS = append(s.DNS, DNSStatus{z.Domain, z.Servers})
 	}
 	s.DNSProblem = a.dnsProblem
+	s.Streams, s.StreamProblem = a.streams.Status(), a.streams.Problem()
 	slices.SortFunc(s.Peers, func(x, y PeerStatus) int { return x.IP.Compare(y.IP) })
 	return s, nil
 }
