@@ -359,6 +359,7 @@ table.doors td button span { position: absolute; width: 1px; height: 1px; overfl
 .map .zone text { fill: var(--bright); font: 11px var(--mono); }
 .map .uplink { fill: none; stroke: var(--faint); stroke-dasharray: 2 4; }
 .map .tie { fill: none; stroke: color-mix(in srgb, var(--net) 60%, var(--line2)); stroke-width: 1.3; }
+.map .tie.spare { stroke-dasharray: 4 4; }
 .map .cloud { outline: none; }
 .map .cloud[role] { cursor: pointer; }
 .map .puff { fill: var(--bg); stroke: var(--wall); stroke-width: 1.3; stroke-linejoin: round; }

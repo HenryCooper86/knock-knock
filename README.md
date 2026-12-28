@@ -106,6 +106,15 @@ Each dialog also shows the command that does the same.
 
    Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
 
+   Name a second device on the same network, and the office stays reachable while the first restarts:
+
+       ./bin/knock route through office nas bak     # for a new one: knock route add office 192.168.1.0/24 nas bak
+
+   Each device uses the first one it can reach, moves on within seconds when that one stops
+   answering, and moves back when it has returned and stayed. Connections that were open through
+   one are cut by a move and have to be opened again. The printer above is inside the office, so
+   it gets the same devices with the same command. `knock status` shows which is in use.
+
 7. **Use the dashboard** for any of this: `./bin/knock dashboard` opens it in your browser. It runs on
    your computer, not on the server, because it uses your admin key. It shows what needs attention, a network
    diagram of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
@@ -269,6 +278,7 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/run.sh        # real programs in Linux containers; needs Docker
     test/e2e/policy.sh     # access rules with real connections; needs Docker
     test/e2e/route.sh      # names and networks behind a device; needs Docker
+    test/e2e/failover.sh   # several devices that lead to one network; needs Docker
     test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker

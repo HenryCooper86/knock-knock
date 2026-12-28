@@ -3,6 +3,7 @@ package policy
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -221,7 +222,8 @@ func TargetsAt(devices []trust.Device, routes []trust.Route, t time.Time) (out [
 		gone[d.Identity] = d.Expired(t)
 	}
 	for _, r := range routes {
-		if !gone[r.Via] {
+		// A network is there while any device that leads to it is.
+		if slices.ContainsFunc(r.Routers(), func(k trust.Key) bool { return !gone[k] }) {
 			out = append(out, RouteTarget(r, routes))
 		}
 	}
@@ -377,18 +379,23 @@ func Diff(before, after View) (out []Change) {
 	for _, d := range before.Devices {
 		devices[d.Identity] = d
 	}
-	// A route that now leads somewhere else counts as new.
-	routes := map[trust.Route]Target{}
+	// A route that now stands for other addresses counts as new. One that
+	// other devices lead to is the same network.
+	type network struct {
+		name   string
+		prefix netip.Prefix
+	}
+	routes := map[network]Target{}
 	for _, r := range before.Routes {
-		routes[r] = RouteTarget(r, before.Routes)
+		routes[network{r.Name, r.Prefix}] = RouteTarget(r, before.Routes)
 	}
 	targets := Targets(after.Devices, after.Routes)
 	for _, from := range after.Devices {
 		for _, to := range targets {
-			if from.Identity == to.Identity || from.Identity == to.Route.Via {
+			if from.Identity == to.Identity || to.Route.Through(from.Identity) {
 				continue
 			}
-			old, existed := routes[to.Route]
+			old, existed := routes[network{to.Route.Name, to.Route.Prefix}]
 			if to.Route.Name == "" {
 				old.Device, existed = devices[to.Identity]
 			}

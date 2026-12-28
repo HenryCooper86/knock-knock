@@ -89,6 +89,7 @@ type watcher struct {
 	downSaid bool
 	expired  bool
 	unmet    string
+	via      map[string]string // the device each network is reached through
 }
 
 func (w *watcher) observe(s Status, now time.Time) []stream.Event {
@@ -184,6 +185,30 @@ func (w *watcher) observe(s Status, now time.Time) []stream.Event {
 		w.downSaid = true
 		say(stream.Alarm, "server_down", "warning", fmt.Sprintf("This device has not been in step with a server for %s: %s. It goes on with the rules it has.", now.Sub(w.down).Round(time.Second), s.ServerError), nil)
 	}
+
+	// A network that several devices lead to is now reached through another.
+	via := map[string]string{}
+	for _, r := range s.Routes {
+		if r.Serve || r.Via == "" {
+			continue
+		}
+		via[r.Name] = r.Via
+		was, ok := w.via[r.Name]
+		if first || !ok || was == r.Via {
+			continue
+		}
+		why := "is not one of them any more"
+		for _, x := range r.Routers {
+			if x.Name == was {
+				why = map[string]string{"ready": "comes after it in the order"}[x.State]
+				if why == "" {
+					why = x.State
+				}
+			}
+		}
+		say(stream.Device, "network_moved", "warning", fmt.Sprintf("The network %s is now reached through %s. Before it was %s: %s. What was open through it has to be opened again.", r.Name, r.Via, was, strings.TrimPrefix(why, "it ")), func(e *stream.Event) { e.Route, e.Peer = r.Name, r.Via })
+	}
+	w.via = via
 
 	expired := !s.Expires.IsZero() && !s.Expires.After(now)
 	if expired && !w.expired {

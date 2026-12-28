@@ -191,7 +191,7 @@ func changePolicy(ctx context.Context, file string, apply, yes bool) error {
 	if err := s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
 		// What was shown and confirmed must be exactly what gets signed.
 		again, _, err := policy.Parse(string(text), l.Devices(), l.Routes())
-		if err != nil || !reflect.DeepEqual(again, p) || !reflect.DeepEqual(l.Policy(), before.Policy) || !slices.Equal(l.Routes(), before.Routes) {
+		if err != nil || !reflect.DeepEqual(again, p) || !reflect.DeepEqual(l.Policy(), before.Policy) || !slices.EqualFunc(l.Routes(), before.Routes, trust.Route.Equal) {
 			return trust.Signed{}, errors.New("the network changed in the meantime; run the command again")
 		}
 		return l.SignPolicy(s.key, p)
@@ -230,7 +230,7 @@ func explain(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		if from.Identity == to.Identity {
 			return errors.New("a device can always reach itself")
 		}
-		if from.Identity == to.Route.Via {
+		if to.Route.Through(from.Identity) {
 			return fmt.Errorf("%s is on the same network as %s and reaches it directly, so policies do not apply", from.Name, to.Name())
 		}
 		p := s.log.Policy()
@@ -262,8 +262,7 @@ func explain(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		}
 		fmt.Printf("\n%s is in: %s\n", from.Name, formatGroups(from.Groups))
 		if r := to.Route; r.Name != "" {
-			via, _ := s.log.Device(r.Via)
-			fmt.Printf("%s is %s, reached through %s\n", r.Name, formatPrefix(r.Prefix), via.Name)
+			fmt.Printf("%s is %s, reached through %s\n", r.Name, formatPrefix(r.Prefix), strings.Join(routerNames(s.log, r), ", then "))
 		} else {
 			fmt.Printf("%s is in: %s\n", to.Name(), formatGroups(to.Groups))
 		}

@@ -481,7 +481,7 @@ A policy can say what devices must run to open anything:
 - **A server can only make it worse for a device, not better.** It can hide a device's newest
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
-- A release sets the version of knock when it is built; a build from source says `0.2.0`.
+- A release sets the version of knock when it is built; a build from source says `0.3.0`.
   `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
   `knock explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a
@@ -624,6 +624,64 @@ like a device's: `allow laptop -> printer: tcp/631`.
   policy show` lists them as comments, and `knock route add` shows what they would allow and asks.
 - **Hosts see the router's address,** not the device's, so they need no setup. Their own logs cannot
   tell devices apart.
+
+### Several devices for one network
+
+One device that leads to an office is one device whose restart cuts the office off. A route can name
+up to four, in an order: `knock route add office 192.168.1.0/24 nas bak`, or later
+`knock route through office nas bak`, or "Add a second" on the Networks page.
+
+- **The order is signed, the choice is each device's.** An admin signs which devices lead to the
+  network and in which order. Every device that uses it decides by itself which one to send through:
+  the first that it can reach and that says it forwards. No server is asked, so a server that is
+  down changes nothing, and none can send traffic to a device an admin did not sign for the
+  network. What a server can do is what it could always do, get in the way: by dropping what passes
+  through its relay it can make a device move to the next router, and by holding back a router's
+  newer announcement it can leave a device believing that the router runs an older knock (below).
+- **A device asks, and goes by the answer.** It asks each of them "do you forward right now?", by
+  the direct path, and through the relay where there is none or once a question went unanswered,
+  sealed with the keys the two already use to test paths. Only an answer to its own question counts,
+  so nothing recorded makes a router that is gone look as if it were there. Seven seconds without
+  an answer and the device moves on; a container test measures six to nine seconds from a crash to
+  the next connection.
+- **Often only while it matters.** It asks every two seconds while it sends anything through one of
+  them, while an answer is due, and for the first half minute. Otherwise every twenty seconds, so
+  that a phone is not kept awake for it. A device that sends nothing therefore learns of a router
+  that is gone within about half a minute, and one that starts sending learns it seven seconds later
+  at the latest.
+- **A router that stops says so.** Stopped in the ordinary way it tells everyone, by the direct path
+  and through the relay, and they move in about a second. It says it once: a device that misses it
+  finds out by the silence. One that runs but was not started with `--router`, or could not turn
+  forwarding on, answers that it does not forward, and is passed over.
+- **The answer is about the device, not about each network.** A router that forwards but has lost
+  its own link to the office still says yes, and traffic sent to it is lost until it is stopped or
+  taken out of the order. It does not test what is behind it. `knock status` shows each of them as
+  in use, ready, "it was stopped", "it is on, but not forwarding" or "it does not answer".
+- **Back when it has stayed.** Traffic returns to an earlier device in the order once it has answered
+  for ten seconds without a gap, so one that comes and goes does not take traffic with it each time.
+- **A move cuts what is open.** Hosts see the router's address, so a connection through one router
+  is unknown to the next. Programs reconnect; nothing is carried over.
+- **Networks that overlap are led to by the same devices in the same order,** because WireGuard
+  sends each address to one peer, and a device chooses that peer by the order. So a printer inside
+  an office changes with the office: one signed change gives both the new devices, and the command
+  and the page say so first.
+- **Removing a device leaves the network to the others.** It goes only with the last of them.
+- **The device says when it moved.** That is an event for log systems, and something a workflow can
+  start on: "A network moves to another device".
+
+Everything else is as with one: each of them must be started with `--router`, each checks every
+packet against the rules, and the rules name the network, not the device. A device that leads to a
+network is on it and reaches it without a rule.
+
+A new route with one device is written as before. One with several, and other devices for a route
+that exists, even one for one, need knock 0.3.0 on every server and device: an older one does not
+read the change and stops taking changes there. The command and the page name the devices that said
+they run an older knock, and ask, before anything is signed, also when a second admin approves.
+A device that has not been heard from is not named: nobody knows what it runs. A router that says
+it runs an older knock and has never answered a question cannot be asked, and counts as there while
+WireGuard has a session with it, which takes minutes to show that it is gone. One that has said
+nothing at all does not count as there. An exit keeps one device: which exit a device uses is for
+whoever runs it to say.
 
 A device leaves a route unused, and `knock status` says why, if it is on that network itself, if
 another route to the same network exists, or if the route contains the control server or the DNS
@@ -844,6 +902,7 @@ What starts one:
 | This device refuses a connection | inbound traffic that no rule allows |
 | The server may be hiding or forging | the alarms of the previous section, without the all-clear ones |
 | A device connects, or stops answering | as this device sees it |
+| A network moves to another device | one of several devices that lead to it stopped answering, or came back |
 
 Conditions narrow it: the device's name, one of its groups, who signed, or words in the text,
 each as "is" or "is not". All must hold. Conditions about a device, and prepared changes, need a

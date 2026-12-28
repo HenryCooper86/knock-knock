@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"knock-knock/internal/policy"
 	"knock-knock/internal/trust"
@@ -18,12 +19,14 @@ func routeCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		switch {
 		case len(args) == 1 && args[0] == "list":
 			return listRoutes(ctx)
-		case len(args) == 4 && args[0] == "add":
-			return addRoute(ctx, args[1], args[2], args[3], *yes)
+		case len(args) >= 4 && args[0] == "add":
+			return addRoute(ctx, args[1], args[2], args[3:], *yes)
+		case len(args) >= 3 && args[0] == "through":
+			return setRouters(ctx, args[1], args[2:], *yes)
 		case len(args) == 2 && args[0] == "remove":
 			return removeRoute(ctx, args[1])
 		}
-		return errors.New("use 'knock route add <name> <address or network> <device>', 'knock route remove <name>' or 'knock route list'")
+		return errors.New("use 'knock route add <name> <address or network> <device> [<device>...]', 'knock route through <name> <device> [<device>...]', 'knock route remove <name>' or 'knock route list'")
 	}
 }
 
@@ -35,10 +38,71 @@ func listRoutes(ctx context.Context) error {
 	w := table()
 	fmt.Fprintln(w, "NAME\tNETWORK\tTHROUGH")
 	for _, r := range s.log.Routes() {
-		via, _ := s.log.Device(r.Via)
-		fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, formatPrefix(r.Prefix), via.Name)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", r.Name, formatPrefix(r.Prefix), strings.Join(routerNames(s.log, r), ", then "))
 	}
 	return w.Flush()
+}
+
+// routerNames are the devices that lead to r, in their order.
+func routerNames(l *trust.Log, r trust.Route) (out []string) {
+	for _, k := range r.Routers() {
+		d, _ := l.Device(k)
+		out = append(out, d.Name)
+	}
+	return
+}
+
+// through returns r led to by the devices named, in that order.
+func through(l *trust.Log, r trust.Route, devices []string) (trust.Route, error) {
+	r.Also = nil
+	for i, name := range devices {
+		d, err := findDevice(l, name)
+		if err != nil {
+			return r, err
+		}
+		if i == 0 {
+			r.Via = d.Identity
+		} else {
+			r.Also = append(r.Also, d.Identity)
+		}
+	}
+	return r, nil
+}
+
+// routerNotes warns before a network gets a second device that leads to it:
+// a knock from before there could be one does not read the change.
+func routerNotes(l *trust.Log, r trust.Route, said map[trust.Key]trust.Report) (notes []string) {
+	// An older knock reads neither a second device nor new devices for a
+	// network that exists.
+	changing := slices.ContainsFunc(l.Routes(), func(x trust.Route) bool { return x.Name == r.Name })
+	if len(r.Also) == 0 && !changing {
+		return nil
+	}
+	if with := l.MovesWith(r.Name); len(with) > 0 {
+		is := "shares addresses with it and is"
+		if len(with) > 1 {
+			is = "share addresses with it and are"
+		}
+		notes = append(notes, fmt.Sprintf("%s %s led to by the same devices, so this changes there too.", strings.Join(with, ", "), is))
+	}
+	if !slices.ContainsFunc(l.Routes(), func(x trust.Route) bool { return len(x.Also) > 0 }) {
+		notes = append(notes, fmt.Sprintf("Several devices for one network, and other devices for a network that exists, need knock %s or newer on every server and device. Update the servers first: an older one refuses this change.", trust.SeveralRoutersSince))
+	}
+	var old []string
+	for _, d := range l.Devices() {
+		// One that is heard from and names no version is older still.
+		if rep, ok := said[d.Identity]; ok && !trust.AtLeast(rep.Knock, trust.SeveralRoutersSince) {
+			old = append(old, d.Name)
+		}
+	}
+	if len(old) > 0 {
+		runs := "run"
+		if len(old) == 1 {
+			runs = "runs"
+		}
+		notes = append(notes, fmt.Sprintf("%s %s an older knock. Until it is updated it will not take this change or any after it, and keeps the rules and networks it has now. A device that has not been heard from is not listed: nobody knows what it runs.", strings.Join(old, ", "), runs))
+	}
+	return
 }
 
 func formatPrefix(p netip.Prefix) string {
@@ -68,7 +132,7 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	return p, nil
 }
 
-func addRoute(ctx context.Context, name, network, device string, yes bool) error {
+func addRoute(ctx context.Context, name, network string, devices []string, yes bool) error {
 	p, err := parsePrefix(network)
 	if err != nil {
 		return err
@@ -77,14 +141,21 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 	if err != nil {
 		return err
 	}
-	d, err := findDevice(s.log, device)
+	r, err := through(s.log, trust.Route{Name: name, Prefix: p}, devices)
 	if err != nil {
 		return err
 	}
-	r := trust.Route{Name: name, Prefix: p, Via: d.Identity}
+	if slices.ContainsFunc(s.log.Routes(), func(x trust.Route) bool { return x.Name == name }) {
+		return fmt.Errorf("there is already a network named %s; to change which devices lead to it use 'knock route through %s <device> [<device>...]'", name, name)
+	}
 	cs, err := s.routeGrants(r)
 	if err != nil {
 		return err
+	}
+	d, _ := s.log.Device(r.Via)
+	notes := routerNotes(s.log, r, s.said)
+	for _, note := range notes {
+		fmt.Println("Note:", note)
 	}
 	rules := rulesNaming(s.log, name)
 	if len(rules) > 0 || len(cs) > 0 {
@@ -93,10 +164,10 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 			fmt.Println("  " + r)
 		}
 		printChanges(cs)
-		if !yes {
-			if err := confirm("\nAdd it?"); err != nil {
-				return err
-			}
+	}
+	if (len(rules) > 0 || len(cs) > 0 || len(notes) > 0) && !yes {
+		if err := confirm("\nAdd it?"); err != nil {
+			return err
 		}
 	}
 	if err := s.addRoute(ctx, r); err != nil {
@@ -112,23 +183,87 @@ func addRoute(ctx context.Context, name, network, device string, yes bool) error
 		}
 		return nil
 	}
-	fmt.Printf("%s now stands for %s, reached through %s.\nOn %s, start knock with: sudo knock up --router\n", name, formatPrefix(p), d.Name, d.Name)
+	if names := routerNames(s.log, r); len(names) > 1 {
+		fmt.Printf("%s now stands for %s, reached through %s. Each device uses the first of them that it can reach.\nOn each of them, start knock with: sudo knock up --router\n", name, formatPrefix(p), strings.Join(names, ", then "))
+	} else {
+		fmt.Printf("%s now stands for %s, reached through %s.\nOn %s, start knock with: sudo knock up --router\n", name, formatPrefix(p), d.Name, d.Name)
+	}
 	if len(cs) == 0 && len(rules) == 0 {
 		fmt.Printf("Nothing may use it until a policy names it, for example: allow laptop -> %s: tcp/443\n", name)
 	}
 	return nil
 }
 
-// routeGrants lists the access that adding r would give under existing rules.
+// routeGrants lists how access would change under existing rules if r were
+// added, or if the devices that lead to it were changed to r's.
 func (s *session) routeGrants(r trust.Route) ([]policy.Change, error) {
-	// Signing checks the route. The result is not sent anywhere.
-	if _, err := s.log.SignSetRoute(s.key, r); err != nil {
+	// What could not be signed is refused before anything is shown.
+	if err := s.log.CheckRoute(r); err != nil {
 		return nil, err
 	}
 	before := s.viewOf(s.log)
 	after := before
-	after.Routes = append(slices.Clone(before.Routes), r)
+	with := s.log.MovesWith(r.Name)
+	after.Routes = append(slices.DeleteFunc(slices.Clone(before.Routes), func(x trust.Route) bool { return x.Name == r.Name }), r)
+	for i, x := range after.Routes {
+		if slices.Contains(with, x.Name) {
+			after.Routes[i].Via, after.Routes[i].Also = r.Via, r.Also
+		}
+	}
+	slices.SortFunc(after.Routes, func(x, y trust.Route) int { return strings.Compare(x.Name, y.Name) })
 	return policy.Diff(before, after), nil
+}
+
+// setRouters changes which devices lead to a network, and in which order.
+func setRouters(ctx context.Context, name string, devices []string, yes bool) error {
+	s, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	at := slices.IndexFunc(s.log.Routes(), func(x trust.Route) bool { return x.Name == name })
+	if at < 0 {
+		return fmt.Errorf("there is no network named %s; see 'knock route list'", name)
+	}
+	was := s.log.Routes()[at]
+	if was.Exit() {
+		return errors.New("an exit has one device. For a second way out, add a second exit and choose between them on each device")
+	}
+	r, err := through(s.log, was, devices)
+	if err != nil {
+		return err
+	}
+	cs, err := s.routeGrants(r)
+	if err != nil {
+		return err
+	}
+	names := routerNames(s.log, r)
+	fmt.Printf("%s (%s) is reached through %s.\nIt would be: %s.\n", name, formatPrefix(r.Prefix), strings.Join(routerNames(s.log, was), ", then "), strings.Join(names, ", then "))
+	for _, note := range routerNotes(s.log, r, s.said) {
+		fmt.Println("Note:", note)
+	}
+	if len(cs) > 0 {
+		fmt.Println("This changes what the rules open:")
+		printChanges(cs)
+	}
+	if !yes {
+		if err := confirm("\nChange it?"); err != nil {
+			return err
+		}
+	}
+	if err := s.addRoute(ctx, r); err != nil {
+		return err
+	}
+	fmt.Printf("%s is now reached through %s.\n", name, strings.Join(names, ", then "))
+	for _, k := range r.Routers() {
+		if !was.Through(k) {
+			d, _ := s.log.Device(k)
+			fmt.Printf("On %s, start knock with: sudo knock up --router\n", d.Name)
+		}
+	}
+	if len(names) > 1 {
+		fmt.Println("Each device uses the first of them that it can reach and that forwards, and moves on within seconds when it stops answering.")
+	}
+	return nil
 }
 
 // rulesNaming lists rules for a route's name. They matter even if no current

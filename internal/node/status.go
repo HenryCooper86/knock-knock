@@ -72,6 +72,21 @@ type RouteStatus struct {
 	Allow  string       `json:"allow,omitempty"` // what this device may open there
 	// Problem says why the route is not in use, if so.
 	Problem string `json:"problem,omitempty"`
+	// Routers are the devices that lead to the network, in the order an
+	// admin signed, when there are several. Via is the one in use.
+	Routers []RouterStatus `json:"routers,omitempty"`
+}
+
+// RouterStatus is one of several devices that lead to a network, as this
+// device sees it.
+type RouterStatus struct {
+	Name string `json:"name"`
+	// State is "in use", "ready", "this device", or why it is not used:
+	// "it does not answer", "it was stopped", "it is on, but not
+	// forwarding", "it has expired".
+	// It is empty on a device that leads to the network itself, which
+	// does not ask the others.
+	State string `json:"state,omitempty"`
 }
 
 // DNSStatus is a domain and the servers this device asks about it.
@@ -156,10 +171,38 @@ func (a *Agent) Status() (Status, error) {
 	}
 	r := a.routeAccess(self, nil)
 	for _, x := range slices.Concat(r.serve, r.use) {
-		via, _ := a.log.Device(x.Via)
-		rs := RouteStatus{Name: x.Name, Prefix: x.Prefix, Via: via.Name, Serve: x.Via == self.Identity, Problem: a.routeProblems[x.Name]}
+		serve := x.Through(self.Identity)
+		at := x.Via
+		if serve {
+			at = self.Identity
+		} else if len(x.Also) > 0 {
+			at = a.via[x.Name]
+		}
+		via, _ := a.log.Device(at)
+		rs := RouteStatus{Name: x.Name, Prefix: x.Prefix, Via: via.Name, Serve: serve, Problem: a.routeProblems[x.Name]}
 		if !rs.Serve {
 			rs.Allow = a.open(a.log.Policy(), self, policy.RouteTarget(x, a.log.Routes())).String()
+		}
+		for _, k := range x.Routers() {
+			if len(x.Also) == 0 {
+				break
+			}
+			d, _ := a.log.Device(k)
+			st := RouterStatus{Name: d.Name}
+			switch {
+			case k == self.Identity:
+				st.State = "this device"
+			case serve:
+			case k == at:
+				st.State = "in use"
+			default:
+				st.State = a.whyNot(k)
+			}
+			rs.Routers = append(rs.Routers, st)
+		}
+		// The one in use is the best there is, which may be none.
+		if lead := a.standingOf(at); !serve && len(x.Also) > 0 && rs.Problem == "" && !lead.up && time.Since(lead.since) > settleFor {
+			rs.Problem = "none of the devices that lead here can be reached and forwards; " + via.Name + ": " + a.whyNot(at)
 		}
 		s.Routes = append(s.Routes, rs)
 	}

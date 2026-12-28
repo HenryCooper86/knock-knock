@@ -1335,3 +1335,137 @@ func TestDeviceDetailsAndRequirements(t *testing.T) {
 		t.Fatal("joining a group whose requirement the device does not meet changes nothing")
 	}
 }
+
+// Several devices can lead to one network. The page adds a second, changes
+// the order, and applies only what was shown and confirmed.
+func TestSeveralDevicesLeadToANetworkFromThePage(t *testing.T) {
+	n := newTestNet(t)
+	laptop := n.enroll("laptop", "staff")
+	n.enroll("nas", "servers")
+	n.enroll("bak", "servers")
+	type state struct {
+		Routes []webRoute
+		Access []webAccess
+	}
+	read := func() (s state) {
+		n.Helper()
+		n.must("state", m{}, &s)
+		return
+	}
+	text := "allow @staff -> office: tcp/443\nallow @servers -> office: tcp/22\n"
+	var p policyPreview
+	n.must("route-add", m{"name": "office", "prefix": "192.168.1.0/24", "via": "nas"}, nil)
+	n.must("policy-check", m{"text": text}, &p)
+	n.must("policy-apply", m{"text": text, "id": p.ID}, nil)
+	// bak is not on the network yet, so the rule for @servers lets it in.
+	if s := read(); len(s.Routes) != 1 || s.Routes[0].Via != "nas" || len(s.Routes[0].Also) != 0 || len(s.Access) != 2 {
+		t.Fatalf("one router: %+v", s)
+	}
+
+	// A second device: shown first, and not yet done. What the rules open
+	// stays as it is: only who carries the traffic changes.
+	var ask struct{ Confirm *routePreview }
+	two := m{"name": "office", "devices": []string{"nas", "bak"}}
+	n.must("route-through", two, &ask)
+	if ask.Confirm == nil || strings.Join(ask.Confirm.Through, ",") != "nas,bak" || len(ask.Confirm.Changes) != 0 {
+		t.Fatalf("the preview: %+v", ask.Confirm)
+	}
+	if len(ask.Confirm.Notes) != 1 || !strings.Contains(ask.Confirm.Notes[0], "Update the servers first") {
+		t.Fatalf("no word about older servers the first time: %q", ask.Confirm.Notes)
+	}
+	if s := read(); len(s.Routes[0].Also) != 0 {
+		t.Fatal("changed before it was confirmed")
+	}
+	// A confirmation for one order does not apply another.
+	other := m{"name": "office", "devices": []string{"bak", "nas"}, "confirmed": ask.Confirm.ID}
+	id := ask.Confirm.ID
+	ask.Confirm = nil
+	n.must("route-through", other, &ask)
+	if s := read(); ask.Confirm == nil || len(s.Routes[0].Also) != 0 {
+		t.Fatal("a confirmation for one order applied another")
+	}
+	two["confirmed"] = id
+	n.must("route-through", two, nil)
+	s := read()
+	if s.Routes[0].Via != "nas" || strings.Join(s.Routes[0].Also, ",") != "bak" || len(s.Access) != 1 || s.Access[0].From != "laptop" {
+		t.Fatalf("two routers: %+v", s)
+	}
+
+	// A device that says it runs an older knock is named before the change.
+	n.says(laptop, trust.Report{System: "macos", Knock: "0.2.0"})
+	ask.Confirm = nil
+	n.must("route-through", m{"name": "office", "devices": []string{"bak", "nas"}}, &ask)
+	if ask.Confirm == nil || len(ask.Confirm.Notes) != 1 || !strings.HasPrefix(ask.Confirm.Notes[0], "laptop runs an older knock") {
+		t.Fatalf("the older device is not named: %+v", ask.Confirm)
+	}
+	n.must("route-through", m{"name": "office", "devices": []string{"bak", "nas"}, "confirmed": ask.Confirm.ID}, nil)
+	if s := read(); s.Routes[0].Via != "bak" || strings.Join(s.Routes[0].Also, ",") != "nas" {
+		t.Fatalf("the order did not change: %+v", s.Routes)
+	}
+
+	for _, bad := range []struct {
+		in   m
+		want string
+	}{
+		{m{"name": "office", "devices": []string{}}, "at least one device"},
+		{m{"name": "office", "devices": []string{"nas", "nas"}}, "leads to a network once"},
+		{m{"name": "office", "devices": []string{"bak", "nas"}}, "these devices already"},
+		{m{"name": "nowhere", "devices": []string{"nas"}}, "no network named nowhere"},
+		{m{"name": "office", "devices": []string{"nas", "ghost"}}, "ghost"},
+	} {
+		if e := n.call("route-through", bad.in, nil); !strings.Contains(e, bad.want) {
+			t.Errorf("%v: %q, want %q", bad.in, e, bad.want)
+		}
+	}
+	// An exit keeps one device, and a new network can start with two.
+	n.must("route-add", m{"name": "out", "prefix": "internet", "via": "nas"}, nil)
+	if e := n.call("route-through", m{"name": "out", "devices": []string{"nas", "bak"}}, nil); !strings.Contains(e, "an exit has one device") {
+		t.Errorf("an exit with two devices: %q", e)
+	}
+	ask.Confirm = nil
+	lab := m{"name": "lab", "prefix": "10.7.0.0/24", "via": "nas", "also": "bak"}
+	n.must("route-add", lab, &ask)
+	if ask.Confirm == nil || len(ask.Confirm.Notes) != 1 {
+		t.Fatalf("a new network with two devices says nothing of the older device: %+v", ask.Confirm)
+	}
+	lab["confirmed"] = ask.Confirm.ID
+	n.must("route-add", lab, nil)
+	if e := n.call("route-add", m{"name": "lab", "prefix": "10.7.0.0/24", "via": "bak"}, nil); !strings.Contains(e, "already a network named lab") {
+		t.Errorf("adding over a network that exists: %q", e)
+	}
+	for _, r := range read().Routes {
+		if r.Name == "lab" && (r.Via != "nas" || strings.Join(r.Also, ",") != "bak") {
+			t.Fatalf("lab: %+v", r)
+		}
+	}
+
+	// A printer inside the office is led to by the same devices, and
+	// changes with it. Other devices for a network that exists are news to
+	// an older knock as well, even when it is one device for one.
+	if e := n.call("route-add", m{"name": "printer", "prefix": "192.168.1.20", "via": "nas"}, nil); !strings.Contains(e, "other devices or in another order") {
+		t.Errorf("a printer in the office through other devices: %q", e)
+	}
+	printer := m{"name": "printer", "prefix": "192.168.1.20", "via": "bak", "also": "nas"}
+	ask.Confirm = nil
+	n.must("route-add", printer, &ask)
+	printer["confirmed"] = ask.Confirm.ID
+	n.must("route-add", printer, nil)
+	one := m{"name": "office", "devices": []string{"nas"}}
+	ask.Confirm = nil
+	n.must("route-through", one, &ask)
+	if ask.Confirm == nil || len(ask.Confirm.Notes) != 2 || !strings.HasPrefix(ask.Confirm.Notes[0], "printer shares addresses with it") || !strings.HasPrefix(ask.Confirm.Notes[1], "laptop runs an older knock") {
+		t.Fatalf("one device for two: %+v", ask.Confirm)
+	}
+	one["confirmed"] = ask.Confirm.ID
+	n.must("route-through", one, nil)
+	for _, r := range read().Routes {
+		if (r.Name == "office" || r.Name == "printer") && (r.Via != "nas" || len(r.Also) != 0) {
+			t.Fatalf("%s did not change with the office: %+v", r.Name, r)
+		}
+	}
+	ask.Confirm = nil
+	n.must("route-through", m{"name": "printer", "devices": []string{"bak"}}, &ask)
+	if ask.Confirm == nil || len(ask.Confirm.Notes) != 2 || !strings.HasPrefix(ask.Confirm.Notes[0], "office shares addresses with it") {
+		t.Fatalf("one device for another says nothing of the older device: %+v", ask.Confirm)
+	}
+}

@@ -54,7 +54,7 @@ func Checks(v View) (out []Result) {
 				switch {
 				case !to.in([]trust.Subject{c.To}):
 				case to.Route.Name == "" && (to.Identity == from.Identity || to.Device.Expired(t)):
-				case to.Route.Name != "" && to.Route.Via == from.Identity:
+				case to.Route.Name != "" && to.Route.Through(from.Identity):
 				default:
 					if why := breaks(c, To(v.Policy, from, to), from.Name, to.Name()); why != "" {
 						r.all = append(r.all, why)

@@ -791,8 +791,12 @@ func revoke(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 			}
 			fmt.Printf("Removed %s. Other devices drop it as soon as they receive this change.\n", d.Name)
 			for _, r := range before.Routes {
-				if r.Via == d.Identity {
+				switch {
+				case !r.Through(d.Identity):
+				case len(r.Also) == 0:
 					fmt.Printf("%s was reached through it and is removed too.\n", r.Name)
+				default:
+					fmt.Printf("%s was reached through it as well, and is still reached through the others.\n", r.Name)
 				}
 			}
 			printLosses(before, s.viewOf(s.log))

@@ -335,7 +335,7 @@ func planTry(_ context.Context, s *session, body []byte) (any, error) {
 		out.Access = []webAccess{}
 		for _, from := range devices {
 			for _, to := range policy.Targets(devices, routes) {
-				if from.Identity == to.Identity || from.Identity == to.Route.Via {
+				if from.Identity == to.Identity || to.Route.Through(from.Identity) {
 					continue
 				}
 				if a := policy.To(&p, from, to); !a.Empty() {
