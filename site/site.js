@@ -126,6 +126,8 @@ if (tour) {
   tall.addEventListener("change", () => pick(at));
   watch(screen, (on) => { shown = on; on ? start() : video.pause(); }, 0.25);
   document.addEventListener("visibilitychange", () => (document.hidden ? video.pause() : start()));
+  // A link elsewhere on the page can ask for one recording.
+  for (const a of document.querySelectorAll("[data-clip-link]")) a.addEventListener("click", () => { const i = tabs.findIndex((t) => t.dataset.clip === a.dataset.clipLink); if (i >= 0) pick(i); });
   video.controls = false;
   pick(0);
 }
