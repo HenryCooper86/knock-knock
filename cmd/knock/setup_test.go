@@ -413,9 +413,11 @@ func TestConnectThisComputer(t *testing.T) {
 	// The invite it made is for one device and does not last.
 	var s struct{ Invites []webInvite }
 	n.must("state", m{}, &s)
-	last := s.Invites[len(s.Invites)-1]
-	if last.Uses != 1 || time.Until(last.Expires) > 11*time.Minute || !slices.Equal(last.Groups, []string{"family"}) {
-		t.Fatalf("the invite: %+v", last)
+	// On Linux the router above made one too, perhaps in the same second,
+	// so this one is found by its group and not by its place.
+	i := slices.IndexFunc(s.Invites, func(i webInvite) bool { return slices.Equal(i.Groups, []string{"family"}) })
+	if i < 0 || s.Invites[i].Uses != 1 || time.Until(s.Invites[i].Expires) > 11*time.Minute {
+		t.Fatalf("the invites: %+v", s.Invites)
 	}
 
 	// A computer without an admin key connects with a link someone gave it.
