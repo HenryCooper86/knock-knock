@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -182,8 +183,8 @@ func CancelJoin() {
 }
 
 // Forget deletes this device's keys and what it knows of its network. The
-// network still lists the device until an admin removes it. It must not be
-// called while a session runs.
+// network still lists the device until an admin removes it. It fails while a
+// session runs.
 func Forget(dir string) error {
 	unlock, err := node.Dir(dir).Lock()
 	if err != nil {
@@ -192,9 +193,27 @@ func Forget(dir string) error {
 		}
 		return err
 	}
-	defer unlock()
+	// The lock is a file in the folder, and some systems do not delete a
+	// file that is open. So everything else goes while the lock is held,
+	// and the lock and the folder after it.
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() == lockName {
+			continue
+		}
+		if rerr := os.RemoveAll(filepath.Join(dir, e.Name())); rerr != nil && err == nil {
+			err = rerr
+		}
+	}
+	unlock()
+	if err != nil {
+		return err
+	}
 	return os.RemoveAll(dir)
 }
+
+// lockName is the file node.Dir.Lock holds.
+const lockName = "lock"
 
 // Session is a running device.
 type Session struct {
