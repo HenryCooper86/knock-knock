@@ -1,8 +1,8 @@
-// The woodpecker beside the plan. It is filmed footage with its green screen
+// The woodpecker beside the diagram. It is filmed footage with its green screen
 // removed: the body is a short film and the perch a still picture, so the body
-// can tip forward and knock on the plan's outer wall while the feet stay put.
+// can tip forward and knock on the diagram's frame while the feet stay put.
 // It knocks now and then, when it is clicked, and when the admin signs a change
-// in the plan; it flinches when a forged change is refused. It is shown on a
+// in the diagram; it flinches when a forged change is refused. It is shown on a
 // wide screen only, and nothing here is needed for the page to work.
 
 const box = document.getElementById("pecker");
@@ -12,7 +12,7 @@ const BASE = "/assets/woodpecker/";
 
 // Lengths are in the film's own pixels: it is 780 wide and 940 tall.
 const HIP = [285, 719.5]; // the point the body turns about
-const WALL = 877; // where the plan's edge stands, measured from the film's left edge
+const WALL = 877; // where the diagram's frame stands, measured from the film's left edge
 const MARK = 286; // the height style.css puts the knock mark at
 // The film runs there and back: in profile until GLANCE, a look round until BACK, profile again until END.
 const GLANCE = 2.87, BACK = 5.13, END = 8;
@@ -34,7 +34,7 @@ function tipAt(seconds) {
   return [a[1], a[2]];
 }
 
-// How far the body must turn for the beak tip to reach the wall, and how high it lands.
+// How far the body must turn for the beak tip to reach the frame, and how high it lands.
 function aim(tip) {
   const dx = tip[0] - HIP[0], up = HIP[1] - tip[1], reach = Math.hypot(dx, up);
   const lean = Math.atan2(dx, up), full = Math.asin(Math.min(1, (WALL - HIP[0]) / reach));
@@ -179,7 +179,7 @@ function start() {
 
   box.addEventListener("click", () => { if (knock(true)) later(8000); });
 
-  // The plan's own buttons: the admin's signed change is a knock, a refused forgery a flinch.
+  // The diagram's own buttons: the admin's signed change is a knock, a refused forgery a flinch.
   const demo = document.getElementById("demo");
   if (demo) {
     let was = demo.className;

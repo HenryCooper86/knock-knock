@@ -26,21 +26,21 @@ const moves = {
     moral: "Refused by all five devices. The server can send whatever it likes, but only an admin's signature makes a device." },
   move: { tag: "nas", what: (n) => `#${n}  nas is now at 203.0.113.66`, sig: "signed by: the server", says: "refused: not the nas's key",
     moral: "Refused. Each device signs where it can be reached, and WireGuard checks who answers there." },
-  open: { tag: "a door", what: (n) => `#${n}  allow * -> nas: any`, sig: "signed by: the server", says: "refused: not an admin's key",
+  open: { tag: "a rule", what: (n) => `#${n}  allow * -> nas: any`, sig: "signed by: the server", says: "refused: not an admin's key",
     moral: "Refused. Rules are signed too, and every device enforces them itself, so there is no central switch to flip." },
-  admin: { tag: "a door", ok: true, what: (n) => `#${n}  allow nas -> laptop: tcp/22`, sig: "signed by: ana (owner)", says: "accepted: an admin's key",
+  admin: { tag: "a rule", ok: true, what: (n) => `#${n}  allow nas -> laptop: tcp/22`, sig: "signed by: ana (owner)", says: "accepted: an admin's key",
     moral: "Accepted by all five: the nas may now open SSH on the laptop. Same server, but signed with a key that never left the admin's computer." },
   shut: { tag: "a rule", ok: true, what: (n) => `#${n}  remove: allow nas -> laptop: tcp/22`, sig: "signed by: ana (owner)", says: "accepted: an admin's key",
-    moral: "Accepted, and the door is shut again. Taking access away is a signed change like any other." },
+    moral: "Accepted, and the arrow is gone again. Taking access away is a signed change like any other." },
 };
 const demo = document.getElementById("demo");
 if (demo) {
   const $ = (id) => document.getElementById(id);
-  const packet = $("packet"), devs = [...demo.querySelectorAll(".devs .dev")], buttons = [...demo.querySelectorAll("[data-move]")];
+  const packet = $("packet"), devs = [...demo.querySelectorAll(".hosts .host")], buttons = [...demo.querySelectorAll("[data-move]")];
   const admin = demo.querySelector("[data-move=admin]");
   let run = 0, next = 14, signed = false, touched = false;
-  // The way from the server to the building: along, then up to the wall.
-  const way = [[190, 414], [330, 414], [330, 366]], inside = [330, 292];
+  // The way out of the server: along its link, then up towards the devices.
+  const way = [[316, 262], [256, 262], [256, 170]], inside = [256, 112];
   const put = ([x, y]) => packet.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
   const slide = (from, to, ms, mine) => new Promise((done) => {
     const t0 = performance.now();
@@ -57,11 +57,12 @@ if (demo) {
     const late = async (ms) => { if (!quick) await wait(ms); return mine !== run; };
     const state = (...c) => { demo.className = ["sheet", signed && "signed", m.ok && "by-admin", ...c].filter(Boolean).join(" "); };
     for (const x of buttons) x.setAttribute("aria-pressed", String(x.dataset.move === name));
-    for (const d of devs) d.setAttribute("class", "dev asked");
+    for (const d of devs) d.setAttribute("class", "host asked");
     packet.querySelector("text").textContent = m.tag;
     $("what").textContent = m.what(next); $("sig").textContent = m.sig;
     $("ask").textContent = m.ok ? "Now you are the admin. Your key signs the change." : "You have taken over the server. Try to break in.";
-    $("verdict").textContent = m.says; $("moral").textContent = "";
+    const [verdict, why] = m.says.split(": ");
+    $("verdict").textContent = verdict; $("verdict2").textContent = why; $("moral").textContent = "";
     put(quick ? way[2] : way[0]);
     state("sending");
     if (await late(350)) return;
@@ -74,19 +75,19 @@ if (demo) {
     state(m.ok ? "accepted" : "refused", name);
     for (const d of devs) {
       if (await late(110)) return;
-      d.setAttribute("class", "dev " + (m.ok ? "yes" : "no"));
+      d.setAttribute("class", "host " + (m.ok ? "yes" : "no"));
     }
     if (m.ok) {
-      // Two knocks, and the door opens.
+      // Two knocks, and the arrow is drawn.
       if (!signed) { state("accepted", "knock"); if (await late(950)) return; }
       signed = !signed; next++;
-      admin.textContent = signed ? "Shut it again" : "Be the admin";
+      admin.textContent = signed ? "Take it back" : "Be the admin";
       state("accepted");
     }
     $("moral").textContent = m.moral;
   };
   for (const b of buttons) b.addEventListener("click", () => { touched = true; $("moral").setAttribute("aria-live", "polite"); play(b.dataset.move); });
-  // After the plan is drawn the server tries once by itself. The rest is up to the visitor.
+  // After the diagram is drawn the server tries once by itself. The rest is up to the visitor.
   if (!still.matches) setTimeout(() => { if (!touched && scrollY < innerHeight / 2) play("add"); }, 2900);
 }
 
