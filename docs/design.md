@@ -153,9 +153,11 @@ The commands stay, and each dialog shows the one that does the same.
 
 ### Canvas
 
-The canvas draws the network: devices in their groups, networks and exits behind the device that
-leads to them, and each rule as a door from who may open something to what they may open. It is for
-people who have never set up a network, so it also works before one exists. `knock canvas` and
+The canvas draws the network as a network diagram that can be changed: each device as a picture
+with its name under it, each group as a dashed frame around its devices, networks and exits beyond
+the device that leads to them, the server apart in its cloud, and each rule as an arrow from who
+may open something to what they may open. It is for people who have never set up a network, so it
+also works before one exists. `knock canvas` and
 `knock dashboard` start without an admin key then, and the page shows only the canvas.
 
 - What is drawn and not real yet is a **plan**: a file, `plan.json`, next to the admin key. Nobody
@@ -190,7 +192,13 @@ people who have never set up a network, so it also works before one exists. `kno
 - Two windows cannot overwrite each other's plan unseen: a save names the version it changes.
 - A plan file that the page could not have written is not used: its names go into commands that
   the page offers to copy.
-- Admins, the two-person rule and servers are not on the canvas. They have their own pages.
+- A board on which nothing was ever placed is arranged as a whole: who opens something in a row
+  at the top, what is opened in a row at the bottom, the server at the left between them. "Tidy up"
+  does the same again at any time, and can be undone. Where things stand is for the eye only.
+- The server is drawn so that the picture is whole, with a dotted line to every frame and device
+  that talks to it. It is no part of the plan: no door can be drawn to it or from it, and it cannot
+  be taken off. Servers are managed on their own page.
+- Admins and the two-person rule are not on the canvas. They have their own pages.
 
 [comparison.md](comparison.md) sets the features next to NetBird's and orders what to build next.
 

@@ -955,7 +955,7 @@ const parties = (text) => h("span", { className: "chips" }, text.split(",").map(
   if (x === "*") return h("span", { className: "chip party" }, icon("all"), "every device");
   if (x[0] === "@") { const in_ = state.devices.filter((d) => d.groups?.includes(x.slice(1))); return h("a", { className: "chip party", href: "#groups", title: in_.length ? in_.map((d) => d.name).join(", ") : "No device is in this group yet" }, icon("groups"), x.slice(1), h("span", { className: "count" }, String(in_.length))); }
   const d = state.devices.find((v) => v.name === x), r = state.routes.find((v) => v.name === x);
-  if (d) return h("span", { className: "has" }, h("button", { className: "chip party", onclick: () => deviceDrawer(d.name) }, icon(pictureOf(d)), d.name), deviceCard(d));
+  if (d) return h("span", { className: "haswho" }, h("button", { className: "chip party", onclick: () => deviceDrawer(d.name) }, icon(pictureOf(d)), d.name), deviceCard(d));
   return h("span", { className: "chip party" + (r ? " net" : ""), title: r ? (r.exit ? "The internet, through " + r.via : `${r.prefix}, through ${r.via}`) : "Nothing has this name" }, icon(r ? (r.exit ? "exit" : "networks") : "info"), x);
 }));
 const arrow = (both) => svg("svg", { class: "dir", viewBox: "0 0 44 12", "aria-hidden": "true" }, svg("path", { d: both ? "M5 6H39M9 2L5 6l4 4M35 2l4 4-4 4" : "M4 6H40M36 2l4 4-4 4" }));

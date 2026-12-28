@@ -503,32 +503,56 @@ h2 .n { font-size: .8rem; margin-left: .5rem; }
 .cv-board [data-key] { cursor: pointer; outline: none; }
 .cv-board.drawing [data-key] { cursor: crosshair; }
 
-/* A group is a room: walls around what is in it. */
+/* A group is a dashed frame around what is in it, with its name above. */
 .zone { --tint: var(--soft); }
-.zone .area { fill: var(--bg); stroke: var(--wall); stroke-width: 2; }
+.zone .pad, .thing .pad { fill: transparent; stroke: none; }
+.zone .area { fill: var(--panel); stroke: var(--wall); stroke-width: 1.2; stroke-dasharray: 6 4; }
 .zone .glyph { stroke: var(--tint); }
-.zone .tag { fill: var(--bright); font-size: 13px; font-weight: 500; }
-.zone .count, .zone .also { fill: var(--faint); font-size: 11.500px; }
+.zone .tag { fill: var(--bright); font: 11.500px var(--mono); }
+.zone .count, .zone .also { fill: var(--faint); font: 10.500px var(--mono); }
 .zone .empty { fill: var(--faint); font-size: 12px; }
-.zone.over .area { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; fill: var(--accent-soft); }
-.zone.sel .area, .zone:focus-visible .area, .zone.from .area { stroke: var(--accent); stroke-width: 2; }
+.zone:hover .area { stroke: var(--soft); }
+.zone.over .area { stroke: var(--accent); stroke-width: 2; fill: var(--accent-soft); }
+.zone.sel .area, .zone:focus-visible .area, .zone.from .area { stroke: var(--accent); stroke-width: 1.8; }
+.zone.sel .tag, .zone.from .tag { fill: var(--accent); }
 
-/* A device, a network or an exit is a box. A dashed one is planned. */
-.thing .plate { fill: var(--panel); stroke: var(--line2); stroke-width: 1.2; }
-.thing .tile { fill: none; }
-.thing .name { fill: var(--bright); font-size: 12.500px; font-weight: 500; }
-.thing .sub { fill: var(--faint); font-size: 10.500px; }
-.thing .lamp { fill: var(--faint); }
+/* A device, a network or an exit is a picture with its name under it. A
+   dashed one is planned. The name hides the lines that pass behind it. */
+.thing .plate { fill: var(--raised); stroke: var(--wall); stroke-width: 1.2; }
+.thing .back { fill: var(--well); stroke: none; }
+.thing.in .back { fill: var(--panel); }
+.thing .glyph { stroke: var(--ink); }
+.thing .name { fill: var(--bright); font-size: 12px; font-weight: 500; }
+.thing .sub { fill: var(--faint); font: 9.500px var(--mono); }
+.thing .lamp { fill: var(--faint); stroke: var(--well); stroke-width: 1.5; }
+.thing.in .lamp { stroke: var(--panel); }
 .thing.on .lamp { fill: var(--fill); } .thing.wait .lamp { fill: var(--warn); } .thing.bad .lamp, .thing.gone .lamp { fill: var(--bad); }
-.thing.network .tile, .thing.exit .tile { fill: none; }
+.thing.network .plate, .thing.exit .plate { stroke: var(--net); fill: color-mix(in srgb, var(--net) 12%, var(--well)); }
 .thing.network .glyph, .thing.exit .glyph { stroke: var(--net); }
-.thing.planned .plate { stroke-dasharray: 5 4; fill: none; }
+.thing.network .sub, .thing.exit .sub { fill: color-mix(in srgb, var(--net) 70%, var(--faint)); }
+.thing.planned .plate { stroke-dasharray: 4 3; fill: none; }
+.thing.planned .glyph { stroke: var(--soft); }
 .thing.planned .name { fill: var(--soft); }
-.thing.all .plate { fill: var(--raised); }
-.thing:hover .plate, .thing.over .plate { stroke: color-mix(in srgb, var(--accent) 60%, var(--line2)); }
+.thing.all .plate { stroke-dasharray: 1 3; }
+.thing:hover .plate, .thing.over .plate { stroke: color-mix(in srgb, var(--accent) 60%, var(--wall)); }
 .thing.sel .plate, .thing:focus-visible .plate, .thing.from .plate { stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
+.thing.sel .name, .thing.from .name { fill: var(--accent); }
 .thing.opens .plate, .thing.both .plate { stroke: var(--ok); stroke-width: 1.8; }
 .thing.opened .plate { stroke: var(--info); stroke-width: 1.8; }
+/* The server stands in a cloud, with a dotted way to everything that talks to it. */
+.thing.server .puff { fill: var(--bg); stroke: var(--wall); stroke-width: 1.3; stroke-linejoin: round; }
+.thing.server .plate { stroke-dasharray: 4 3; fill: var(--raised); }
+.thing.server .name { fill: var(--ink); font: 11px var(--mono); }
+.thing.server .sub { font-size: 10px; }
+.thing.server .lamp { fill: var(--fill); stroke: var(--bg); }
+.thing.server.bad .lamp { fill: var(--bad); } .thing.server.bad .sub { fill: var(--bad); }
+.thing.server.planned .puff { stroke-dasharray: 5 4; }
+.thing.server:hover .puff { stroke: var(--soft); }
+.thing.server.sel .puff, .thing.server:focus-visible .puff { stroke: var(--accent); stroke-dasharray: none; }
+.uplink { fill: none; stroke: var(--faint); stroke-width: 1; stroke-dasharray: 2 4; pointer-events: none; }
+.uplink.planned { opacity: .5; }
+.cv-board.lit .uplink { opacity: .4; }
+
 /* The round handle on the edge of a thing, to draw a door from. */
 .port { opacity: 0; cursor: crosshair; transition: opacity .12s; }
 .port circle { fill: var(--fill); stroke: var(--well); stroke-width: 2; }
@@ -538,9 +562,9 @@ h2 .n { font-size: .8rem; margin-left: .5rem; }
 
 /* A door is a line with what it opens written on it. */
 .door .hit { fill: none; stroke: transparent; stroke-width: 16; }
-.door .line { fill: none; stroke: color-mix(in srgb, var(--accent) 62%, var(--bg)); stroke-width: 1.6; }
+.door .line { fill: none; stroke: color-mix(in srgb, var(--accent) 70%, var(--bg)); stroke-width: 1.5; }
 .door .label rect { fill: var(--well); stroke: var(--line2); }
-.door .label text { fill: var(--ink); font-size: 11px; font-weight: 500; }
+.door .label text { fill: var(--ink); font: 10.500px var(--mono); }
 .door.fresh .line { stroke: var(--accent); stroke-dasharray: 7 4; }
 .door.fresh .label rect { stroke: var(--accent); } .door.fresh .label text { fill: var(--accent); }
 .door.held .line { stroke: var(--faint); stroke-dasharray: 3 5; }
@@ -558,7 +582,8 @@ h2 .n { font-size: .8rem; margin-left: .5rem; }
 .cv-board marker.fresh path, .cv-board marker.on path { fill: var(--accent); }
 .cv-board marker.held path { fill: var(--faint); }
 .cv-board marker.never path { fill: var(--bad); } .cv-board marker.always path { fill: var(--ok); }
-.tie path { stroke: var(--line2); stroke-width: 1.4; stroke-dasharray: 1 5; stroke-linecap: round; fill: none; }
+.tie path { stroke: color-mix(in srgb, var(--net) 60%, var(--line2)); stroke-width: 1.3; fill: none; }
+.tie.guest path { stroke: var(--wall); stroke-dasharray: 1 5; stroke-linecap: round; }
 .tie text { fill: var(--faint); font-size: 10.500px; }
 .wire { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
 
@@ -592,7 +617,7 @@ h2 .n { font-size: .8rem; margin-left: .5rem; }
 .cv-state.bad, .cv-state.gone { color: var(--bad) !important; border-color: color-mix(in srgb, var(--bad) 50%, var(--line2)); }
 .cv-next { border: 1px dashed var(--line2); padding: .8rem .9rem; display: grid; gap: .6rem; justify-items: start; }
 .cv-doors, .cv-reach, .cv-build, .cv-problems, .cv-key { list-style: none; padding: 0; margin: 0; display: grid; gap: .45rem; }
-.cv-doors button { font: 400 1rem/1.5 var(--sans); color: var(--ink); }
+.cv-doors button { display: inline; font: 400 1rem/1.5 var(--sans); color: var(--ink); }
 .cv-reach li { display: flex; justify-content: space-between; gap: .8rem; border-bottom: 1px solid var(--line); padding-bottom: .35rem; }
 .cv-reach span { color: var(--faint); text-align: right; }
 .cv-build li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .2rem .65rem; align-items: center; border: 1px solid var(--line); margin-bottom: -1px; padding: .7rem .8rem; }
@@ -608,6 +633,7 @@ h2 .n { font-size: .8rem; margin-left: .5rem; }
 .cv-problems li { color: var(--bad); background: var(--bad-soft); padding: .5rem .65rem; overflow-wrap: anywhere; }
 .cv-key li { display: flex; gap: .6rem; align-items: center; color: var(--soft); font-size: .9rem; }
 .cv-key .k { flex: none; width: 2rem; border-top: 2px solid color-mix(in srgb, var(--accent) 62%, var(--bg)); }
+.cv-key .k.frame { height: .9rem; border: 1px dashed var(--wall); background: var(--panel); } .cv-key .k.way { border-top: 1px dotted var(--soft); }
 .cv-key .k.new { border-top: 2px dashed var(--accent); } .cv-key .k.plan { border-top: 2px dotted var(--faint); } .cv-key .k.no { border-top: 2px dotted var(--bad); }
 .cv-key b, .cv-doors + p b, .cv-side p b { display: inline-grid; place-items: center; width: 1.2rem; height: 1.2rem; background: var(--fill); color: var(--accent-ink); font-weight: 600; line-height: 1; border-radius: 50%; }
 .sentence > label { flex: 1 1 9rem; }
@@ -705,9 +731,9 @@ table.policy tr.fresh { animation: marks 1.6s ease-out; }
 .chip.party .icon { width: 13px; height: 13px; color: var(--soft); flex: none; }
 .chip.party .count { color: var(--soft); font-size: .76rem; }
 .chip.party.net { color: var(--net); border-color: color-mix(in srgb, var(--net) 45%, var(--line2)); }
-.has { position: relative; display: inline-flex; }
-.has > .who { display: none; position: absolute; left: 0; top: calc(100% + 7px); z-index: 30; }
-.has:hover > .who, .has:focus-within > .who { display: block; }
+.haswho { position: relative; display: inline-flex; }
+.haswho > .who { display: none; position: absolute; left: 0; top: calc(100% + 7px); z-index: 30; }
+.haswho:hover > .who, .haswho:focus-within > .who { display: block; }
 .way { width: 1%; }
 .dir { display: block; width: 40px; height: 26px; padding: 6px 6px; border: 1px solid var(--line2); fill: none; stroke: var(--soft); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; box-sizing: border-box; }
 .way.both .dir { stroke: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line2)); background: var(--accent-soft); }
