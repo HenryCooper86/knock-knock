@@ -91,6 +91,33 @@ if (demo) {
   if (!still.matches) setTimeout(() => { if (!touched && scrollY < innerHeight / 2) play("add"); }, 2900);
 }
 
+// What people use it for: five tabs over one piece of the dashboard. The
+// switches are flipped here only; in the dashboard that is a signed change.
+const uses = document.getElementById("uses");
+if (uses) {
+  const tabs = [...uses.querySelectorAll("[data-use]")], panels = [...uses.querySelectorAll(".use-panel")], app = uses.querySelector(".app");
+  const pick = (i, user) => {
+    const at = (i + tabs.length) % tabs.length;
+    tabs.forEach((t, n) => { t.setAttribute("aria-selected", String(n === at)); t.tabIndex = n === at ? 0 : -1; });
+    panels.forEach((p, n) => { p.hidden = n !== at; });
+    app.dataset.at = panels[at].dataset.at;
+    if (user) tabs[at].scrollIntoView({ block: "nearest", inline: "nearest", behavior: still.matches ? "auto" : "smooth" });
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => pick(i, true));
+    t.addEventListener("keydown", (e) => {
+      const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : null;
+      if (to === null) return;
+      e.preventDefault(); pick(to, true); tabs[(to + tabs.length) % tabs.length].focus();
+    });
+  });
+  for (const s of uses.querySelectorAll(".switch")) s.addEventListener("click", () => {
+    const on = s.getAttribute("aria-checked") !== "true";
+    s.setAttribute("aria-checked", String(on));
+    s.closest("tr").classList.toggle("off", !on);
+  });
+}
+
 // The recordings. A narrow or tall screen gets the ones made at phone size.
 const tour = document.querySelector(".tour");
 if (tour) {

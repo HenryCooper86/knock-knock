@@ -274,5 +274,10 @@ export function makeSetup(t) {
       st().planning && programCard()];
   }
 
-  return { startView, hereView, lockedView, createDialog, serverCard, serverActs, signInCard, keyActs, programCard };
+  // How this computer reaches another device, once "This computer" has been looked at.
+  const pathTo = (name) => {
+    const p = here?.running && here.status?.peers.find((x) => x.name === name);
+    return p && p.connected ? (p.path === "direct" ? `Direct${p.rtt_ms ? ", " + p.rtt_ms.toFixed(1) + " ms" : ""}` : p.path === "relay" ? "Through a server" : null) : null;
+  };
+  return { startView, hereView, lockedView, createDialog, serverCard, serverActs, signInCard, keyActs, programCard, pathTo };
 }

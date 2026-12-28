@@ -105,6 +105,17 @@ could be changed to steal the admin key, which would undo the whole design.
   after it, as of the time that change was signed. It is computed on this computer from entries it
   verified. What devices said they ran on that day is not in the log, so requirements are left out,
   and whether a device was switched on is not known either.
+- The map is a network diagram. Devices stand in dashed frames, one for each group, along the top
+  and the bottom; a device's first group decides its frame, and guests and devices in no group have
+  frames of their own. Arrows between them are the open doors. The server stands apart in a cloud
+  with dotted lines to the frames, because it only passes changes on. A device's picture is a guess
+  from its name and its system, and nothing depends on it. Pointing at a device shows a card: its
+  status, owner, groups, what it can open and what opens it, and, once "This computer" has been
+  looked at, whether this computer reaches it directly. The card is built from what the page
+  already holds, so it asks the server nothing.
+- The rules are a table: who, an arrow, where, what, and a switch. The switch writes or removes the
+  word `off` in the draft, so flipping it changes nothing until the change is previewed and signed.
+  A comment after a rule serves as its name.
 - Motion says that something happened: a page that was opened, a rule that was changed, a device that
   came or went, someone waiting at the door. Nothing moves for a person who asked for stillness.
 
@@ -190,6 +201,10 @@ anywhere else.
 The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, from
 [PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
 is the knock.
+
+Under its first screen the website has five tabs, one for each thing people use knock-knock for.
+Each shows a piece of the dashboard that is built from page elements and a made-up network, not a
+picture, so a switch can be flipped and a device shows its card. Nothing there talks to a network.
 
 The website draws the network as a network diagram: device icons on plates, places and groups as dashed
 frames, the internet as a cloud with the server in it, and an amber arrow from one device straight to

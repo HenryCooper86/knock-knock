@@ -33,6 +33,9 @@ in the open-source server; they are compared here all the same.
 | NetBird has | knock-knock |
 |---|---|
 | Peers list with search and filters | Devices, with search, online filter and a detail panel: keys, announced addresses, doors in and out, history |
+| Policies table: sources, direction, destinations, ports and a switch | Rules as a table: who, an arrow, where, what and a switch. A switch changes the draft only; the change is previewed with who gains and loses what, then signed. A rule that is off is kept in the signed rules |
+| A card for a peer: status, user, MFA, what it can reach, how it is connected | A card for a device on the map and in the rules: status, owner, groups, what it can open, what opens it, and the path from this computer. No MFA line: signing in proves an address, see "Signing in" in the design |
+| – | The map is a network diagram: a frame for each group, the server apart in its cloud, an arrow for each open door |
 | Groups page | Groups: members, the rules that use each group, groups that open nothing |
 | Access control editor | Rules built as a sentence (who can open what on where, until when) or typed as text, with a preview of every change |
 | Network map (Control Center) | Access map and grid, both from the same computation the devices enforce |
@@ -47,6 +50,19 @@ in the open-source server; they are compared here all the same.
 | Everything is done in the browser | So is everything here: networks, servers, admins, sign-in, the key's passphrase, the service on this computer. The commands remain |
 | – | Overview that lists what needs attention; Find anything (Ctrl K); Test a connection; Rewind |
 | – | Canvas: draw devices, groups and doors before a network exists, start from a blueprint, then build it step by step. A plan is a local drawing; whatever becomes real is previewed and signed like any other change |
+
+### NetBird's front page
+
+On 28 December 2026 NetBird's front page showed five uses, each with a mock of its dashboard. Where
+knock-knock stands on each:
+
+| NetBird shows | knock-knock |
+|---|---|
+| **Remote access:** policies by group | Done: rules by device, group, network or exit, with an end date and a switch |
+| **Zero trust and identity:** single sign-on, MFA, posture checks | Partly. Signing in names an owner; requirements cover the system, its version and the knock version. No MFA state, no device management or location checks |
+| **Sites and clouds:** routing peers with failover | Partly. A network behind one device, and exits. One device leads to a network; a second one does not take over |
+| **AI security:** a gateway to model providers with budgets | Not planned. A different product |
+| **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
 
 ## What NetBird has that knock-knock lacks
 

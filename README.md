@@ -77,8 +77,8 @@ Each dialog also shows the command that does the same.
    Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
 
 7. **Use the dashboard** for any of this: `./bin/knock dashboard` opens it in your browser. It runs on
-   your computer, not on the server, because it uses your admin key. It shows what needs attention, a map
-   of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
+   your computer, not on the server, because it uses your admin key. It shows what needs attention, a network
+   diagram of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
    It walks you through adding a device, a network, an exit or an admin, and you can build a rule by
    choosing who may open what instead of typing it. Press Ctrl K (⌘K on a Mac) to find anything.
    Its **Canvas** page is the drawing board from above, now showing the real network: drag a device
