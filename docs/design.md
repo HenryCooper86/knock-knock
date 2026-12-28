@@ -402,6 +402,19 @@ Nothing is allowed until a signed policy allows it. A policy is a short text fil
   check every packet against what that side may open now.
 - **Changes are shown first.** `knock policy check` and `apply` list what each device gains and
   loses. `knock explain laptop nas tcp/22` names the rule that allows something.
+- **A shut door says no at once.** A device that may not send a packet of its own answers the
+  program that sent it: a TCP reset, so that connecting fails with "connection refused", or for
+  anything else the ICMP message a firewall sends ("communication administratively prohibited").
+  The answer never leaves the device, and it says what the rules, which every device has, say
+  anyway. So the sender's own device tells, not the receiver's: what a peer sends and may not is
+  still dropped in silence, and a device that changed its software learns nothing by trying.
+  No answer is given before the rules are loaded, to a packet for many machines, to a later
+  fragment, to a reset or to an error message, and no more than 200 a second.
+- **An address stays with its device.** The admin's program gives a new device an address that
+  no device ever had, for as long as there is one, because firewalls, allow lists and logs
+  outside knock go by addresses and would take the new device for the old. Only in a network
+  where every address has been used once do they come round again. Devices do not check this:
+  the address is in the signed entry, and rules go by keys.
 
 A rule can be **turned off** without being deleted: `off allow laptop -> nas: tcp/22`. It stays in
 the signed policy, is checked like any rule, and opens nothing, so that shutting a door for a while
@@ -1037,6 +1050,21 @@ asks for, a widget or a shortcut to connect, "Connect On Demand".
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
 credentials, accepts only root and the user who enrolled the device, and only returns status.
 It reads no input, so local users cannot re-enroll or reconfigure the device through it.
+
+**Who an address is.** `knock whois <address or name>` answers from that status: the device, who
+signed in on it, its groups, its key, when it expires, and what it may open here. An address in a
+network behind a device is named as that, since machines there have no keys. A program that lets
+people in by their knock address can ask (`--json`; the command fails for an address nobody has).
+The answer is what the admins signed, and it holds for what comes through the tunnel, where
+WireGuard ties each address to its device's key and the filter drops a packet under any other.
+
+**A packet that comes another way can claim any address.** Something on the local network can send
+this computer a packet that says it is from a knock address. knock is not fooled, since it sees
+only the tunnel, but a program that listens on every address and goes by the sender's is. It
+should listen on the device's knock address only. On Linux the system can also refuse such
+packets (a strict reverse path filter); many systems come with a loose one, and `knock doctor`
+says so, names the interfaces and gives the command. knock does not change that setting or drop
+those packets itself yet.
 
 ## Roadmap
 

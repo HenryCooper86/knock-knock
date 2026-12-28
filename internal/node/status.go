@@ -22,13 +22,16 @@ import (
 
 // Status is what `knock status` shows.
 type Status struct {
-	Network     string     `json:"network"`
-	Name        string     `json:"name"`
-	IP          netip.Addr `json:"ip"`
-	Connected   bool       `json:"connected"`
-	Server      string     `json:"server"` // address of the one in use
-	ServerError string     `json:"server_error,omitempty"`
-	Entries     int        `json:"entries"`
+	Network string     `json:"network"`
+	Name    string     `json:"name"`
+	IP      netip.Addr `json:"ip"`
+	// Who says who this device is in the signed log: its key, who signed in
+	// on it and the groups it is in.
+	Who
+	Connected   bool   `json:"connected"`
+	Server      string `json:"server"` // address of the one in use
+	ServerError string `json:"server_error,omitempty"`
+	Entries     int    `json:"entries"`
 	// Expires is when this device stops being a member unless it is renewed.
 	Expires time.Time `json:"expires,omitzero"`
 	// Report is what this device tells the others it runs, and Unmet what
@@ -77,11 +80,27 @@ type DNSStatus struct {
 	Servers []netip.Addr `json:"servers"`
 }
 
+// Who is what the signed log says about a device beyond its name and
+// address: what an admin signed, not what the device says of itself.
+type Who struct {
+	Key    string   `json:"key,omitempty"`
+	Owner  string   `json:"owner,omitempty"` // who signed in on it, if anyone
+	Groups []string `json:"groups,omitempty"`
+	Guest  bool     `json:"guest,omitempty"` // from outside, let in to some things for a time
+}
+
+func who(d trust.Device) Who {
+	return Who{Key: d.Identity.String(), Owner: d.Owner, Groups: d.Groups, Guest: d.Guest != nil}
+}
+
 // PeerStatus describes one peer.
 type PeerStatus struct {
-	Name      string     `json:"name"`
-	IP        netip.Addr `json:"ip"`
-	Connected bool       `json:"connected"`
+	Name string     `json:"name"`
+	IP   netip.Addr `json:"ip"`
+	Who
+	// Expires is when the peer stops being a member unless it is renewed.
+	Expires   time.Time `json:"expires,omitzero"`
+	Connected bool      `json:"connected"`
 	// In and Out are what the policy lets each side open on the other. If both
 	// are "nothing", the devices are not connected at all.
 	In  string `json:"in"`
@@ -117,12 +136,12 @@ func (a *Agent) Status() (Status, error) {
 	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
-	s.Expires = self.Expires
+	s.Expires, s.Who = self.Expires, who(self)
 	s.Report, s.Unmet = a.report, policy.Unmet(a.log.Policy(), self, a.report)
 	for id, p := range a.peers {
 		st := stats[p.device.WireGuard]
 		ps := PeerStatus{
-			Name: p.device.Name, IP: p.device.IP, Handshake: st.Handshake, Linked: p.linked,
+			Name: p.device.Name, IP: p.device.IP, Who: who(p.device), Expires: p.device.Expires, Handshake: st.Handshake, Linked: p.linked,
 			In: a.open(a.log.Policy(), p.device, policy.Target{Device: self}).String(), Out: a.open(a.log.Policy(), self, policy.Target{Device: p.device}).String(), Unmet: policy.Unmet(a.log.Policy(), p.device, a.said(p.device)), Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),

@@ -162,8 +162,47 @@ What they are criticised for, and we should avoid: a hosted control plane that m
 (most of them), features held back for paid plans, policy languages that take days to learn, a
 certificate authority run by hand (Nebula), and many moving parts (OpenZiti, Netmaker).
 
-The gap none of this closes: every one of them except Nebula and innernet has Windows and phone
-apps. We have Linux and macOS.
+The gap none of this closes: every one of them except innernet runs on Windows and on phones.
+We have Linux and macOS; Windows and phone apps are built and being tested (row 3).
+
+## Nebula and innernet, looked at closely
+
+Read on 28 December 2026: each project's README and release notes (Nebula 1.12.0, innernet 2.0.0)
+and Nebula's example configuration, which documents every setting. Nothing was taken from their
+code; what follows are ideas, each built here in our own way or left for later.
+
+**How they differ from us.** Nebula has no control server: an authority that the operator runs by
+hand signs each host's name, address and groups into a certificate, and each host enforces firewall
+rules from its own configuration file. So a rule changes when files are pushed to hosts, a group
+changes when a certificate is issued again, and a host is removed by handing every other host a
+block list. innernet is WireGuard with a central server that is trusted completely; access goes by
+address ranges, and two ranges may talk once they are "associated". Here one signed log holds the
+members, the groups and the rules, every device checks it, and nothing has to be pushed anywhere.
+
+| Idea | Seen in | Here |
+|---|---|---|
+| **A shut door answers at once** instead of leaving the program to time out | Nebula (`reject`, off by default, sent by the receiving host) | **Done, and by the sender's own device,** which has the same rules: nothing goes over the network for it, and a device that may not connect learns nothing new by trying. On by default. |
+| **Ask who is behind an address** | Nebula (a local socket that names the host of an overlay address); innernet warns that an address alone is weak proof of who is asking | **Done:** `knock whois`, for people and with `--json` for programs: device, owner, groups, key, expiry, and what it may open here. |
+| **An address is never given to a second device** | innernet (devices are disabled, never deleted) | **Done** while any unused address is left. Rules never went by addresses here; this is for the firewalls and logs around knock that do. |
+| **Refuse packets that claim a network address but came from elsewhere** | innernet (advice: strict reverse path filter, bind to the interface) | **Half done.** `knock doctor` says when a Linux computer does not check this, and how to make it. Not done: knock dropping such packets itself, and the same on macOS and Windows. |
+| **Turn a device off without removing it** | innernet | Already there: set its expiry to now, renew it later. It keeps its name, address and key. A switch for it in the Devices table would be a small addition. |
+| **Reconnect with no server** | Nebula (fixed addresses per host), innernet 1.7 (state kept for a start without the server) | Already there: devices keep each other's signed addresses and reconnect while the server is down. `--endpoint` names a fixed address. |
+| **Several routers for one network,** with failover and a share of the traffic each | Nebula (a list of gateways with weights) | **Not built** (rows 7 and 31). The next large piece. Several signed routes for one range; each device uses the first router it can reach. |
+| **Any device may relay,** chosen by the operator | Nebula (`am_relay`) | **Not built.** Only servers relay today. A device that an admin signs as a relay would fit: the packets are encrypted end to end already, and a relay near the devices is faster than a server far away. |
+| **The authority's key in hardware** | Nebula (PKCS#11, and a key file locked with a passphrase) | Passphrase: done. Hardware: not built (idea c). |
+| **A range of addresses for each group,** so that other firewalls can go by it | innernet (its whole model) | **Not built.** A group could have a signed range that its new devices get their addresses from. |
+| **Say which addresses a device offers and accepts** for direct paths: not the ones of containers, only these networks, these first | Nebula (`local_allow_list`, `remote_allow_list`, `preferred_ranges`) | **Not built.** Small. Tunnels are left out by name on phones only. |
+| **A rule that needs several groups at once** | Nebula (`groups`) | **Not built.** Small: `allow @ops+@oncall -> db`. |
+| **Numbers for a monitoring system** | Nebula (Prometheus, Graphite) | **Not built** (row 16). |
+| **Close tunnels nobody uses** | Nebula (`drop_inactive`) | **Not built** (row 13). Matters in large networks. |
+| **A handshake that holds against quantum computers** | Nebula 1.12 has settings for one | **Not built** (row 15). |
+| **The server's interface reachable only through the tunnel** | innernet | **Not taken.** A device must reach the server before it has a tunnel, and our server is not trusted anyway: what it could do with its interface is listed in the design document. |
+| **Rules in a file on each host** | Nebula | **Not taken.** It is what makes a rule change mean pushing files. |
+
+What to build from this next, in order: several routers for one network with failover; a device
+as a relay; knock itself dropping packets that claim a network address from outside the tunnel;
+then the small ones (a switch to pause a device, which addresses a device offers, a rule for
+several groups at once, numbers for monitoring).
 
 ## What neither has, and we should
 
@@ -195,7 +234,8 @@ apps. We have Linux and macOS.
 7. ~~Policy tests (a), the recovery kit (b), `knock doctor` (h), sharing one device (i), rule templates (o).~~ Done.
 8. Version in the announcement, then the device list details (24, g).
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
-10. Route failover and the choice among routers (items 7 and 31), then exit failover (1).
+10. Route failover and the choice among routers (items 7 and 31), then exit failover (1). Then a
+    device as a relay; see "Nebula and innernet, looked at closely".
 11. A read-only role (29). ~~Notifications (30), as workflows that tell and prepare.~~ ~~Events to a log system (11, k).~~ Done.
 12. Windows client, then mobile (item 3).
 

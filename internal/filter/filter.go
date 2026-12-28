@@ -25,6 +25,9 @@ const (
 	maxFlows  = 8192 // per peer
 	maxFrags  = 1024 // per peer
 	maxBlocks = 100  // distinct blocked connections remembered
+	// maxRefusals is how many refused packets are answered in a second. A
+	// program that sends faster than that hears "no" less often.
+	maxRefusals = 200
 )
 
 const (
@@ -166,6 +169,16 @@ type Filter struct {
 
 	mu     sync.Mutex
 	blocks map[blockKey]*Block
+
+	// ready is set once the rules are known. Before that everything is
+	// refused in silence: a program that starts with the device would
+	// otherwise be told "no" about a door that is open a moment later.
+	ready atomic.Bool
+	said  struct {
+		sync.Mutex
+		since time.Time
+		n     int
+	}
 }
 
 // New wraps dev. Everything is refused until Set is called.
@@ -200,6 +213,7 @@ func (f *Filter) Set(r Rules) {
 		}
 	}
 	f.rules.Store(n)
+	f.ready.Store(true)
 }
 
 // Blocks returns recently refused traffic, newest first.
@@ -220,10 +234,36 @@ func (f *Filter) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	now := time.Now()
 	for i := range n {
 		if sizes[i] > 0 && !f.allow(bufs[i][offset:offset+sizes[i]], false, now) {
+			f.refuse(bufs[i][offset:offset+sizes[i]], offset, now)
 			sizes[i] = 0 // WireGuard skips empty packets
 		}
 	}
 	return n, err
+}
+
+// refuse answers a packet of this device's own that may not be sent, so that
+// the program that sent it hears "no" at once and does not wait for an answer
+// that cannot come. Nothing leaves the device for it: the answer goes back
+// the way the packet came, and says what the rules, which every device has,
+// say anyway.
+func (f *Filter) refuse(b []byte, offset int, now time.Time) {
+	if !f.ready.Load() {
+		return
+	}
+	out := refusal(b, f.self, offset)
+	if out == nil {
+		return
+	}
+	f.said.Lock()
+	if now.Sub(f.said.since) >= time.Second {
+		f.said.since, f.said.n = now, 0
+	}
+	f.said.n++
+	ok := f.said.n <= maxRefusals
+	f.said.Unlock()
+	if ok {
+		f.Device.Write([][]byte{out}, offset)
+	}
 }
 
 // Write passes on packets from peers that may be received.
