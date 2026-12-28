@@ -208,14 +208,106 @@ export function makeSetup(t) {
   const optionsOf = (form) => (here.forward ? { router: form.elements.router.checked, exit_node: form.elements.exit_node.checked, use_exit: form.elements.use_exit.value, port: here.options.port } : { router: false, exit_node: false, use_exit: "", port: here.options.port });
   // The answer comes at once; what happens next shows as the page looks again.
   const asking = () => { setTimeout(hereRefresh, 200); return "Your computer is asking for the administrator's password."; };
-  const rootNote = () => h("p", { className: "fact yes" }, icon("lock"), h("span", {}, "Your computer asks for its administrator password in a window of its own. knock needs it to add a network connection, and to start with the computer from now on."));
+  const rootNote = (why = "add a network connection, and to start with the computer from now on") => h("p", { className: "fact yes" }, icon("lock"), h("span", {}, `Your computer asks for its administrator password in a window of its own. knock needs it to ${why}.`));
+
+  // --- Events to a log system -------------------------------------------------
+  // This computer sends what it verified or saw itself. A key for a log system
+  // is typed into a knock window and kept by the administrator's side of this
+  // computer; the page learns where events go and how that is going, no more.
+
+  const LOGS = [
+    ["datadog", "activity", "Datadog", "The logs intake of your Datadog site, with an API key."],
+    ["elastic", "search", "Elastic", "An index or a data stream in Elasticsearch, with an API key."],
+    ["wazuh", "always", "Wazuh", "A syslog input that Wazuh reads, with each event as JSON."],
+    ["http", "globe", "Any HTTP endpoint", "A POST of JSON to an address of yours, signed if you like."],
+    ["syslog", "servers", "Any syslog collector", "Over TLS, TCP or UDP, with each event as JSON."],
+    ["file", "storage", "A file on this computer", "One event a line, for a log agent that is here already."],
+  ];
+  const SENDS = [
+    ["change", "Changes", "every signed change to devices, rules, groups, admins and networks"],
+    ["refused", "Refused", "connections that this computer refused"],
+    ["alarm", "Alarms", "signs that a server hides or forges something, and this computer expiring"],
+    ["device", "Devices", "other devices connecting to this one and leaving"],
+  ];
+  const ADDRESS = {
+    elastic: ["Address of Elasticsearch", "https://es.example.com:9200", "Where its API answers."],
+    wazuh: ["Address of the syslog input", "udp://10.0.0.5:514", "The Wazuh manager's syslog input, or a relay that a Wazuh agent reads. Start with udp://, tcp:// or tls://. Over UDP nothing can say whether an event arrived."],
+    http: ["Address", "https://example.com/knock-events", "It gets a POST with a list of events as JSON, and answers 200. Status shows only its host, in case the rest holds a token."],
+    syslog: ["Address of the collector", "tls://logs.example.com:6514", "Start with tls://, tcp:// or udp://. Over UDP nothing can say whether an event arrived."],
+    file: ["Path of the file", "/var/log/knock-events.json", "knock adds a line for each event. A program that rotates logs may move the file away."],
+  };
+  const tick = (name, text, checked = false) => h("label", { className: "check" }, h("input", { type: "checkbox", name, checked }), h("span", {}, text));
+
+  function logsDialog() {
+    ask("Where should the events go?", lede("This computer sends what it checked or saw itself: each signed change after it verified the signature, connections it refused, and signs that a server is hiding something. No server is asked, so none can leave something out."),
+      h("div", { className: "choices" }, LOGS.map(([kind, ic, title, text]) => h("button", { type: "button", className: "choice", onclick: () => logsForm(kind) }, icon(ic), h("strong", {}, title), h("span", {}, text)))),
+      actions(cancel()));
+    t.dialog().classList.add("wide");
+  }
+
+  function logsForm(kind) {
+    const title = LOGS.find((l) => l[0] === kind)[2];
+    const taken = new Set((here.status?.streams ?? []).map((d) => d.name));
+    let name = kind;
+    for (let i = 2; taken.has(name); i++) name = `${kind}-${i}`;
+    const go = async (v, b) => {
+      const f = b.form;
+      const body = { kind, name: v.name.trim(), send: SENDS.map(([k]) => k).filter((k) => f.elements["send-" + k].checked), history: f.elements.history.checked };
+      if (!body.send.length) { fail(new Error("Choose at least one thing to send.")); return; }
+      if (kind === "datadog") body.site = v.site;
+      else body.url = v.url.trim();
+      if (kind === "elastic") body.index = v.index.trim();
+      if (kind === "http") { body.auth = f.elements.auth.checked; body.sign = f.elements.sign.checked; }
+      if (f.elements.plain) body.plain = f.elements.plain.checked;
+      try {
+        await windowed(b, kind === "datadog" || kind === "elastic" || body.auth || body.sign ? "Waiting for the key" : "Adding", "logs-add", body);
+        t.dialog().close();
+        say(asking());
+      } catch (e) { fail(e); }
+    };
+    ask(`Send events to ${title.replace(/^A /, "a ").replace(/^Any /, "an ").replace("an syslog", "a syslog")}`, form("logsadd", go,
+      kind === "datadog" ? choose("Datadog site", "site", here.sites.map((x) => [x, x]), here.sites[0], "It is in the address of your Datadog pages: app.datadoghq.eu is the site datadoghq.eu.")
+        : field(ADDRESS[kind][0], "url", { required: true, placeholder: ADDRESS[kind][1], className: "code" }, ADDRESS[kind][2]),
+      kind === "elastic" && field("Index or data stream", "index", { placeholder: "logs-knock-default", className: "code" }, "Leave empty for the data stream logs-knock-default."),
+      kind === "http" && h("div", { className: "checks" }, tick("auth", "It wants a token in the Authorization header"), tick("sign", "Sign each request with a secret that the endpoint also has, so that it can tell the request is from here")),
+      h("h3", {}, "What to send"),
+      h("div", { className: "checks" }, SENDS.map(([k, word, about]) => tick("send-" + k, [h("strong", {}, word), ": ", about], true)),
+        tick("history", "Also every change made so far, not only what happens from now on")),
+      h("div", { className: "row top" }, field("Name", "name", { required: true, value: name, pattern: "[a-z0-9]([a-z0-9\\-]{0,30}[a-z0-9])?" }, "What this destination is called on this computer.")),
+      kind !== "datadog" && kind !== "file" && h("details", {}, h("summary", {}, "Sending without encryption"),
+        h("p", { className: "quiet" }, "To this computer or its own network it is allowed. Anywhere else, events and keys would cross the internet readable, and knock refuses unless you say so."),
+        tick("plain", "Allow it for this destination")),
+      (kind === "datadog" || kind === "elastic") && windowNote("the API key"),
+      kind === "http" && h("p", { className: "fact yes" }, icon("lock"), h("span", {}, "A token or a signing secret is asked for in a knock window, not on this page.")),
+      h("p", { className: "fact yes" }, icon("ok"), h("span", {}, "A test event is sent first. If the other side refuses it or cannot be reached, nothing is added and this page says why.")),
+      rootNote("change where this computer sends its events"), problem(),
+      actions(h("button", { className: "main" }, "Send a test and add it"), h("button", { type: "button", onclick: logsDialog }, "Back"))));
+  }
+
+  function logsCard(x) {
+    const list = x.streams ?? [];
+    const state = (d) => [d.error ? h("span", { className: "state bad" }, "Not arriving") : d.last_ok ? h("span", { className: "state on" }, `${d.sent} sent`) : h("span", { className: "state" }, "Nothing to send yet"),
+      d.error ? h("small", {}, d.error) : d.last_ok && h("small", {}, "The last, ", ago(d.last_ok)),
+      d.waiting > 0 && h("small", {}, `${d.waiting} waiting`), d.dropped > 0 && h("small", {}, `${d.dropped} lost while it did not answer`),
+      d.skipped > 0 && h("small", {}, `${d.skipped} skipped, because it refuses them: ${d.refusal ?? ""}`)];
+    return h("section", { className: "card flush" },
+      h("div", { className: "cardhead" }, h("h2", {}, "Events to a log system"), h("button", { type: "button", onclick: logsDialog }, icon("plus"), "Add a destination")),
+      x.stream_problem && h("p", { className: "banner bad" }, "Nothing is sent, because the settings cannot be used: ", x.stream_problem),
+      list.length ? table(["Name", "Goes to", "Sends", "State", ""], list.map((d) => [h("strong", {}, d.name),
+        [{ http: "HTTP endpoint", syslog: "Syslog", file: "File" }[d.kind] ?? LOGS.find((l) => l[0] === d.kind)?.[2] ?? d.kind, h("small", { className: "num" }, d.to)],
+        d.send?.length ? h("span", { className: "chips" }, SENDS.filter(([k]) => d.send.includes(k)).map(([, word]) => h("span", { className: "chip" }, word.toLowerCase()))) : "Everything",
+        state(d),
+        h("button", { type: "button", className: "remove", onclick: () => sure(`Stop sending to ${d.name}?`, "Stop sending", "remove", (b) => run(b, "logs-remove", { name: d.name }, asking),
+          h("p", {}, "Events that wait to be sent there are dropped. What has arrived stays where it is."), rootNote("change where this computer sends its events")) }, "Remove")]), "logs")
+        : h("p", { className: "quiet pad" }, "This computer sends its events nowhere yet. It can send them to Datadog, Elastic, Wazuh, a syslog collector, an HTTP endpoint or a file: every signed change it verified, what it refused, and signs that a server hides something."));
+  }
 
   function drawHere() {
     const s = st(), admin = !s.planning;
     const out = [];
     const tr = here.trying;
     if (tr.busy) {
-      out.push(card("Connecting this computer", tr.code
+      out.push(card(here.running ? "Changing this computer" : "Connecting this computer", tr.code
         ? [h("p", {}, "This computer is waiting for an admin of the network to let it in. Tell them this code; they enter it in their dashboard."), h("code", { className: "bigcode" }, tr.code), h("p", { className: "quiet" }, "It waits for 15 minutes.")]
         : [h("p", { className: "waiting" }, h("span", { className: "pulse", "aria-hidden": "true" }), "Waiting for the administrator's password. The window may be behind this one.")]));
     } else if (tr.problem) out.push(h("p", { className: "banner bad", role: "alert" }, "That did not work: ", tr.problem));
@@ -235,7 +327,8 @@ export function makeSetup(t) {
         h("ul", { className: "held finds" }, here.findings.map((f) => h("li", { className: f.ok ? "yes" : "no" }, icon(f.ok ? "ok" : "bad"), h("span", {}, f.text, f.do && h("small", {}, f.do)))))),
       h("section", { className: "card flush" }, h("h2", {}, "The other devices, as this one sees them"),
         x.peers.length ? table(["Device", "Address", "State", "Path", "It may open here", "This may open there"], x.peers.map((p) => [h("strong", {}, p.name), h("span", { className: "num" }, p.ip), h("span", { className: "state " + (p.connected ? "on" : "off") }, p.connected ? "Connected" : "Not connected"), path(p), p.in, p.out]))
-          : h("p", { className: "quiet pad" }, "No other device yet.")));
+          : h("p", { className: "quiet pad" }, "No other device yet.")),
+      logsCard(x));
       if (here.service) {
         out.push(card("How it runs", form("hererun", (v, b) => run(b, "here-run", { run: true, options: optionsOf(b.form) }, asking), optionFields(), here.forward && rootNote(), problem(),
           actions(here.forward && h("button", {}, "Save and restart"), h("button", { type: "button", className: "remove", onclick: () => sure("Disconnect this computer?", "Disconnect", "remove", (b) => run(b, "here-run", { run: false, options: {} }, asking),

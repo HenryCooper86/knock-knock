@@ -269,6 +269,13 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			}
 			b.Flush()
 		}
+		if s.StreamProblem != "" {
+			fmt.Printf("\nEvents are sent nowhere, because the settings cannot be used: %s\n", s.StreamProblem)
+		}
+		if len(s.Streams) > 0 {
+			fmt.Println("\nEvents go to:")
+			printStreams(s.Streams, true)
+		}
 		if forked != "" {
 			fmt.Printf("\nWARNING: %s has a different network history from this device. The server may be hiding a change, such as a removed device. Compare 'knock devices' with the peers above before trusting this network.\n", forked)
 		}

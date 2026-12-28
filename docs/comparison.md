@@ -63,6 +63,8 @@ knock-knock stands on each:
 | **Sites and clouds:** routing peers with failover | Partly. A network behind one device, and exits. One device leads to a network; a second one does not take over |
 | **AI security:** a gateway to model providers with budgets | Not planned. A different product |
 | **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
+| **Logging:** Datadog, Elastic, Wazuh, generic HTTP | Done, and sent by a device that verified the events instead of by the server: those four, plus syslog and a file. Checked against stand-ins built from each service's documentation, not against the services |
+| **Every platform:** Linux, Windows, macOS, iOS, Android | Linux and macOS. Windows is next, then phones (row 3) |
 
 ## What NetBird has that knock-knock lacks
 
@@ -81,7 +83,7 @@ without trusting the server.
 | 8 | **SSH built in**, with access tied to policy, people mapped to local users, and port forwarding | Host keys in the signed log remove the trust-on-first-use prompt. No server-side recording. |
 | 9 | **Kernel WireGuard** on Linux | Already listed as a later optimization. |
 | 10 | **IPv6** inside the network and for routes | Address range in genesis is IPv4 only today. |
-| 11 | **Traffic events and flow logs**; streaming events to a SIEM | Devices already count what was blocked. They can sign and upload flow summaries, encrypted to the admin key so the server stores what it cannot read. |
+| 11 | **Traffic events and flow logs**; ~~streaming events to a SIEM~~ **Streaming done:** `knock logs add` sends signed changes, refused traffic, alarms and connections from a device to Datadog, Elasticsearch, Wazuh, syslog, an HTTP endpoint or a file. Not tested against the real services. Still missing: flow logs of allowed traffic | The device that verified an event sends it, so the server cannot leave one out unnoticed or make one up. Flow summaries could be signed and uploaded, encrypted to the admin key so the server stores what it cannot read. |
 | 12 | **Identity provider sync** (SCIM): groups from the directory, removal when a person leaves | Runs on the admin's computer and signs group changes. Automatic removal means a key that is online somewhere; it needs the limited keys of item 6. |
 | 13 | **Lazy connections** for very large networks | Connect on first packet. Matters above our present 500-device scope. |
 | 14 | **Reverse proxy** for publishing a service to the internet; Kubernetes operator; Terraform provider; MDM and EDR integrations | Each is a separate program. None changes the trust model. |
@@ -100,7 +102,7 @@ without trusting the server.
 | 27 | **Operating it:** backup and restore, monitoring dashboards, Helm and Ansible | Backup is the admin's copy of the log, which we have but cannot restore from yet (H). |
 | 28 | **An AI gateway** (models, usage limits, guardrails), an assistant, and an MCP server | A different product. Not planned. |
 | 29 | **A read-only role** (auditor), and one that may change networking only | A fourth role in the signed log that may sign nothing. Reading needs no key at all here: `knock dashboard` on a computer with a copy of the log could show everything and change nothing. |
-| 30 | **Notifications to a webhook or to Slack** (a device waits, a router is down) | Sent by the admin's computer or a small watcher with no key. The server must not be the one that tells. |
+| 30 | **Notifications to a webhook or to Slack** (a device waits, a router is down) | **Partly done:** a device posts alarms and changes to any HTTP endpoint (item 11). Missing: Slack's message format, email, and "a device waits", which only an admin's computer knows. The server must not be the one that tells. |
 | 31 | **Choosing among several routers** by an order, by direct before relayed, then by latency; and a router that keeps source addresses | Belongs with item 7. |
 | 32 | **Turning managed DNS off** for a group or one device | A local flag, like blocking inbound in item 26. |
 | 33 | **Locked settings and enrolment through device management** (MDM) | Packaging, once there are releases (C). |
@@ -150,7 +152,7 @@ Ideas worth taking, in order. "Server" says whether the idea works without trust
 | h | **`knock doctor`:** one command that says why two devices cannot talk: rule, route, relay, clock, DNS | Cloudflare, Tailscale | **Done** for the server, expiry, rules, direction, offline peers, relay and refused traffic. It does not test the clock or DNS, and looks from one device only. | Not trusted |
 | i | **Share one device with someone outside,** inbound only, ending by itself | Tailscale | **Done.** `knock share`: a guest under no rule, with one device and some services, that always expires. The guest still sees the other devices' names. | Not trusted |
 | j | **Ask for access:** a person requests a door, an admin signs a rule that ends in hours | Netmaker | Rules that end exist. No request. | Not trusted |
-| k | **Events sent out by a device that checked them,** to a webhook or a log collector | Tailscale, NetBird | Export as JSON only. | Not trusted, while that device is online |
+| k | **Events sent out by a device that checked them,** to a webhook or a log collector | Tailscale, NetBird | **Done.** `knock logs add`, or This computer in the dashboard: Datadog, Elasticsearch, Wazuh, syslog, an HTTP endpoint with a signature, or a file. Each change carries its hash and the name of the device that verified it. Also alarms that neither of them has: a peer with a contradicting history, a server that holds changes back. | Not trusted, while that device is online |
 | l | **Signed updates** with a release key apart from the server, and a signed minimum version | Tailscale, NetBird | Missing (also E). | Not trusted |
 | m | **Posture as a claim:** system version, disk encryption, in the announcement | Most of them | System, its version and the knock version, required by a line in the rules. No disk encryption. A changed client can lie, and we say so. | Partly |
 | n | **Publish a web service,** with TLS ending on the device | Tailscale, Pangolin, NetBird | Missing. Certificates bring another party to trust. | Partly |
@@ -190,7 +192,7 @@ apps. We have Linux and macOS.
 8. Version in the announcement, then the device list details (24, g).
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
 10. Route failover and the choice among routers (items 7 and 31), then exit failover (1).
-11. A read-only role (29) and notifications (30).
+11. A read-only role (29) and the rest of notifications (30). ~~Events to a log system (11, k).~~ Done.
 12. Windows client, then mobile (item 3).
 
 The items already listed at the end of the design document (hardware admin key protection, WireGuard key

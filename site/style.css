@@ -251,6 +251,35 @@ html:not(.js) .moves { display: none; }
 .tick { stroke: var(--faint); }
 .form path { stroke: var(--box); }
 .hand path { stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; }
+/* Fits into what you have: a device sends events to a log system, and where knock runs. */
+.fits { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 3rem 4rem; align-items: start; }
+.fits-draw { border: 1px solid var(--line2); background: var(--ground); }
+.fits-fig { padding: 2rem clamp(1rem, 3vw, 3rem) 1rem; overflow: visible; }
+.fits-draw figcaption { padding: 1rem 2rem 1.6rem; color: var(--soft); border-top: 1px solid var(--line2); max-width: none; }
+.fits-side { display: grid; gap: 2.5rem; }
+.fits h3 { font: .86rem/1.4 var(--mono); color: var(--text); padding-bottom: .9rem; }
+.runs { list-style: none; }
+.runs li { display: grid; grid-template-columns: .5rem minmax(0, 9.5rem) minmax(0, 1fr); gap: 0 .9rem; align-items: baseline; padding: .7rem 0; border-top: 1px solid var(--line2); color: var(--soft); }
+.runs li::before { content: ""; width: .5rem; height: .5rem; border: 1px solid var(--faint); align-self: center; }
+.runs li.now::before { background: var(--amber); border-color: var(--amber); }
+.runs li.next::before { border-color: var(--amber); }
+.runs b { color: var(--text); font-weight: 500; }
+.runs li:not(.now) b { color: var(--soft); }
+.fits .note { color: var(--faint); font-size: .9rem; margin-top: .9rem; max-width: 30rem; }
+.fits-events { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 1.5rem; }
+.fits-events h3 { grid-column: 1 / -1; }
+.fits-events pre { border: 1px solid var(--line2); background: var(--deep); padding: 1rem 1.15rem; overflow-x: auto; color: var(--soft); line-height: 1.6; }
+.fits-events { align-items: stretch; }
+@media (max-width: 1120px) {
+  .fits { grid-template-columns: minmax(0, 1fr); }
+  .fits-side { grid-template-columns: 1fr 1fr; gap: 2rem 3rem; }
+  .fits-events { grid-template-columns: minmax(0, 1fr); gap: .8rem; }
+}
+@media (max-width: 560px) {
+  .fits-side { grid-template-columns: minmax(0, 1fr); }
+  .fits-draw figcaption { padding: .9rem 1.25rem 1.4rem; }
+}
+
 .schedule { display: grid; grid-template-columns: 1fr 1fr; column-gap: 4rem; margin-top: 3.5rem; }
 .schedule div { display: grid; grid-template-columns: minmax(0, 12.5rem) minmax(0, 1fr); gap: .2rem 1.5rem; padding: 1.05rem 0; border-top: 1px solid var(--line2); }
 .schedule dd { color: var(--soft); }

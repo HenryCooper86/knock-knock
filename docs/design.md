@@ -705,6 +705,88 @@ are no custom records.
   memory. It does not protect against a program running as the admin while the key is unlocked.
   A key on a security key or in a TPM would, and is not built.
 
+## Events to a log system
+
+`knock logs add` makes a device send what happens to Datadog, Elasticsearch, Wazuh, any syslog
+collector, any HTTP endpoint or a file. The Dashboard does the same under This computer.
+
+**A device sends, not the server.** A server that reported its own events could leave one out or
+make one up, and nothing in the design trusts it to do neither. So the sender is a device that
+runs `knock up`, with no admin key. Pick one that is always on.
+
+It sends four kinds of event, and each destination chooses among them:
+
+- **Changes.** Every entry of the signed log, in words, after this device verified its signature
+  and its place in the chain: who signed, what it is about, its number and its hash. A server
+  cannot add one, alter one or change the order.
+- **Refused.** Traffic that this device's own filter refused because no rule allows it, with the
+  other device, the service and how often.
+- **Alarms.** A peer signed a history that contradicts this device's (at once, critical). A peer
+  has had more of the log than this device was given for two minutes, which is what a server that
+  withholds a removal looks like. No server answered for five minutes. This device expired, or
+  does not run what the rules require.
+- **Devices.** Another device connected to this one or left, and whether directly or through a
+  relay.
+
+What this gives and what it does not:
+
+- A change is reported with its hash and by the device that verified it. Two devices that send
+  to the same place and report two hashes for one number were shown different histories. The id
+  of a change event contains the reporting device's name, so a store that keeps one document per
+  id keeps what each device said.
+- A device reports only what it has. A server that withholds a change from the sending device
+  delays the event; the alarm above is the sign of it, and only if another device got the change
+  and its announcement arrived.
+- Refused traffic and connections are what this one device saw. To hear about the others, run a
+  destination on each. There are no flow logs: traffic that a rule allows is not recorded.
+- Times are the signer's for a change and this device's clock for the rest.
+- The events are as true as the device. Someone with root on it can send anything with its key.
+
+Delivery: changes are sent at least once. Where each destination has come is saved, so a restart
+neither repeats nor skips, and a destination can start with the whole history (`--history`).
+Elasticsearch gets each event under its own id with `create`, so a repeat is stored once; the
+others may see a repeat after a crash. Syslog never answers: over TCP and TLS a connection that
+is refused or dropped counts as a failure, over UDP only a closed port on a computer that is up
+does, and anything else counts as sent. The other kinds wait in memory, up to 2000 per
+destination, while a destination does not answer, and are lost on a restart. Failures are
+retried with growing pauses of up to five minutes and shown in `knock status`, `knock logs` and
+the dashboard. An event that a destination refuses for good (a 400, or a document that
+Elasticsearch will not index) is found by sending one at a time, left out and counted, so that
+it does not hold up the ones after it; after three in a row nothing more is skipped, because
+then the destination is broken and not the event. When the queue is full, alarms are the last
+to go. A device that is removed sends that change before it stops.
+
+Formats:
+
+| Destination | How |
+|---|---|
+| Datadog | `POST /api/v2/logs` on the site's logs intake with `DD-API-KEY`: `message`, `ddsource: knock`, `service`, `hostname`, `ddtags`, `status`, and the event under `knock`. A change older than 17 hours is sent without a date of its own, because Datadog rejects old dates; its time is in `knock.time` |
+| Elasticsearch | `POST /<index>/_bulk` with `create` and the event's id; `@timestamp`, `message`, `event.*`, `log.level`, `observer.name`, and the event under `knock`. An API key in its encoded form, or `user:password` |
+| Wazuh | Syslog in the older form (RFC 3164) over UDP, TCP or TLS, with `{"knock": {…}}` as the text |
+| Any syslog collector | RFC 5424, with the same JSON as the text; a message a line over TCP, counted bytes over TLS (RFC 5425) |
+| Any HTTP endpoint | `POST` of `{"source":"knock","events":[…]}`; optionally a token in `Authorization`, and `X-Knock-Signature: sha256=<HMAC of the body>` with a shared secret. Redirects are not followed |
+| A file | One event a line |
+
+Keys are in `streams.json` in the device's directory, which only root reads. On the command line
+a key is typed without being shown, never given as an argument. In the dashboard it is typed
+into a window of the system, passed to the administrator's side in a file that only the user
+reads and that is deleted at once, and never reaches the page. A key goes to its destination
+and nowhere else, never to a knock server. Sending without encryption is refused for any
+address that is not on this computer or a private network, unless `--plain` says so. Status
+shows where events go, without keys; of an HTTP endpoint it shows only the host, since the rest
+of such an address is often a token, and the dashboard hands that address over in a file too.
+What a destination answers is shown with this device's keys cut out of it.
+
+A test event is sent before a destination is saved; if it does not arrive, nothing is added.
+
+The filter remembers a hundred kinds of refused traffic between two looks, ten seconds apart, so
+a scan of a thousand ports is reported as about a hundred refusals.
+
+Not done: the formats were tested against local stand-ins that check what each service's
+documentation asks for, not against Datadog, Elasticsearch or Wazuh themselves. No ready-made
+Wazuh decoder or rules, no Datadog pipeline, no Elasticsearch index template. No Slack message
+format. An admin's computer does not send "a device waits to be let in"; a device does not know.
+
 ## Local security
 
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer

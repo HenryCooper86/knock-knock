@@ -102,7 +102,18 @@ func dashboardAt(ctx context.Context, fset *flag.FlagSet, start string) func([]s
 			}
 			defer remove()
 		}
-		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		err = srv.Serve(ln)
+		// Something may still hold a file with a key in it for the
+		// administrator's side. It ends with the dashboard, and deletes the
+		// file; that is worth a moment's wait.
+		quit()
+		tidy := make(chan struct{})
+		go func() { d.work.Wait(); close(tidy) }()
+		select {
+		case <-tidy:
+		case <-time.After(5 * time.Second):
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 		return nil
@@ -115,6 +126,7 @@ type dash struct {
 	start string // the section a new page opens on
 
 	ctx      context.Context // ends with the dashboard
+	work     sync.WaitGroup  // what must finish before the program ends
 	stop     func()
 	terminal func(prompt string) (string, error) // asks where no window can
 	held     atomic.Bool                         // someone closed the passphrase window
@@ -153,7 +165,7 @@ func (d *dash) handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(web))
 	for path, a := range map[string]action{
 		"network-create": startNetwork, "network-recover": takeOver, "admin-new": becomeAdmin, "admin-forget": forgetKey, "unlock": d.unlock, "quit": d.quit, "shortcut": makeShortcut,
-		"here": d.here, "here-connect": d.connectHere, "here-run": d.runHere,
+		"here": d.here, "here-connect": d.connectHere, "here-run": d.runHere, "logs-add": d.addLogsHere, "logs-remove": d.removeLogsHere,
 		"server-add": addServerHere, "server-remove": removeServerHere, "sign-in": setSignIn, "key-lock": lockHere,
 		"state": d.state, "access": deviceAccess, "explain": explainAccess, "activity": activity, "rewind": rewind,
 		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "revoke-person": revokePerson, "groups": changeGroups, "expiry": changeExpiry,
@@ -190,7 +202,7 @@ var beforeNetwork = []string{"state", "plan", "plan-save", "plan-try", "here-con
 
 // These never open the admin key: they are for a computer that has none, or
 // they look after the dashboard itself.
-var withoutKey = []string{"network-create", "network-recover", "admin-new", "admin-forget", "unlock", "quit", "shortcut", "here", "here-run"}
+var withoutKey = []string{"network-create", "network-recover", "admin-new", "admin-forget", "unlock", "quit", "shortcut", "here", "here-run", "logs-add", "logs-remove"}
 
 // serve runs a for the page.
 func (d *dash) serve(w http.ResponseWriter, r *http.Request, path string, a action) {
