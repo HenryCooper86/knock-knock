@@ -27,6 +27,7 @@ const TIPS = [[0, 722, 193], [0.33, 725, 186], [0.47, 721, 148], [0.6, 723, 132]
 const STILL_TIP = [725, 132];
 const EYE = [640, 140]; // about where the eye is while in profile
 const LOOK = 4; // the look round is fullest here, half way through the film
+const STAY = 0.85; // while it watches the pointer the film stays this near to LOOK, in seconds
 const SIGHT = 2200; // how far the bird sees the pointer: not quite three times its own width
 const REST = (Math.atan2(STILL_TIP[0] - HIP[0], HIP[1] - STILL_TIP[1]) * 180) / Math.PI; // where the beak points at rest, from the hip
 
@@ -122,16 +123,32 @@ function perchIn(box, follows) {
   // What the pointer does to the bird: lean is how far the body is turned
   // towards it, in degrees, and gaze says that the bird is looking round at it.
   let lean = 0, gaze = false, pointer = null, queued = false;
-  // While it looks at the pointer the film stops at the fullest look.
-  const held = () => gaze && film && film.currentTime >= LOOK - 0.15 && film.currentTime < BACK;
 
   function roll() {
     if (!film) return;
     // A pause that overtakes a play is no failure; only a film that may not or cannot play is.
-    if (live() && !busy && !held()) film.play().catch((e) => { if (e.name !== "AbortError") freeze(); });
+    if (live() && !busy) film.play().catch((e) => { if (e.name !== "AbortError") freeze(); });
     else film.pause();
   }
-  if (film) film.addEventListener("timeupdate", () => { if (held()) film.pause(); });
+  // While the bird watches the pointer the film never stops. It plays on
+  // round the look, and when the head has turned away far enough it goes back
+  // to the moment before the look that shows the same pose: the film runs
+  // there and back, so there is such a moment, and the step cannot be seen.
+  // To begin the look it waits until the bird's pose is close to the one the
+  // look starts from, so that the head does not jump.
+  const START = tipAt(GLANCE);
+  function keep() {
+    if (!gaze || !film) return;
+    const t = film.currentTime;
+    if (!busy && reach(BACK)) {
+      if (t > LOOK + STAY && t < BACK) film.currentTime = END - t;
+      else if (t < GLANCE - 0.4 || t >= BACK) {
+        const tip = tipAt(t);
+        if (Math.hypot(tip[0] - START[0], tip[1] - START[1]) < 26) film.currentTime = GLANCE;
+      }
+    }
+    requestAnimationFrame(keep);
+  }
 
   function watch() {
     queued = false;
@@ -154,13 +171,7 @@ function perchIn(box, follows) {
     }
     if (look !== gaze) {
       gaze = look;
-      // Start the look round, from the same pose if the head was already on its way back.
-      if (gaze && film && !busy && reach(BACK)) {
-        const t = film.currentTime;
-        if (t < GLANCE || t >= BACK) film.currentTime = GLANCE;
-        else if (t > LOOK) film.currentTime = END - t;
-      }
-      roll();
+      if (gaze) requestAnimationFrame(keep);
     }
   }
   const soon = () => { if (!queued) { queued = true; requestAnimationFrame(watch); } };
