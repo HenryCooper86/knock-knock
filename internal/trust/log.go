@@ -1,6 +1,8 @@
 package trust
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -825,6 +827,10 @@ func (l *Log) Invites() []InviteState {
 	for _, i := range l.invites {
 		out = append(out, *i)
 	}
-	slices.SortFunc(out, func(a, b InviteState) int { return int(a.Expires - b.Expires) })
+	// Two made in the same second keep one order, so that a list of them
+	// does not change places each time it is read.
+	slices.SortFunc(out, func(a, b InviteState) int {
+		return cmp.Or(cmp.Compare(a.Expires, b.Expires), bytes.Compare(a.Key[:], b.Key[:]))
+	})
 	return out
 }

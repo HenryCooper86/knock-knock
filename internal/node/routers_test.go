@@ -38,6 +38,10 @@ func TestChoose(t *testing.T) {
 		{"back soon when the other is gone too", []trust.Key{a, b}, b, map[trust.Key]standing{a: up(some), b: down(now)}, a},
 		{"but not on its first answer", []trust.Key{a, b}, b, map[trust.Key]standing{a: up(short), b: down(now)}, b},
 		{"cut off from all, the second is back first: wait a moment", []trust.Key{a, b}, a, map[trust.Key]standing{a: down(long), b: up(short)}, a},
+		{"the one in use says it stops: the next at once", []trust.Key{a, b}, a, map[trust.Key]standing{a: {since: now, answer: path.Left}, b: up(short)}, b},
+		{"the first does not forward: the next at once", []trust.Key{a, b}, trust.Key{}, map[trust.Key]standing{a: {since: short, answer: path.Idle}, b: up(now)}, b},
+		{"it stops, but one before the next may still answer", []trust.Key{a, b, c}, b, map[trust.Key]standing{a: fresh, b: {since: now, answer: path.Left}, c: up(short)}, b},
+		{"it is only silent, and the next has just answered", []trust.Key{a, b}, a, map[trust.Key]standing{a: down(now), b: up(short)}, a},
 		{"nobody answers: stay", []trust.Key{a, b}, b, map[trust.Key]standing{a: down(long), b: down(now)}, b},
 		{"the one in use was removed", []trust.Key{a, b}, c, map[trust.Key]standing{a: down(long), b: up(some)}, b},
 		{"the one in use was removed, nobody answers", []trust.Key{a, b}, c, nil, a},
@@ -47,6 +51,11 @@ func TestChoose(t *testing.T) {
 		}
 	}
 }
+
+// quick is how soon a network has moved when its router said that it
+// stops. Silence takes seven seconds to tell, so this still shows that it
+// was the word and not the silence, also on a slow machine.
+const quick = 5 * time.Second
 
 // routes signs a network that several devices lead to, in this order.
 func (n *network) routes(name, prefix string, through ...*running) {
@@ -154,7 +163,7 @@ func TestANetworkMovesToTheNextDevice(t *testing.T) {
 	began = time.Now()
 	nas.stop()
 	eventually(t, "the network to move again", func() bool { return office(t, laptop).Via == "bak" })
-	if took := time.Since(began); took > 3*time.Second {
+	if took := time.Since(began); took > quick {
 		t.Errorf("moving after an ordinary stop took %s", took.Round(time.Millisecond))
 	}
 	if got := states(office(t, laptop)); got != "nas: it was stopped, bak: in use" {
@@ -189,7 +198,7 @@ func TestAStoppedRouterSaysSoThroughTheRelay(t *testing.T) {
 	began := time.Now()
 	nas.stop()
 	eventually(t, "the network to move", func() bool { return office(t, laptop).Via == "bak" })
-	if took := time.Since(began); took > 3*time.Second {
+	if took := time.Since(began); took > quick {
 		t.Errorf("moving took %s", took.Round(time.Millisecond))
 	}
 	if got := states(office(t, laptop)); got != "nas: it was stopped, bak: in use" {
