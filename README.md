@@ -72,6 +72,14 @@ Each dialog also shows the command that does the same.
    exit, does not use an exit, and nobody signs in on it yet. Build it with `android/build-core.sh`
    and then `./gradlew :app:assembleDebug` in `android/`; see "Phones" in the design document.
 
+   **On an iPhone** (newer still: the app is built and its screens have run in a simulator, where it
+   joins and leaves a network, but **its tunnel has never run**, because that takes a real iPhone)
+   there is an app in [ios/](ios/) that does what the Android app does, the same way. Build the Go
+   code with `ios/build-core.sh`, put your Apple team in `ios/Config/Local.xcconfig` as
+   `ios/Config/Signing.xcconfig` says, open `ios/Knock.xcodeproj` in Xcode, plug in the phone and
+   run. It needs a paid Apple Developer membership, because Apple gives the right to be a VPN to no
+   other.
+
 4. **Allow access.** Devices cannot reach each other until a policy says so. Write a file:
 
        allow laptop -> nas: tcp/22, tcp/443, icmp
@@ -258,4 +266,5 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 
-GitHub runs all of these on every pull request and on `main`, and builds the Android app.
+GitHub runs all of these on every pull request and on `main`, and builds the Android app and the
+iPhone app.

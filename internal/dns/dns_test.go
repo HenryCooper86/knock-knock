@@ -96,7 +96,7 @@ func TestForward(t *testing.T) {
 		}
 	}()
 	msg := query(t, "a.corp.example.")
-	if out := exchange("udp4", up.LocalAddr().(*net.UDPAddr).AddrPort(), msg); !answers(out, msg) {
+	if out := exchange("udp4", up.LocalAddr().(*net.UDPAddr).AddrPort(), msg, nil); !answers(out, msg) {
 		t.Fatalf("no answer: %x", out)
 	}
 	f := &Forwarder{self: netip.MustParseAddr("100.80.0.2")}

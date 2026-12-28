@@ -64,7 +64,7 @@ knock-knock stands on each:
 | **AI security:** a gateway to model providers with budgets | Not planned. A different product |
 | **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
 | **Logging:** Datadog, Elastic, Wazuh, generic HTTP | Done, and sent by a device that verified the events instead of by the server: those four, plus syslog and a file. Checked against stand-ins built from each service's documentation, not against the services |
-| **Every platform:** Linux, Windows, macOS, iOS, Android | Linux and macOS. Windows and Android are built and being tested; iPhone is next (row 3) |
+| **Every platform:** Linux, Windows, macOS, iOS, Android | Linux and macOS. Windows and Android are built and being tested; the iPhone app is built and has not connected yet (row 3) |
 
 ## What NetBird has that knock-knock lacks
 
@@ -75,7 +75,7 @@ without trusting the server.
 |---|---|---|
 | 1 | ~~Exit nodes~~ **Done** on Linux: `knock exit add`, `--exit-node`, `--use-exit`. Still missing: macOS as a client, IPv6 through the exit, choosing an exit without a restart, several devices behind one exit with failover (NetBird 0.86), and keeping an exit's users off its own local network | An exit needs a rule, the exit's consent and the user's. A rule for it never opens private networks. |
 | 2 | ~~Devices that expire and must be approved again~~ **Done.** Still missing: ephemeral devices that vanish when offline, and expiry after a time without activity | Both depend on who is online, which only announcements show and a server can hide. An admin's computer could sign the removal. |
-| 3 | **Windows, Android and iOS clients**, and a desktop tray app | **Windows and Android are built.** Windows has run on a test machine with no person at it, Android in an emulator; neither on a real device yet. Still missing: iOS, Android TV, a tray app, an installer and signed releases. The phone app is the same Go code behind a thin shell. |
+| 3 | **Windows, Android and iOS clients**, and a desktop tray app | **Windows, Android and iPhone apps are built.** Windows has run on a test machine with no person at it, Android in an emulator; neither on a real device yet. The iPhone app joins and leaves a network in a simulator, and its tunnel has never run, which takes a real iPhone. Still missing: Android TV, a tray app, an installer and signed releases. The phone app is the same Go code behind a thin shell. |
 | 4 | **Posture checks**: OS version, client version, location, running processes, certificates | **Partly done.** A `require` line in the rules asks for a system, a least version of it and a least version of knock; each device signs what it runs and the others refuse one that falls short. It is the device's own word, and the docs say so. Not done: location, running processes, a certificate held in hardware. |
 | 5 | ~~DNS: split DNS for company domains~~ **Done:** `knock dns set`. Still missing: servers per group, custom records, systemd-resolved | Signed entries, so a server cannot swap the resolver. Device names stay in the hosts file. |
 | 6 | ~~Several admins with roles~~ **Done** (owner, manager, enroller). Still missing: service accounts and an API | An API is a second local program that holds a limited key, for example an enroller's. |

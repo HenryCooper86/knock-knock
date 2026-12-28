@@ -1,0 +1,17 @@
+// Who signs the app, and what it is called on the phone and at Apple.
+//
+// To build for your own iPhone, make a file Local.xcconfig next to this one
+// (git does not keep it) with your team, as Xcode shows it under Signing:
+//
+//     KNOCK_TEAM = ABCDE12345
+//
+// and, if net.bionicloud.knock is not yours to use, a name of your own:
+//
+//     KNOCK_BUNDLE_ID = com.example.knock
+//
+// The app group and the tunnel extension are named after it.
+
+KNOCK_BUNDLE_ID = net.bionicloud.knock
+KNOCK_TEAM =
+
+#include? "Local.xcconfig"

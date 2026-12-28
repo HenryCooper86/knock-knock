@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>knock</string>
+			</array>
+		</dict>
+	</array>
+	<key>KnockGroup</key>
+	<string>group.$(KNOCK_BUNDLE_ID)</string>
+	<key>KnockTunnel</key>
+	<string>$(KNOCK_BUNDLE_ID).tunnel</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To reach your network's server and its other devices when they are on the same Wi-Fi as this phone.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>To scan the code on your admin's screen. The pictures stay on this phone and none is kept.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>Launch</string>
+	</dict>
+</dict>
+</plist>

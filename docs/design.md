@@ -13,7 +13,8 @@ SP 800-207 and lists what is missing.
 
 - One organization per install, up to about 500 devices.
 - Linux, macOS, Windows and Android clients (the last two are new and little tested), Linux server.
-  Go throughout; the Android app is a thin Kotlin shell around it.
+  An iPhone app is built and has not connected yet: that takes a real iPhone. Go throughout; the
+  phone apps are thin Kotlin and Swift shells around it.
 - No code from NetBird or any other mesh product. Libraries are used for WireGuard,
   cryptographic primitives, storage and Raft.
 
@@ -946,8 +947,9 @@ A phone is a device like any other. The app is a thin shell around the same Go c
 the signed log, enforces the rules and chooses paths exactly as a computer does. `mobile/` is what
 the app calls (join, start, status, stop), built into a library with gomobile. What differs is in
 `internal/phone`, because a phone hands an app one tunnel and nothing else: no routing table, no
-hosts file, no DNS settings per domain. Android has an app in `android/`; iOS will use the same two
-packages.
+hosts file, and on Android no DNS settings per domain. Android has an app in `android/` and the
+iPhone one in `ios/`, on the same two packages. What follows holds for both; what differs on an
+iPhone comes after.
 
 - **The app builds the tunnel.** The device says what must lead into it: its own address, the
   network's range, and each network behind a device that a rule lets it use. When that changes, the
@@ -983,7 +985,52 @@ ways over a direct path, names, a rule change taking effect, leaving, and remova
 Scanning was tested there too, with the emulator's camera looking at a code on a wall of its
 made-up room: once a code from `knock invite --qr`, once a screenshot of the code in the dashboard.
 Not tested: any real phone or its camera, mobile data, moving between networks, "Always-on VPN",
-battery use. Not built yet: a notification, the iOS app.
+battery use. Not built yet: a notification.
+
+### On an iPhone
+
+The app in `ios/` has the same screens and wording as the Android one, in SwiftUI. What the system
+makes different:
+
+- **Two programs.** An iPhone runs a VPN in an extension, a second program that the system starts
+  and stops and that may use about 50 MB. The device (the Go code) runs there. The app joins,
+  shows, and asks the system to start or stop the extension; it asks the extension how the device
+  is doing over the system's own channel between the two. Both are built around the same library.
+- **One folder for both.** The keys and the copy of the log are in the folder the two share (an
+  app group). The phone joins in a folder of the app's own and the result is moved there, because
+  joining holds a lock while it waits for an admin, and the system ends an app that goes to sleep
+  with a lock in a shared folder. The folder is left out of backups. If the wait is cut off because
+  the person opened another app to send the code, joining starts again by itself with the same
+  link and carries on.
+- **The system keeps the tunnel.** It does not hand the extension the tunnel's file, as Android
+  does. The file is among the extension's open files, and the Go code finds it by asking each what
+  it is; only a tunnel answers. It works with a second handle and leaves the system's alone.
+- **DNS by domain.** An iPhone can be told to send DNS only the questions for some domains. So
+  only names of the network, and of domains with signed servers, come to the device; the phone
+  asks its own servers for everything else, and the app reports none. When the signed domains
+  change, the tunnel is built again, but not while the connection is being turned off. Signed
+  servers for every name are for devices that use an exit, which a phone does not.
+- **The extension's own traffic stays out of its tunnel.** An iPhone arranges that, so that a
+  tunnel's packets do not go round in a circle. A question for a signed DNS server that is a
+  device of the network, or behind one, has to go in, so its socket is tied to the tunnel's
+  interface. Questions for any other server are left alone.
+- **The reason a connection ended** by itself (the device was removed, or could not start) is left
+  in a small file in the shared folder, and the app shows it when it is next opened.
+- **A join that was given up** leaves that network's keys behind. A link to another network
+  clears them away, since nobody can delete a folder on a phone; a link to the same network
+  carries on with the same code. This holds on Android too.
+- A `knock://` link that is tapped opens the app, which shows it and uses it only when the person
+  says so. The camera is asked for only when Scan a code is chosen.
+
+Tested: in an iPhone simulator (iOS 27), against a server on the same computer, by tests that work
+the screens: a link is read before it is used, joining by invite, a second link refused while in a
+network, waiting with a code and being approved by an admin, stopping the wait, leaving. The
+connected screen was looked at with a made-up network, since a simulator has no VPN. The app also
+builds for a real iPhone. **Not tested: anything in the extension.** The tunnel, finding its file,
+DNS by domain and whether short names such as `nas` work with it, tying a question to the tunnel,
+the status channel, the memory limit and the VPN permission have never run. Nor has the camera,
+which a simulator lacks. Not built: a privacy manifest and what else the App Store
+asks for, a widget or a shortcut to connect, "Connect On Demand".
 
 ## Local security
 

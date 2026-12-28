@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -318,5 +320,128 @@ func TestDNSAddressAvoidsTheNetwork(t *testing.T) {
 	defer tn.Close()
 	if tn.dns != netip.MustParseAddr("192.0.2.53") {
 		t.Fatalf("DNS address %v is inside the network", tn.dns)
+	}
+}
+
+func TestDomainsWhereOnlyTheirQuestionsCome(t *testing.T) {
+	host := &app{}
+	sys, tn := New(host, netip.MustParseAddr("100.80.0.2"), netip.MustParsePrefix("100.80.0.0/16"), "home")
+	defer tn.Close()
+	corp := []netif.Zone{{Domain: "corp.example", Servers: []netip.Addr{netip.MustParseAddr("100.80.0.9")}}}
+
+	// Signed domains that arrive before the tunnel is built are in the first one.
+	sys.PerDomain = true
+	if _, err := sys.SetDNS(netip.Addr{}, corp); err != nil || len(host.configs) != 0 {
+		t.Fatalf("built %d tunnels before Start: %v", len(host.configs), err)
+	}
+	if err := sys.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := host.last(); !slices.Equal(c.Domains, []string{"home.internal", "corp.example"}) {
+		t.Fatalf("domains: %v", c.Domains)
+	}
+	// The same again builds nothing; a change does; every name is one entry.
+	sys.SetDNS(netip.Addr{}, corp)
+	if len(host.configs) != 1 {
+		t.Fatalf("built %d tunnels for no change", len(host.configs))
+	}
+	all := append([]netif.Zone{{Domain: ".", Servers: corp[0].Servers}}, corp...)
+	if _, err := sys.SetDNS(netip.Addr{}, all); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := host.last(); len(host.configs) != 2 || !slices.Equal(c.Domains, []string{"."}) {
+		t.Fatalf("%d tunnels, domains %v", len(host.configs), c.Domains)
+	}
+
+	// A system that sends every question is told no domains and is left alone.
+	other := &app{}
+	sys2, tn2 := New(other, netip.MustParseAddr("100.80.0.2"), netip.MustParsePrefix("100.80.0.0/16"), "home")
+	defer tn2.Close()
+	sys2.Start()
+	sys2.SetDNS(netip.Addr{}, corp)
+	if c, _ := other.last(); len(other.configs) != 1 || c.Domains != nil {
+		t.Fatalf("%d tunnels, domains %v", len(other.configs), c.Domains)
+	}
+}
+
+// An iPhone keeps the sockets of the program that runs a tunnel out of that
+// tunnel. A question for a server that is reached through the tunnel is tied
+// to it; one for any other server is left alone, and so is every question on
+// a system that needs none of this.
+func TestQuestionsForADeviceGoThroughTheTunnel(t *testing.T) {
+	host := &app{}
+	sys, tn := New(host, netip.MustParseAddr("100.80.0.2"), netip.MustParsePrefix("100.80.0.0/16"), "home")
+	defer tn.Close()
+	device, behind, outside := netip.MustParseAddr("100.80.0.9"), netip.MustParseAddr("192.168.20.53"), netip.MustParseAddr("9.9.9.9")
+	for _, ip := range []netip.Addr{device, behind, outside} {
+		if sys.control(ip) != nil {
+			t.Fatalf("a socket for %v is touched where nothing asked for it", ip)
+		}
+	}
+	bound := 0
+	sys.Bind = func(syscall.RawConn) error { bound++; return nil }
+	if err := sys.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if sys.control(device) == nil || sys.control(behind) != nil || sys.control(outside) != nil {
+		t.Fatal("only a device of the network is in the tunnel so far")
+	}
+	if err := sys.AddRoute(netip.MustParsePrefix("192.168.20.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	if sys.control(behind) == nil || sys.control(outside) != nil {
+		t.Fatal("a server behind a device is reached through the tunnel, one outside is not")
+	}
+	if err := sys.control(device)("udp4", "100.80.0.9:53", nil); err != nil || bound != 1 {
+		t.Fatalf("bound %d sockets: %v", bound, err)
+	}
+	if err := sys.RemoveRoute(netip.MustParsePrefix("192.168.20.0/24")); err != nil || sys.control(behind) != nil {
+		t.Fatalf("a route that is gone still counts: %v", err)
+	}
+}
+
+// When the connection is turned off, the signed servers are dropped on the
+// way out. That is no reason to build a tunnel that is about to go.
+func TestNothingIsBuiltOnTheWayOut(t *testing.T) {
+	host := &app{}
+	sys, tn := New(host, netip.MustParseAddr("100.80.0.2"), netip.MustParsePrefix("100.80.0.0/16"), "home")
+	defer tn.Close()
+	sys.PerDomain = true
+	corp := []netif.Zone{{Domain: "corp.example", Servers: []netip.Addr{netip.MustParseAddr("100.80.0.9")}}}
+	sys.SetDNS(netip.Addr{}, corp)
+	if err := sys.Start(); err != nil {
+		t.Fatal(err)
+	}
+	sys.Stopping()
+	if _, err := sys.SetDNS(netip.Addr{}, nil); err != nil || len(host.configs) != 1 {
+		t.Fatalf("built %d tunnels, the last while stopping: %v", len(host.configs), err)
+	}
+}
+
+// If the system does not take the new domains, it still has the old ones,
+// and the same change is tried again the next time.
+func TestDomainsThatWereNotTakenAreTriedAgain(t *testing.T) {
+	host := &app{}
+	sys, tn := New(host, netip.MustParseAddr("100.80.0.2"), netip.MustParsePrefix("100.80.0.0/16"), "home")
+	defer tn.Close()
+	sys.PerDomain = true
+	if err := sys.Start(); err != nil {
+		t.Fatal(err)
+	}
+	corp := []netif.Zone{{Domain: "corp.example", Servers: []netip.Addr{netip.MustParseAddr("100.80.0.9")}}}
+	host.mu.Lock()
+	host.fail = errors.New("not now")
+	host.mu.Unlock()
+	if _, err := sys.SetDNS(netip.Addr{}, corp); err == nil {
+		t.Fatal("a tunnel that was not built counts as built")
+	}
+	host.mu.Lock()
+	host.fail = nil
+	host.mu.Unlock()
+	if _, err := sys.SetDNS(netip.Addr{}, corp); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := host.last(); len(host.configs) != 2 || !slices.Equal(c.Domains, []string{"home.internal", "corp.example"}) {
+		t.Fatalf("%d tunnels, domains %v", len(host.configs), c.Domains)
 	}
 }

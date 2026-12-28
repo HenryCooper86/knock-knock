@@ -65,6 +65,31 @@ jobs:
         working-directory: android
         run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
+  # Builds the iPhone app and its tests for a simulator, unsigned, so that a
+  # change to the Go code cannot break it unseen. Nothing runs it here: the
+  # tunnel takes a real iPhone, and the screen tests take a network to join.
+  iphone:
+    name: iPhone app
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: The phone code on a Mac
+        run: go test ./mobile ./internal/phone
+      - name: The device code as an iPhone library
+        run: ios/build-core.sh
+      - name: The app
+        working-directory: ios
+        run: >
+          xcodebuild build-for-testing -project Knock.xcodeproj -scheme Knock
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+
   # The runner is an administrator on a machine made for this run, so the
   # tests may make a real network adapter and a real service there.
   windows:

@@ -1,6 +1,7 @@
 // Package phone runs a device on a system that hands an app one tunnel and
-// nothing else: no routing table to change, no hosts file to write and no DNS
-// settings per domain. Android and iOS are such systems.
+// little else: no routing table to change and no hosts file to write. Android
+// and iOS are such systems. Android has no DNS settings per domain either;
+// iOS has, and System.PerDomain uses them.
 //
 // The app builds the tunnel when it is told what must lead into it, and builds
 // it again when that changes. The device's own DNS questions are sent into the
@@ -64,6 +65,13 @@ func (t *Tun) Swap(d tun.Device) {
 	if old != nil {
 		old.Close()
 	}
+}
+
+// built reports whether the app has built a tunnel yet.
+func (t *Tun) built() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cur != nil
 }
 
 // device waits for a device to read from.

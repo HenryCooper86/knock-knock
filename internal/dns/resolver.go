@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -22,6 +23,12 @@ const nameTTL = 30
 // the zone they are in, and the rest to the servers the device would ask
 // without this program.
 type Resolver struct {
+	// Control, if set, is asked before a question is sent on to a server,
+	// and may return what is done to the socket first. A phone uses it
+	// where a program's sockets stay out of its own tunnel. Set it before
+	// the first question.
+	Control func(server netip.Addr) func(network, address string, c syscall.RawConn) error
+
 	mu     sync.Mutex
 	names  map[string]netip.Addr
 	domain string // names under it are this network's, so no other server is asked
@@ -93,7 +100,11 @@ func (r *Resolver) Answer(msg []byte) []byte {
 		return local(h, q, ip, known)
 	}
 	for _, s := range servers {
-		if out := exchange("udp4", netip.AddrPortFrom(s, 53), msg); out != nil {
+		var control func(string, string, syscall.RawConn) error
+		if r.Control != nil {
+			control = r.Control(s)
+		}
+		if out := exchange("udp4", netip.AddrPortFrom(s, 53), msg, control); out != nil {
 			return out
 		}
 	}
