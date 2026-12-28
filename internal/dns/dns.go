@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -209,17 +210,17 @@ func (f *Forwarder) ask(network, name string, msg []byte) []byte {
 		if ip == f.self {
 			continue
 		}
-		if out := exchange(network, netip.AddrPortFrom(ip, 53), msg); out != nil {
+		if out := exchange(network, netip.AddrPortFrom(ip, 53), msg, nil); out != nil {
 			return out
 		}
 	}
 	return nil
 }
 
-func exchange(network string, to netip.AddrPort, msg []byte) []byte {
+func exchange(network string, to netip.AddrPort, msg []byte, control func(string, string, syscall.RawConn) error) []byte {
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
-	var d net.Dialer
+	d := net.Dialer{Control: control}
 	c, err := d.DialContext(ctx, network, to.String())
 	if err != nil {
 		return nil

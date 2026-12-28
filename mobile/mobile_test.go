@@ -312,3 +312,37 @@ func TestDeviceName(t *testing.T) {
 		}
 	}
 }
+
+type stopsAtTheCode struct{ code chan string }
+
+func (s stopsAtTheCode) Code(code string) {
+	s.code <- code
+	CancelJoin()
+}
+
+// Someone starts to join one network, gives up while waiting to be let in,
+// and then uses a link to another. What the first try left behind does not
+// stand in the way: on a phone nobody could clear it away.
+func TestAJoinThatWasGivenUpDoesNotStandInTheWay(t *testing.T) {
+	first, second := newNetwork(t), newNetwork(t)
+	dir := filepath.Join(t.TempDir(), "knock")
+	ask := link.Link{Kind: link.Join, Servers: []trust.Server{first.server}, Network: first.log.ID()}
+	asker := stopsAtTheCode{make(chan string, 1)}
+	if _, err := Join(dir, ask.String(), "pixel", asker); err == nil || err.Error() != "stopped waiting" {
+		t.Fatalf("the wait did not stop: %v", err)
+	}
+	code := <-asker.code
+	// The same network again carries on: it is the same device, so the same code.
+	if _, err := Join(dir, ask.String(), "pixel", asker); err == nil || <-asker.code != code {
+		t.Fatalf("a second try for the same network began anew: %v", err)
+	}
+	out, err := Join(dir, second.invite().String(), "pixel", nil)
+	second.ok(err)
+	if !strings.Contains(out, `"name":"pixel"`) || Enrolled(dir) == "" {
+		t.Fatalf("joined as %s", out)
+	}
+	// A device that is in a network is not taken out of it by a link.
+	if _, err := Join(dir, ask.String(), "pixel", nil); err == nil || Enrolled(dir) == "" {
+		t.Fatalf("a link to another network undid this one: %v", err)
+	}
+}

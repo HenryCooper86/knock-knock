@@ -1,2 +1,5 @@
 /bin/
 /cmd/knock/knock
+/ios/Core/
+/ios/Config/Local.xcconfig
+xcuserdata/

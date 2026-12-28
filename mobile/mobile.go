@@ -13,10 +13,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -33,7 +36,11 @@ import (
 type Host interface {
 	// Establish builds the tunnel that config describes, replacing the one
 	// before, and returns its file descriptor, which the caller then owns.
-	// config is a phone.Config as JSON: address, routes, dns, search, mtu.
+	// config is a phone.Config as JSON: address, routes, dns, search, mtu,
+	// and on an iPhone the domains whose questions go to dns.
+	//
+	// An iPhone keeps the tunnel's file and does not say which it is. Its
+	// app returns a negative number, and the file is looked for here.
 	Establish(config string) (int, error)
 }
 
@@ -154,6 +161,16 @@ func Join(dir, text, name string, asker Asker) (string, error) {
 		joining.cancel = nil
 		joining.Unlock()
 	}()
+	// A join that was given up leaves that network's keys behind, and on a
+	// phone nobody can delete a folder. A link to another network starts
+	// over; one to the same network carries on with the same code.
+	if id, err := node.Dir(dir).LoadIdentity(); err == nil && id.Network != l.Network {
+		if _, err := node.Dir(dir).LoadLog(id.Network); errors.Is(err, fs.ErrNotExist) {
+			if err := Forget(dir); err != nil {
+				return "", err
+			}
+		}
+	}
 	// Nobody signs in here yet, so an admin approves by the code.
 	d, err := node.Join(ctx, node.Dir(dir), l, name, -1, nil, func(code string) {
 		if asker != nil {
@@ -286,6 +303,12 @@ func (s *Session) start(dir string, app Host, system, release, addresses, resolv
 		return nil, err
 	}
 	sys, tn := phone.New(host{app}, e.IP, l.Prefix(), e.Network)
+	// An iPhone sends DNS only the questions for the domains it was told,
+	// and asks its own servers the rest without this program.
+	// It also keeps this program's own sockets out of the tunnel.
+	if runtime.GOOS == "ios" {
+		sys.PerDomain, sys.Bind = true, bind
+	}
 	s.sys = sys
 	s.SetNetwork(addresses, resolvers)
 	a, err := node.NewAgent(node.Options{
@@ -337,6 +360,48 @@ func (s *Session) SetNetwork(addresses, resolvers string) {
 	s.sys.SetResolvers(res)
 }
 
+// LocalAddresses lists the addresses of this phone's own interfaces with
+// their prefix lengths, separated by commas, as SetNetwork takes them. It
+// leaves out tunnels and addresses that only work on one link. Tunnels are
+// known by their names: a phone's mobile data has two ends like a tunnel,
+// and its addresses count. Android does not let an app ask this way, and
+// its app asks Android instead.
+func LocalAddresses() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var out []string
+	for _, i := range ifaces {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || isTunnel(i.Name) {
+			continue
+		}
+		addrs, err := i.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			p, err := netip.ParsePrefix(a.String())
+			if err != nil || p.Addr().IsLinkLocalUnicast() || p.Addr().IsLoopback() {
+				continue
+			}
+			out = append(out, netip.PrefixFrom(p.Addr().Unmap().WithZone(""), p.Bits()).String())
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+// isTunnel reports whether an interface of this name is a tunnel, this
+// program's own or another's.
+func isTunnel(name string) bool {
+	for _, p := range []string{"utun", "ipsec", "ppp", "tun", "tap", "gif", "stf", "wg"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func fields(s string) []string {
 	return strings.FieldsFunc(s, func(c rune) bool { return c == ',' || c == ' ' })
 }
@@ -363,6 +428,7 @@ func (s *Session) Ended() string {
 
 // Stop ends the session and closes the tunnel.
 func (s *Session) Stop() {
+	s.sys.Stopping()
 	s.cancel()
 	<-s.done
 }

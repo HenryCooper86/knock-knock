@@ -2,6 +2,7 @@ package stream
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -308,8 +309,13 @@ func fileEvents(t *testing.T, path string) []Event {
 	if err != nil {
 		return nil
 	}
+	// A line that is being written is not read yet.
+	b = b[:bytes.LastIndexByte(b, '\n')+1]
 	var out []Event
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line == "" {
+			continue
+		}
 		var e Event
 		if err := json.Unmarshal([]byte(line), &e); err != nil {
 			t.Fatalf("a line of %s is not an event: %q", path, line)
@@ -392,9 +398,11 @@ func TestRunnerRetries(t *testing.T) {
 	}
 	r := NewRunner(dir, src)
 	r.Tick = 10 * time.Millisecond
+	// The runner writes into dir, so it has ended before dir is taken away.
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go r.Run(ctx)
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
 	eventually(t, "the failure shows", func() bool {
 		st := r.Status()
 		return len(st) == 1 && strings.Contains(st[0].Error, "503") && st[0].Waiting == 1 && !st[0].Since.IsZero()
@@ -447,7 +455,8 @@ func TestRefusedEventIsSkipped(t *testing.T) {
 		r := NewRunner(dir, &log{n: 6})
 		r.Tick = 10 * time.Millisecond
 		ctx, cancel := context.WithCancel(t.Context())
-		go r.Run(ctx)
+		done := make(chan struct{})
+		go func() { r.Run(ctx); close(done) }()
 		if all {
 			eventually(t, "it stops skipping", func() bool {
 				st := r.Status()
@@ -465,6 +474,7 @@ func TestRefusedEventIsSkipped(t *testing.T) {
 			mu.Unlock()
 		}
 		cancel()
+		<-done // it writes into dir, which is taken away after this
 	}
 }
 
