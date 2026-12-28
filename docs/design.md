@@ -787,6 +787,57 @@ documentation asks for, not against Datadog, Elasticsearch or Wazuh themselves. 
 Wazuh decoder or rules, no Datadog pipeline, no Elasticsearch index template. No Slack message
 format. An admin's computer does not send "a device waits to be let in"; a device does not know.
 
+## Windows
+
+A Windows device does what a macOS one does: it joins, connects, enforces the signed rules,
+reaches the others by name, asks the signed DNS servers for their domains, runs the dashboard
+and the admin commands, sends events to a log system, and can start with the computer. It is not
+a router or an exit and does not use an exit.
+
+- **The adapter** is Wintun, the driver the WireGuard project publishes. Its file is built into
+  `knock.exe`, unchanged, for both kinds of processor, and a test compares it with the published
+  checksum. Wintun is loaded from the folder of the program and from nowhere else, so `knock up`
+  writes the file there first. Addresses and routes are set through the IP helper API.
+- **DNS** for a domain is one rule of Windows' name resolution policy per domain, marked as
+  knock's own and taken back when knock stops. A domain that already has a rule from something
+  else keeps it, and knock reports that it left the domain alone. As on macOS, the servers for every other name are
+  not used.
+- **The firewall.** Windows counts the adapter as a public network and would drop what other
+  devices send. knock has already refused, before Windows sees a packet, everything the signed
+  rules do not allow, so one firewall rule lets in what arrives on the knock adapter and nothing
+  else. A second rule lets UDP reach knock.exe on the other adapters, which is how another
+  device's first packet arrives; WireGuard answers nothing to a sender it does not know. Both
+  are removed when knock stops, and by `knock service remove`.
+- **Who may read what.** Windows has no file modes: a new folder takes the permissions of the
+  folder around it, and the one for program data lets every user read. The folder with a
+  device's keys (`C:\ProgramData\knock-knock`) therefore gets permissions of its own, for the
+  system and the administrators only. It is made with them, so it is at no time open, and they
+  are set again by every command that runs as administrator. Any user may make folders in
+  program data, so a folder that belongs to someone who is not an administrator, or a link in
+  its place, is refused rather than used. Windows does not tell a program which user is at the other end of a socket,
+  so the status socket sits in a folder of its own that lets in, besides the administrators,
+  the user who enrolled the device. That user can read and write the socket, and cannot replace it.
+- **The administrator.** There is no `sudo`. The dashboard asks Windows for an administrator
+  (the UAC window), which starts `knock.exe` again with those rights. Windows passes nothing of
+  what such a program prints back to the one that started it, so the reason for a failure
+  comes back in a file in a folder that the dashboard made for it. The UAC window names the
+  program and has no place to say why it asks.
+- **The service** runs as the system from `C:\Program Files\knock-knock`, which only
+  administrators can change, and Windows starts it again five seconds after it stops. It
+  writes what it says to `knock.log` in the device's folder.
+- **Secrets** are typed into a window that Windows draws, as on the other systems. Links and
+  keys reach the administrator's side in files, never as arguments.
+
+Known limits on Windows: a knock that is stopped the hard way (its process killed, or the
+computer switched off) leaves its DNS and firewall rules until it next starts or the service is
+removed; and a dashboard that was itself started as administrator cannot hand over a key for a
+log system, as on the other systems when it runs as root (`knock logs add` in that terminal
+does).
+
+Not done on Windows: the knock.exe file is not signed by a publisher, so Windows warns when a
+downloaded copy is first run; there is no installer and no tray icon; and nothing here has
+been tried on a real PC with a person at it yet, only on GitHub's Windows machines.
+
 ## Local security
 
 `knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer

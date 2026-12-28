@@ -3,6 +3,7 @@ package node
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.zx2c4.com/wireguard/tun/tuntest"
@@ -13,6 +14,9 @@ func TestStatusSocketChecksCaller(t *testing.T) {
 	uid := os.Getuid()
 	if uid == 0 {
 		t.Skip("root is always allowed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not say who calls; the folder of the socket decides")
 	}
 	n := newNetwork(t)
 	saved := n.join("a")

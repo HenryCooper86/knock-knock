@@ -150,7 +150,8 @@ func (a *Agent) Status() (Status, error) {
 }
 
 // ListenStatus opens the status socket. Anyone may connect, because access is
-// decided by the caller's UID, which the kernel reports.
+// decided by the caller's UID, which the kernel reports. On Windows, which
+// does not report it, the folder of the socket decides who may connect.
 func ListenStatus(path string) (*net.UnixListener, error) {
 	if c, err := net.Dial("unix", path); err == nil {
 		c.Close()
@@ -163,7 +164,7 @@ func ListenStatus(path string) (*net.UnixListener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ln, os.Chmod(path, 0o666)
+	return ln, openToAll(path)
 }
 
 // ServeStatus answers each allowed connection with the status and never reads
@@ -200,11 +201,17 @@ func (a *Agent) ServeStatus(ctx context.Context, ln *net.UnixListener) {
 
 func mayRead(uid, operator int) bool { return uid == 0 || (operator > 0 && uid == operator) }
 
+// NotRunning is how ReadStatus begins when nothing answers.
+const NotRunning = "knock is not running (start it with " + startWith + ")"
+
 // ReadStatus asks a running agent for its status.
 func ReadStatus(path string) (Status, error) {
 	c, err := net.Dial("unix", path)
+	if denied(err) {
+		return Status{}, errors.New("only an administrator and the user who enrolled this device can see its status")
+	}
 	if err != nil {
-		return Status{}, fmt.Errorf("knock is not running (start it with 'sudo knock up'): %w", err)
+		return Status{}, fmt.Errorf("%s: %w", NotRunning, err)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))

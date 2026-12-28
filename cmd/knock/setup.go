@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,9 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
@@ -245,40 +242,11 @@ var asRoot = func(ctx context.Context, why string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	if os.Geteuid() == 0 {
+	if elevated() {
 		out, err := exec.CommandContext(ctx, self, args...).CombinedOutput()
 		return said(err, out)
 	}
-	if runtime.GOOS == "darwin" {
-		cmd := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-", why, self}, args...)...)
-		cmd.Stdin = strings.NewReader(appleRoot)
-		var msg bytes.Buffer
-		cmd.Stderr = &msg
-		if err := cmd.Run(); err != nil {
-			text := msg.String()
-			if strings.Contains(text, "-128") {
-				return errDeclined
-			}
-			return said(err, []byte(appleSaid.ReplaceAllString(strings.TrimSpace(text), "$1")))
-		}
-		return nil
-	}
-	const cannot = "this computer cannot ask for the administrator's password in a window. In a terminal, run: "
-	path, err := exec.LookPath("pkexec")
-	if err != nil {
-		return errors.New(cannot + byHand(args))
-	}
-	out, err := exec.CommandContext(ctx, path, append([]string{self}, args...)...).CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit) && exit.ExitCode() == 126:
-		return errDeclined // the window was closed, or the password was wrong
-	case errors.As(err, &exit) && exit.ExitCode() == 127 && !bytes.Contains(out, []byte("knock:")):
-		// pkexec itself could not go on: mostly nothing is running that
-		// could show its window.
-		return errors.New(cannot + byHand(args))
-	}
-	return said(err, out)
+	return elevate(ctx, why, self, args)
 }
 
 // byHand is the command that does in a terminal what args would have done
@@ -306,7 +274,7 @@ func byHand(args []string) string {
 				keep = append(keep, a)
 			}
 		}
-		return "sudo knock " + strings.Join(keep, " ")
+		return sudo + "knock " + strings.Join(keep, " ")
 	}
 	linked := false
 	for i := 0; i < len(args); i++ {
@@ -316,32 +284,21 @@ func byHand(args []string) string {
 			i++
 		case a == "--progress":
 			i++
-		case (a == "--name" || a == "--operator") && i+1 < len(args):
+		case a == "--operator":
+			i++ // 'knock join' sees for itself who runs it
+		case a == "--name" && i+1 < len(args):
 			join = append(join, a, args[i+1])
 			i++
 		default:
 			keep = append(keep, a)
 		}
 	}
-	cmd := "sudo knock " + strings.Join(keep, " ")
+	cmd := sudo + "knock " + strings.Join(keep, " ")
 	if linked {
-		return "sudo knock " + strings.Join(append([]string{"join", "-"}, join...), " ") + " (and paste the link), then: " + cmd
+		return sudo + "knock " + strings.Join(append([]string{"join", "-"}, join...), " ") + " (and paste the link), then: " + cmd
 	}
 	return cmd
 }
-
-// The words of the command are quoted one by one, so that none of them can
-// be read as more than one, or as something else to run.
-const appleRoot = `on run argv
-	set cmd to ""
-	repeat with i from 2 to (count of argv)
-		set cmd to cmd & quoted form of (item i of argv) & " "
-	end repeat
-	do shell script cmd with prompt (item 1 of argv) with administrator privileges
-end run
-`
-
-var appleSaid = regexp.MustCompile(`(?s)^.*?execution error: (.*?)(?: \(-?\d+\))?$`)
 
 // said turns what a failed command printed into the error.
 func said(err error, out []byte) error {
@@ -411,7 +368,7 @@ func (d *dash) here(_ context.Context, _ *session, body []byte) (any, error) {
 			out.Finds = append(out.Finds, webFinding{f.OK, f.Text, f.Do})
 		}
 	} else if out.Service {
-		out.Problem = "knock is set to run on this computer, but it does not answer. " + strings.TrimPrefix(err.Error(), "knock is not running (start it with 'sudo knock up'): ")
+		out.Problem = "knock is set to run on this computer, but it does not answer. " + strings.TrimPrefix(err.Error(), node.NotRunning+": ")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -501,7 +458,7 @@ func (d *dash) connectHere(ctx context.Context, s *session, body []byte) (any, e
 			return nil, errors.New("this is not a link that adds a device")
 		}
 	}
-	scratch, err := os.MkdirTemp("", "knock-connect-")
+	scratch, err := scratchDir("knock-connect-")
 	if err != nil {
 		return nil, err
 	}
@@ -510,7 +467,7 @@ func (d *dash) connectHere(ctx context.Context, s *session, body []byte) (any, e
 		os.RemoveAll(scratch)
 		return nil, err
 	}
-	args := append([]string{"service", "install", "--join-file", file, "--name", in.Name, "--operator", strconv.Itoa(os.Getuid()), "--progress", filepath.Join(scratch, progressFile)}, in.Options.flags()...)
+	args := append([]string{"service", "install", "--join-file", file, "--name", in.Name, "--operator", me(), "--progress", filepath.Join(scratch, progressFile)}, in.Options.flags()...)
 	if err := d.elevate("knock wants to connect this computer to the network and keep it connected.", scratch, args...); err != nil {
 		os.RemoveAll(scratch)
 		return nil, err

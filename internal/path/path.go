@@ -167,7 +167,7 @@ type bucket struct {
 // New returns a Bind. Call Run to start finding paths.
 func New(cfg Config) *Bind {
 	b := &Bind{
-		cfg: cfg, udp: conn.NewDefaultBind(), probe: ProbeKey(cfg.Identity), relayed: make(chan relay.Frame, 256),
+		cfg: cfg, udp: conn.NewStdNetBind(), probe: ProbeKey(cfg.Identity), relayed: make(chan relay.Frame, 256),
 		peers: map[trust.Key]*peer{}, pending: map[txID]pending{},
 		cold: map[netip.Addr]*bucket{}, recv: map[netip.AddrPort]*received{}, stunNow: make(chan struct{}, 1),
 	}

@@ -58,7 +58,7 @@ func TestCanvasBeforeANetwork(t *testing.T) {
 		t.Errorf("saved over a newer plan: %q", e)
 	}
 	// The plan is a file for this user only.
-	if fi, err := os.Stat(filepath.Join(dir, planFile)); err != nil || fi.Mode().Perm()&0o077 != 0 {
+	if fi, err := os.Stat(filepath.Join(dir, planFile)); err != nil || !private(fi.Mode()) {
 		t.Errorf("plan file: %v %v", fi, err)
 	}
 

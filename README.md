@@ -51,6 +51,13 @@ Each dialog also shows the command that does the same.
 
    No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
+   **On Windows** (new, and so far tested by machines only; see below) there is no `sudo`: open a
+   terminal as administrator for `knock join -`, `knock up` and `knock service install`, or let the
+   dashboard ask Windows for an administrator. Build with `GOOS=windows go build -o bin/ ./cmd/...`;
+   `knock.exe` carries the network driver it needs ([Wintun](internal/netif/wintun/README.md)) and
+   puts it next to itself. A Windows device is not a router or an exit and does not use an exit, as
+   on macOS.
+
 4. **Allow access.** Devices cannot reach each other until a policy says so. Write a file:
 
        allow laptop -> nas: tcp/22, tcp/443, icmp
@@ -66,7 +73,8 @@ Each dialog also shows the command that does the same.
    `off` in front of the line, or press Turn off in the dashboard.
 
 5. **Use names.** `ssh nas` or `ssh nas.home.internal`, where `home` is the network's name. Names are
-   lines in `/etc/hosts`, removed when knock stops. `knock up --no-names` leaves the file alone.
+   lines in `/etc/hosts` (on Windows, the `hosts` file of the system), removed when knock stops.
+   `knock up --no-names` leaves the file alone.
 
 6. **Reach things that cannot run knock,** such as a printer or an office network, through a Linux device there:
 
@@ -216,5 +224,7 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
+    test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
+                           # computer it runs on, so only on a machine made for tests
 
 GitHub runs all of these on every pull request and on `main`.

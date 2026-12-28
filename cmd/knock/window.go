@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 )
@@ -17,32 +16,17 @@ var errDeclined = errors.New("nothing was entered, so nothing was changed")
 // errNoWindow means that this system has no way to show one.
 var errNoWindow = errors.New("this computer cannot show a window to type it in")
 
-// windows lets one window wait at a time. A second one would hide behind
+// oneWindow lets one window wait at a time. A second one would hide behind
 // the first, and nobody would know which question they are answering.
-var windows sync.Mutex
-
-// The window is made by the operating system, not by the page. What is typed
-// in it goes straight to this program, so no browser, and no extension in
-// one, ever holds it. The text and the button arrive as arguments, never as
-// part of the script.
-const appleWindow = `on run argv
-	tell current application to activate
-	if (item 3 of argv) is "hidden" then
-		set got to display dialog (item 1 of argv) default answer "" buttons {"Cancel", (item 2 of argv)} default button 2 cancel button 1 with title "knock" with hidden answer
-	else
-		set got to display dialog (item 1 of argv) default answer "" buttons {"Cancel", (item 2 of argv)} default button 2 cancel button 1 with title "knock"
-	end if
-	return text returned of got
-end run
-`
+var oneWindow sync.Mutex
 
 // askWindow shows a window with text and one field, and returns what was
 // typed. With hidden, the field shows dots. Tests replace it.
 var askWindow = func(ctx context.Context, text, button string, hidden bool) (string, error) {
-	if !windows.TryLock() {
+	if !oneWindow.TryLock() {
 		return "", errors.New("a knock window is already waiting for an answer; it may be behind this one")
 	}
-	defer windows.Unlock()
+	defer oneWindow.Unlock()
 	cmd, err := windowCommand(ctx, text, button, hidden)
 	if err != nil {
 		return "", err
@@ -69,33 +53,7 @@ func windowCommand(ctx context.Context, text, button string, hidden bool) (*exec
 	if ask := os.Getenv("KNOCK_ASKPASS"); ask != "" {
 		return exec.CommandContext(ctx, ask, text), nil
 	}
-	if runtime.GOOS == "darwin" {
-		mode := "shown"
-		if hidden {
-			mode = "hidden"
-		}
-		cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-", text, button, mode)
-		cmd.Stdin = strings.NewReader(appleWindow)
-		return cmd, nil
-	}
-	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-		return nil, errNoWindow
-	}
-	if path, err := exec.LookPath("zenity"); err == nil {
-		args := []string{"--entry", "--title=knock", "--width=520", "--text=" + text, "--ok-label=" + button}
-		if hidden {
-			args = append(args, "--hide-text")
-		}
-		return exec.CommandContext(ctx, path, args...), nil
-	}
-	if path, err := exec.LookPath("kdialog"); err == nil {
-		kind := "--inputbox"
-		if hidden {
-			kind = "--password"
-		}
-		return exec.CommandContext(ctx, path, "--title", "knock", kind, text), nil
-	}
-	return nil, errNoWindow
+	return osWindow(ctx, text, button, hidden)
 }
 
 // instead says how to do in a terminal what a window was needed for.

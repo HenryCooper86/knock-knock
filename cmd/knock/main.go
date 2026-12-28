@@ -139,7 +139,7 @@ var commands = map[string]command{
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
-		fmt.Print(usage)
+		fmt.Print(here(usage))
 		return
 	}
 	ends := []os.Signal{os.Interrupt, syscall.SIGTERM}
@@ -148,7 +148,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
-	err := dispatch(ctx, os.Args[1], os.Args[2:])
+	err := start(ctx, os.Args[1], os.Args[2:])
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
@@ -157,7 +157,7 @@ func main() {
 		return
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "knock:", err)
+		fmt.Fprintln(os.Stderr, "knock:", here(err.Error()))
 		os.Exit(1)
 	}
 }

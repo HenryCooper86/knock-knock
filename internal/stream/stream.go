@@ -200,7 +200,7 @@ func (d *Dest) Check() error {
 		}
 	case "file":
 		if !filepath.IsAbs(d.URL) || strings.ContainsAny(d.URL, "\r\n") {
-			return errors.New("a file needs its whole path, such as /var/log/knock-events.json")
+			return errors.New("a file needs its whole path, such as " + examplePath)
 		}
 	default:
 		return fmt.Errorf("%q is not a kind of destination", d.Kind)
@@ -291,7 +291,7 @@ func save(dir, name string, v any) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, name))
+	return replace(f.Name(), filepath.Join(dir, name))
 }
 
 // Status is how a destination is doing.

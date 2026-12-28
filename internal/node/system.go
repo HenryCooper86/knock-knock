@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -477,8 +476,7 @@ func (s *systemState) lookUp(ctx context.Context, servers []trust.Server) {
 			continue
 		}
 		if s.dns == nil {
-			b, _ := os.ReadFile("/etc/resolv.conf")
-			s.dns = nameservers(string(b))
+			s.dns = resolvers()
 		}
 		old := s.server[host]
 		wg.Go(func() {

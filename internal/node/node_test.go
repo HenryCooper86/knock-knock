@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -524,8 +525,8 @@ func TestForkIsNoticed(t *testing.T) {
 
 func TestFailedSaveIsRetried(t *testing.T) {
 	t.Parallel()
-	if os.Getuid() == 0 {
-		t.Skip("root ignores directory permissions")
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root ignores directory permissions, and Windows has none of this kind")
 	}
 	n := newNetwork(t)
 	dir := n.join("a")
@@ -564,14 +565,16 @@ func TestRunEndsWhenInterfaceDies(t *testing.T) {
 }
 
 func TestBusyPortFallsBack(t *testing.T) {
-	pc, err := net.ListenPacket("udp", ":0")
+	// Held the way another program holds it. Windows lets a socket for
+	// both kinds of address share its port with one for each kind.
+	pc, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pc.Close()
 	busy := pc.LocalAddr().(*net.UDPAddr).Port
 	for range 20 { // the order of the interface event varies
-		e, err := newEngine(tuntest.NewChannelTUN().TUN(), conn.NewDefaultBind(), NewIdentity().WireGuard, busy)
+		e, err := newEngine(tuntest.NewChannelTUN().TUN(), conn.NewStdNetBind(), NewIdentity().WireGuard, busy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -593,9 +596,10 @@ func TestDirLock(t *testing.T) {
 		t.Fatal("locked twice")
 	}
 	unlock()
-	if _, err := d.Lock(); err != nil {
+	if unlock, err = d.Lock(); err != nil {
 		t.Fatal(err)
 	}
+	unlock() // Windows does not remove a folder with an open file in it
 }
 
 func (r *running) pathTo(name string) string {

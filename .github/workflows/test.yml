@@ -39,8 +39,32 @@ jobs:
         run: go vet ./...
       - name: Vet for macOS
         run: GOOS=darwin go vet ./...
+      - name: Vet for Windows
+        run: GOOS=windows go vet ./...
       - name: Test
         run: go test -race -timeout 8m ./...
+
+  # The runner is an administrator on a machine made for this run, so the
+  # tests may make a real network adapter and a real service there.
+  windows:
+    name: Windows tests
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      KNOCK_TEST_ADAPTER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The server runs on Linux, and so do its tests.
+      - name: Test
+        run: go test -timeout 15m (go list ./... | Where-Object { $_ -notmatch '/internal/server$' })
+      - name: A device and a service on Windows itself
+        if: ${{ !cancelled() }}
+        run: test/e2e/windows.ps1
 
   containers:
     name: Container test (${{ matrix.test }})

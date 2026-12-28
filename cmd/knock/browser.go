@@ -6,8 +6,6 @@ import (
 	"html"
 	"os"
 	"os/exec"
-	"runtime"
-	"strconv"
 )
 
 // showPage opens url in a browser, as the user uid if that is not negative. The
@@ -17,13 +15,7 @@ func showPage(dir, url string, uid int) (remove func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"xdg-open", file}
-	if runtime.GOOS == "darwin" {
-		args[0] = "/usr/bin/open"
-	}
-	if uid >= 0 {
-		args = append([]string{"sudo", "-n", "-u", "#" + strconv.Itoa(uid)}, args...)
-	}
+	args := opener(file, uid)
 	// Some systems return only when the browser closes.
 	go func() {
 		if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
@@ -41,7 +33,7 @@ func writePage(dir, url string, uid int) (string, error) {
 		return "", err
 	}
 	if uid >= 0 {
-		err = f.Chown(uid, -1)
+		err = ownFile(f, uid)
 	}
 	_, werr := fmt.Fprintf(f, "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=%s\"><a href=\"%[1]s\">Continue</a>\n", html.EscapeString(url))
 	if err = errors.Join(err, werr, f.Close()); err != nil {

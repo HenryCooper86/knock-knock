@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"knock-knock/internal/node"
@@ -31,7 +30,7 @@ const logsUsage = `use:
   sudo knock logs remove <name>`
 
 // isRoot says whether this program runs as the administrator. Tests replace it.
-var isRoot = func() bool { return os.Geteuid() == 0 }
+var isRoot = elevated
 
 // kindsOf turns "changes,alarms" into the kinds of event they mean.
 func kindsOf(words string) ([]string, error) {
@@ -76,32 +75,33 @@ func wordsOf(kinds []string) string {
 // dashboard hands one over without it showing in the list of processes.
 //
 // This runs as the administrator and the file comes from a user, so it reads
-// only an ordinary, short file and follows no link put in its place. From
-// the dashboard it also refuses a file that belongs to the administrator: a
-// user's file never does, and such a file is not the user's to send anywhere.
-func secretFrom(file string, page bool) (string, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// only an ordinary, short file that a user made for it.
+func secretFrom(file string, page bool) (string, error) { return readOnce(file, page, "key") }
+
+// readOnce reads what a short file holds, a key or a link, and deletes the
+// file.
+func readOnce(file string, page bool, what string) (string, error) {
+	f, err := openSecret(file)
 	if err != nil {
-		return "", fmt.Errorf("the file with the key cannot be read: %w", err)
+		return "", fmt.Errorf("the file with the %s cannot be read: %w", what, err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
 		return "", err
 	}
-	st, _ := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || fi.Size() > 8<<10 || (st != nil && st.Nlink > 1) || (page && isRoot() && st != nil && st.Uid == 0) {
-		return "", errors.New("the file with the key is not a file that knock made for it")
+	if !fi.Mode().IsRegular() || fi.Size() > 8<<10 || foreign(f, fi, page) {
+		return "", errors.New("the file with the " + what + " is not a file that knock made for it")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 8<<10))
-	os.Remove(file)
+	removeSecret(f, file)
 	if err != nil {
 		return "", err
 	}
 	if s := strings.TrimSpace(string(b)); s != "" {
 		return s, nil
 	}
-	return "", errors.New("the key is empty")
+	return "", errors.New("the " + what + " is empty")
 }
 
 // thisDevice names the network and the device that events are sent for.
@@ -409,7 +409,7 @@ func (d *dash) addLogsHere(ctx context.Context, _ *session, body []byte) (any, e
 	}
 	scratch := ""
 	if len(asks) > 0 || dest.Kind == "http" {
-		if scratch, err = os.MkdirTemp("", "knock-logs-"); err != nil {
+		if scratch, err = scratchDir("knock-logs-"); err != nil {
 			return nil, err
 		}
 	}
@@ -451,7 +451,7 @@ func (d *dash) removeLogsHere(_ context.Context, _ *session, body []byte) (any, 
 	if err != nil {
 		return nil, err
 	}
-	if probe := (stream.Dest{Name: in.Name, Kind: "file", URL: "/x"}); probe.Check() != nil {
+	if probe := (stream.Dest{Name: in.Name, Kind: "file", URL: filepath.Join(os.TempDir(), "x")}); probe.Check() != nil {
 		return nil, errors.New("there is no such destination")
 	}
 	return struct{}{}, d.elevate("knock wants to stop sending this computer's events to "+in.Name+".", "", "logs", "remove", in.Name)
