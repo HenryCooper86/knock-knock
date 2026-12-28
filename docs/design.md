@@ -4,10 +4,16 @@ A self-hosted, WireGuard-based mesh where **the control server is not trusted**.
 It stores and forwards; it cannot add a device, change an address or alter a rule,
 because every device independently verifies admin signatures.
 
+This is a zero trust network in the usual sense (nothing is trusted for where it is, every
+connection needs a rule, each device gets the least it needs) with one addition: the controller is
+not trusted either. [zero-trust.md](zero-trust.md) sets it next to the seven points of NIST
+SP 800-207 and lists what is missing.
+
 ## Scope
 
 - One organization per install, up to about 500 devices.
-- Linux and macOS clients, Linux server. Go throughout.
+- Linux, macOS, Windows and Android clients (the last two are new and little tested), Linux server.
+  Go throughout; the Android app is a thin Kotlin shell around it.
 - No code from NetBird or any other mesh product. Libraries are used for WireGuard,
   cryptographic primitives, storage and Raft.
 
@@ -837,6 +843,46 @@ does).
 Not done on Windows: the knock.exe file is not signed by a publisher, so Windows warns when a
 downloaded copy is first run; there is no installer and no tray icon; and nothing here has
 been tried on a real PC with a person at it yet, only on GitHub's Windows machines.
+
+## Phones
+
+A phone is a device like any other. The app is a thin shell around the same Go code: it verifies
+the signed log, enforces the rules and chooses paths exactly as a computer does. `mobile/` is what
+the app calls (join, start, status, stop), built into a library with gomobile. What differs is in
+`internal/phone`, because a phone hands an app one tunnel and nothing else: no routing table, no
+hosts file, no DNS settings per domain. Android has an app in `android/`; iOS will use the same two
+packages.
+
+- **The app builds the tunnel.** The device says what must lead into it: its own address, the
+  network's range, and each network behind a device that a rule lets it use. When that changes, the
+  app builds the tunnel again and the device moves to it. A packet that arrives in that moment is
+  lost. Nothing else on the phone goes through the tunnel.
+- **Names are answered inside the tunnel.** There is no hosts file to write. The tunnel names one DNS
+  server, at an address no network uses for a machine (`198.18.53.53`, or `192.0.2.53` if the
+  network's own range covers the first). Questions sent there never reach WireGuard: the device
+  answers them. It knows the other devices' names itself, sends names in a signed zone to that zone's
+  servers, and passes every other question to the servers the phone would ask without knock, which
+  the app reports whenever the phone changes network. Only this device's own questions are answered.
+- **Only UDP, and only answers that fit.** Nothing here answers DNS over TCP, so an answer longer
+  than a packet comes back marked as cut short. With Android's "Private DNS" set to a provider's name,
+  Android asks that provider directly and the other devices' names do not work; their addresses do.
+- **What the app tells the device,** because Go cannot ask Android: the phone's addresses, its DNS
+  servers, and the Android version, which goes into the device's signed announcement as `android`.
+- **Keys** are in the app's private storage, which other apps cannot read, and are excluded from
+  backups and from the move to a new phone. They are not held in the phone's hardware keystore yet.
+- **Joining** takes a link: tapped anywhere on the phone, or pasted. The app shows where the link
+  leads before it is used. Without an invite the phone shows its code and waits for an admin. Nobody
+  signs in on a phone yet, so the owner column stays empty for it.
+- **Leaving** deletes the keys on the phone. The network still lists the device until an admin
+  removes it, since only an admin's signature can.
+- A phone is not a router or an exit and does not use an exit. Networks behind a device are IPv4.
+
+Tested: the Go side by `go test` on every system (a phone and a computer join a test network,
+reach each other, and the name is answered in the tunnel), and the app in an Android 17 emulator
+against a server and a Linux device in containers: joining by invite and by approval, traffic both
+ways over a direct path, names, a rule change taking effect, leaving, and removal by an admin.
+Not tested: any real phone, mobile data, moving between networks, "Always-on VPN", battery use.
+Not built yet: scanning a link as a QR code, a notification, the iOS app.
 
 ## Local security
 
