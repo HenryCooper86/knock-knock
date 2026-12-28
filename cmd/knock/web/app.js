@@ -436,7 +436,7 @@ function map(tall = 480, world = state, then = null) {
       for (const { z, cols, rows, w } of l.boxes) {
         z.tiles.forEach((t, i) => pos.set(t.name, { ...t, side, x: x + 7 + PITCH * ((i % cols) + 0.5), y: side ? y + 28 + ROW * Math.floor(i / cols) : y + l.tall - 28 - ROW * (rows - 1 - Math.floor(i / cols)) }));
         if (z.tiles.some((t) => t.d || t.r)) {
-          frames.push(svg("g", { class: "zone" }, svg("rect", { x: x.toFixed(1), y, width: w, height: l.tall }), svg("text", { x: (x + 2).toFixed(1), y: side ? y + l.tall + 15 : y - 7 }, z.label)));
+          frames.push(svg("g", { class: "zone" }, svg("rect", { x: x.toFixed(1), y, width: w, height: l.tall, rx: 12 }), svg("text", { x: (x + 2).toFixed(1), y: side ? y + l.tall + 15 : y - 7 }, z.label)));
           if (inner) drops.push([x + w / 2, side ? yBottom : yMid]);
         }
         x += w + 14 + spare;
@@ -450,8 +450,8 @@ function map(tall = 480, world = state, then = null) {
   const cloud = svg("g", then ? { class: "cloud" } : { class: "cloud" + (down ? " bad" : ""), tabindex: 0, role: "button", "aria-label": `${plural(state.servers.length, "server")}, ${down ? down + " not answering" : "answering"}. A server passes signed changes on and holds no key. Show the servers.`,
     onclick: () => { location.hash = "servers"; }, onkeydown: (ev) => { if (ev.key === "Enter") location.hash = "servers"; } },
   svg("path", { class: "puff", transform: `translate(${cx - 81} ${cy - 62})`, d: "M33 112H137a27 27 0 0 0 4.500-53.600a36 36 0 0 0-65.700-18a24.300 24.300 0 0 0-39.600 12.600a29.700 29.700 0 0 0-1.800 59z" }),
-  svg("rect", { class: "plate", x: cx - 15, y: cy - 24, width: 30, height: 30 }), svg("g", { class: "glyph", transform: `translate(${cx - 8.4} ${cy - 17.4}) scale(.7)` }, shapes("servers")),
-  !then && svg("rect", { class: "lamp", x: cx + 9, y: cy - 27, width: 7, height: 7 }),
+  svg("rect", { class: "plate", x: cx - 15, y: cy - 24, width: 30, height: 30, rx: 8 }), svg("g", { class: "glyph", transform: `translate(${cx - 8.4} ${cy - 17.4}) scale(.7)` }, shapes("servers")),
+  !then && svg("rect", { class: "lamp", x: cx + 9, y: cy - 27, width: 8, height: 8, rx: 4 }),
   svg("text", { x: cx, y: cy + 22, "text-anchor": "middle" }, then || state.servers.length === 1 ? "the server" : `${state.servers.length} servers`), svg("text", { class: "sub", x: cx, y: cy + 35, "text-anchor": "middle" }, "holds no key"));
 
   const pairs = new Map(world.access.map((a) => [a.from + "/" + a.to, a.allow]));
@@ -499,9 +499,9 @@ function map(tall = 480, world = state, then = null) {
       : { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
         "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
         onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
-    short !== name && svg("title", {}, name), svg("rect", { class: "plate", x: -17, y: -17, width: 34, height: 34 }),
+    short !== name && svg("title", {}, name), svg("rect", { class: "plate", x: -17, y: -17, width: 34, height: 34, rx: 9 }),
     svg("g", { class: "glyph", transform: "translate(-9.600 -9.600) scale(.8)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : pictureOf(p.d))),
-    !p.r && !then && svg("rect", { class: "lamp", x: 11, y: p.side ? -20 : 13, width: 7, height: 7 }),
+    !p.r && !then && svg("rect", { class: "lamp", x: 11, y: p.side ? -20 : 12, width: 8, height: 8, rx: 4 }),
     svg("text", { y: ny, "text-anchor": "middle" }, short), p.r && svg("text", { class: "sub", y: ny + 13, "text-anchor": "middle" }, p.r.exit ? "the internet" : p.r.prefix));
   });
   const root = svg("svg", { class: (then ? "map past" : "map") + (narrow ? " narrow" : ""), viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": then ? "Diagram of the devices there were and the doors that were open between them" : "Diagram of the devices, their groups, and the doors open between them" },
@@ -724,7 +724,7 @@ function drawDevices() {
     h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups),
     runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
     h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
-      d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", onclick: () => removeDialog(d) }, "Remove")]]), "rows")
+      d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", "aria-label": `Remove ${d.name}`, title: "Remove", onclick: () => removeDialog(d) }, icon("trash"))]]), "rows")
     : h("p", { className: "quiet pad" }, `No device matches. There are ${state.devices.length} in all.`));
 }
 function devicesView() {

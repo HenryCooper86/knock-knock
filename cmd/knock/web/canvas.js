@@ -429,7 +429,7 @@ export function makeCanvas(k) {
 
   const tip = (name) => svg("marker", { id: "tip-" + name, class: name, viewBox: "0 0 10 10", refX: 8.5, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, svg("path", { d: "M1 1.5 9 5 1 8.5z" }));
   const world = svg("g", { class: "world" });
-  const dots = svg("pattern", { id: "cv-dots", width: 32, height: 32, patternUnits: "userSpaceOnUse" }, svg("path", { d: "M32 .5H.5V32" }));
+  const dots = svg("pattern", { id: "cv-dots", width: 24, height: 24, patternUnits: "userSpaceOnUse" }, svg("circle", { cx: 1.5, cy: 1.5, r: 1 }));
   const board = svg("svg", { class: "cv-board", tabindex: 0, role: "group", "aria-label": "The network as a drawing. Arrow keys move the view or what is selected." },
     svg("defs", {}, dots, ["live", "fresh", "held", "never", "always", "on"].map(tip)), svg("rect", { class: "ground", width: "100%", height: "100%", fill: "url(#cv-dots)" }), world);
   const side = h("aside", { className: "cv-side", "aria-label": "About what is selected, and what to do next" });
@@ -472,7 +472,8 @@ export function makeCanvas(k) {
   const port = (x, y) => svg("g", { class: "port", transform: `translate(${N(x)} ${N(y)})` }, svg("circle", { r: 9 }), svg("path", { d: "M-4 0H4M0-4V4" }), svg("title", {}, "Drag from here to what it may open"));
   const stateOf = (t) => (t.real ? (t.kind === "device" ? k.status(t.real) : { look: "net", text: t.kind === "exit" ? "The internet" : t.prefix }) : { look: "plan", text: t.plan?.invite ? "Invited, not here yet" : "Planned" });
 
-  const square = (cls, x, y, side) => svg("rect", { class: cls, x: N(x), y: N(y), width: side, height: side });
+  // A plate has soft corners and a lamp is round.
+  const square = (cls, x, y, side) => svg("rect", { class: cls, x: N(x), y: N(y), width: side, height: side, rx: cls === "lamp" ? side / 2 : Math.round(side / 4) });
   // The server stands apart in a cloud, as it does on the map: every device
   // talks to it, and it opens nothing.
   function drawCloud(b) {
@@ -510,7 +511,7 @@ export function makeCanvas(k) {
     const cls = ["zone", hue(z.name), sel && "sel", tool?.from === z.key && "from", drag?.over === z.key && "over"].filter(Boolean).join(" ");
     return svg("g", { class: cls, "data-key": z.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `Group ${z.name}, ${plural(n, "device")}` },
       svg("rect", { class: "pad", x: N(b.x), y: N(b.y), width: b.w, height: LIFT }),
-      svg("rect", { class: "area", x: N(b.x), y: N(top), width: b.w, height: b.h - LIFT }),
+      svg("rect", { class: "area", x: N(b.x), y: N(top), width: b.w, height: b.h - LIFT, rx: 12 }),
       glyph("groups", b.x + 1, b.y + 2, 13), svg("text", { class: "tag", x: N(b.x + 19), y: N(b.y + 13) }, "@" + clip(z.name, 16)), svg("text", { class: "count", x: N(b.x + b.w - 2), y: N(b.y + 13), "text-anchor": "end" }, n ? String(n) : ""),
       !z.members.length && svg("text", { class: "empty", x: N(b.x + b.w / 2), y: N(b.y + HEAD + CH / 2 - (z.also.length ? 6 : 0)), "text-anchor": "middle" }, "Drop a device here"),
       z.also.length > 0 && svg("text", { class: "also", x: N(b.x + PAD), y: N(b.y + b.h - 9) }, clip("also: " + z.also.map((t) => t.name).join(", "), Math.floor((b.w - 2 * PAD) / 5.800))),
@@ -574,7 +575,7 @@ export function makeCanvas(k) {
     const say2 = r.check ? `Promise: ${whoText(e.f)} must ${r.not ? "never" : "always be able to"} open ${r.what ? whatText(r.what).toLowerCase() : "anything"} on ${whoText(e.t)}` : `Door: ${whoText(e.f)} can open ${whatText(r.what).toLowerCase()} on ${whoText(e.t)}`;
     return svg("g", { class: cls, "data-key": e.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `${say2}. ${doorState(e)}` },
       svg("path", { class: "hit", d }), svg("path", { class: "line", d, "marker-end": `url(#tip-${sel || near ? "on" : kind})` }),
-      svg("g", { class: "label", transform: `translate(${N(mid.x)} ${N(mid.y)})` }, svg("rect", { x: -w / 2, y: -10, width: w, height: 20 }), svg("text", { y: 4, "text-anchor": "middle" }, shown)),
+      svg("g", { class: "label", transform: `translate(${N(mid.x)} ${N(mid.y)})` }, svg("rect", { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }), svg("text", { y: 4, "text-anchor": "middle" }, shown)),
       svg("title", {}, `${say2}. ${doorState(e)}`));
   }
   function doorState(e) {

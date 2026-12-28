@@ -1,10 +1,13 @@
 /* The network is drawn as a network diagram: devices in their places, the internet as a cloud.
-   Amber means allowed, signed, or the one main action in view. Nothing else is amber. */
+   Amber means allowed, signed, or the one main action in view. Nothing else is amber.
+   The page is soft and quiet: neutral greys, rounded corners, few lines. */
 :root {
-  --ground: #0b1018; --deep: #080c12; --raised: #121a28;
-  --line: #1a2332; --line2: #2a3547; --box: #3a475c; --grid: #141c29;
-  --text: #dfe6f1; --bright: #fff; --soft: #8f9db3; --faint: #6f7d95;
-  --zone: #0e1521; --amber: #ffb84d; --no: #ff6b6b; --warn: #ff9f6b; --pass: #6fd3a8;
+  --ground: #121315; --deep: #0e0f11; --raised: #212327;
+  --line: #222428; --line2: #2c2e33; --box: #4d5159; --grid: #232529;
+  --text: #e2e3e6; --bright: #fff; --soft: #9da1a9; --faint: #757981;
+  --zone: #18191c; --amber: #ffb84d; --no: #ff6b6b; --warn: #ff9f6b; --pass: #6fd3a8;
+  --r: 14px; --r2: 10px; --r3: 7px;
+  --lift: 0 1px 2px rgba(0, 0, 0, .4), 0 24px 60px rgba(0, 0, 0, .3);
   --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --gut: clamp(1.25rem, 5vw, 5rem);
@@ -16,7 +19,7 @@
 html { font: 100%/1.55 var(--sans); font-size: clamp(16px, 11px + .35vw, 21px); scroll-behavior: smooth; scroll-padding-top: 4.4rem; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; color: var(--text); overflow-x: clip;
-  background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 40px 40px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 40px 40px, var(--ground);
+  background: radial-gradient(circle at 1px 1px, var(--grid) 1px, transparent 1.6px) 0 0 / 26px 26px, var(--ground);
 }
 h1, h2, h3, h4, p, ol, ul, dl, dd, figure, pre { margin: 0; }
 ol, ul { list-style: none; padding: 0; }
@@ -596,3 +599,116 @@ button.tag:hover, button.tag:focus-visible { border-color: var(--soft); }
   .use-panel { padding: 1rem; }
   .app-head .btn { display: none; }
 }
+
+/* ---------------------------------------------------------------------------
+   The soft look. What stands above gives every part its place; this gives the
+   parts their corners, surfaces and type.
+   --------------------------------------------------------------------------- */
+h1, h2 { font-weight: 500; }
+svg text { font-family: var(--sans); font-weight: 500; }
+.allow text, .deny text, .chain text, .token text, .packet text { font-family: var(--mono); font-weight: 400; }
+.zone text { fill: var(--soft); font-weight: 600; }
+.zone path { stroke: var(--box); stroke-dasharray: 5 5; }
+
+/* Buttons and the bar on top */
+.button, .play { border-radius: var(--r2); font: 500 .95rem/1.2 var(--sans); transition: background-color .15s, border-color .15s; }
+.button:not(.main) { background: var(--raised); }
+.button:hover { border-color: var(--box); }
+.top { border-bottom-color: var(--line); background: color-mix(in srgb, var(--ground) 82%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+nav a { font: 500 .92rem/1.2 var(--sans); }
+.menu { border-radius: var(--r3); font: 500 .9rem/1.2 var(--sans); background: var(--raised); }
+.skip { border-radius: var(--r3); }
+
+/* The panels that hold a drawing or a recording */
+.sheet, .tour, .fits-draw, .year-sheet, .term, .app { border-radius: var(--r); overflow: hidden; box-shadow: var(--lift); }
+.try, .chrome, .fits-draw figcaption, .band, footer { border-color: var(--line); }
+.facts { border-top-color: var(--line); }
+.moves { gap: .4rem; padding: 0 1.25rem .25rem; border: 0; }
+.moves button:nth-child(n) { border: 0; border-radius: var(--r3); background: var(--raised); font: 500 .86rem/1.2 var(--sans); transition: background-color .15s, box-shadow .15s; }
+.moves button:nth-child(n):hover { background: color-mix(in srgb, var(--raised) 80%, var(--text)); }
+.moves [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--soft); }
+.moves .key[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--amber); background: rgba(255, 184, 77, .12); }
+.packet rect { rx: 7px; }
+
+/* Recordings: the chapter in view is a filled row */
+.chapters { padding: .5rem; gap: .25rem; border-right-color: var(--line); }
+.chapters button:nth-child(n) { border: 0; border-radius: var(--r2); padding: 1rem 1rem 1.3rem; transition: background-color .2s; }
+.chapters .bar { left: 1rem; bottom: .6rem; width: calc(100% - 2rem); height: 3px; border-radius: 2px; overflow: hidden; }
+.chrome { font: 500 .84rem/1.3 var(--sans); }
+
+/* Steps: a number in a circle, and the step in view on a surface */
+.flow-steps { border-top: 0; display: grid; gap: .3rem; }
+.flow-steps li { border-bottom: 0; }
+.flow-steps button { border-radius: var(--r2); padding: 1rem 1rem 1.1rem 3.5rem; transition: background-color .2s, box-shadow .2s; }
+.flow-steps button::before, .stepper li::before { width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--raised); color: var(--text); text-align: center; font: 600 .8rem/1.7rem var(--sans); }
+.flow-steps button::before { left: 1rem; top: 1rem; }
+.flow-steps [aria-current] { background: var(--zone); box-shadow: inset 0 0 0 1px var(--line2); }
+.flow-steps button[aria-current]::before, .flow-steps button[aria-current]:hover::before { background: var(--amber); color: var(--ground); }
+.stepper li { padding-left: 3rem; border-top-color: var(--line); }
+.stepper li::before { left: 0; }
+
+/* Limits */
+.wall i { border-radius: 3px; }
+.verdicts li, .schedule div, .state li, .runs li { border-top-color: var(--line); }
+.verdicts h3, .verdicts .says { font-family: var(--sans); font-weight: 500; }
+.verdicts h3 b { font-weight: 500; }
+.yes { border-left-color: var(--line); }
+
+/* What you get: each figure on its own panel */
+.figures { border: 0; background: none; gap: 1rem; }
+.figures article:nth-child(n) { border: 1px solid var(--line2); border-radius: var(--r); background: var(--ground); overflow: hidden; }
+.fits h3, .state h3 { font: 600 .84rem/1.4 var(--sans); letter-spacing: .01em; color: var(--soft); }
+.runs li::before, .state h3::before, .st::before { border-radius: 50%; }
+.fits-events pre { border-radius: var(--r2); border-color: var(--line); }
+
+/* Set it up */
+.work code { border-radius: var(--r3); border-color: var(--line); }
+.work code + code { border-top: 1px solid var(--line); margin-top: .35rem; }
+.term-tabs { padding: .4rem; gap: .25rem; border-bottom-color: var(--line); }
+.term-tabs button:nth-child(n) { border: 0; border-radius: var(--r3); padding: .6rem .5rem; font: 500 .88rem/1.2 var(--sans); transition: background-color .15s; }
+.term-tabs [aria-selected=true] { box-shadow: inset 0 0 0 1px var(--line2); }
+.caret { border-radius: 2px; }
+
+/* One year */
+.year-step .day, .year-clock { font: 500 .9rem/1.2 var(--sans); }
+.year-step h3 { font-weight: 500; }
+.year-clock::after { border-top-color: var(--line); }
+.year-clock span { border-color: transparent; border-radius: 999px; background: rgba(255, 184, 77, .12); }
+.year-ledger li { border-radius: 5px; }
+
+/* The piece of the dashboard, in the dashboard's own look */
+.use-tabs { border: 0; background: none; gap: .3rem; padding: .35rem; margin-bottom: .8rem; border-radius: var(--r2); background: var(--zone); box-shadow: inset 0 0 0 1px var(--line); }
+.use-tabs button:nth-child(n) { min-height: 2.7rem; border: 0; border-radius: var(--r3); font: 500 .9rem/1.3 var(--sans); transition: background-color .15s, color .15s; }
+.use-tabs [aria-selected=true] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); }
+.app-side { border-right-color: var(--line); }
+.app-side li { border-radius: var(--r3); }
+.app[data-at=rules] .s-rules, .app[data-at=activity] .s-activity, .app[data-at=networks] .s-networks, .app[data-at=devices] .s-devices { box-shadow: inset 0 0 0 1px var(--line2); }
+.app[data-at=rules] .s-rules .ic, .app[data-at=activity] .s-activity .ic, .app[data-at=networks] .s-networks .ic, .app[data-at=devices] .s-devices .ic { color: var(--amber); }
+.app-head h3 { font-weight: 550; }
+.app-head p { font: .86rem/1.5 var(--sans); }
+.btn { border-radius: var(--r3); background: var(--raised); font: 500 .84rem/1.2 var(--sans); }
+.btn.main { border-color: transparent; }
+.pt-box, .held { border-radius: var(--r2); overflow: hidden; }
+.pt-box:has(.who) { overflow: visible; }
+.pt th { font: 600 .68rem/1.4 var(--sans); letter-spacing: .07em; text-transform: uppercase; color: var(--faint); background: var(--zone); }
+.pt-box:has(.who) th:first-child { border-top-left-radius: var(--r2); }
+.pt-box:has(.who) th:last-child { border-top-right-radius: var(--r2); }
+.tag { border-color: transparent; border-radius: var(--r3); }
+.tag.net { border-color: transparent; background: rgba(124, 198, 220, .13); }
+.tag.small { background: var(--raised); }
+.tag.dashed { border-color: var(--line2); }
+.dir { border-color: transparent; border-radius: var(--r3); background: var(--raised); }
+.dir.both { border-color: transparent; }
+.switch { width: 2.5rem; height: 1.4rem; border: 0; border-radius: 999px; background: var(--line2); }
+.switch span { width: calc(1.4rem - 4px); border-radius: 50%; background: var(--bright); }
+.switch[aria-checked=true] { background: var(--amber); }
+.switch[aria-checked=true] span { background: var(--ground); transform: translateX(1.1rem); }
+.switch:hover { background: var(--box); }
+.switch[aria-checked=true]:hover { background: #ffc875; }
+.who { background: #1a1b1f; border-color: var(--line2); border-radius: var(--r2); box-shadow: var(--lift); }
+.whose b { font: 600 .86rem var(--sans); }
+.ask2 { border-radius: var(--r2); border-color: color-mix(in srgb, var(--amber) 55%, transparent); background: rgba(255, 184, 77, .06); }
+.ask2 .k { font: 600 .78rem var(--sans); }
+.bar rect { rx: 2px; }
+h1 { letter-spacing: -.022em; }
+h2 { letter-spacing: -.018em; }
