@@ -1,4 +1,4 @@
-// "One year of one network": a plan that stays in place while its steps scroll
+// "One year of one network": a diagram that stays in place while its steps scroll
 // past. The scroll position is the clock, so scrolling back rewinds it. Each
 // part of the drawing says in data-on, data-off, data-bad and data-gone at
 // which steps it is there, turned off, taken over or removed: "3-6,8-" means

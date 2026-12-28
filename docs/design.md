@@ -191,8 +191,12 @@ The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, 
 [PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
 is the knock.
 
-On a wide screen the website's front page also shows a filmed woodpecker on a log beside the plan,
-knocking on the plan's edge. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
+The website draws the network as a network diagram: device icons on plates, places and groups as dashed
+frames, the internet as a cloud with the server in it, and an amber arrow from one device straight to
+another for what a rule allows. Its device icons are Lucide's too.
+
+On a wide screen the website's front page also shows a filmed woodpecker on a log beside that diagram,
+knocking on its frame. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
 with its green screen removed; `site/assets/woodpecker/CREDITS.txt` names the clip and its licence, which
 asks for a credit and is meant for non-commercial projects. The body is a short transparent film and the
 log with the feet a still picture, so `site/bird.js` can tip the body forward to knock while the feet stay
