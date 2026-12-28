@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,13 +24,11 @@ import (
 	"knock-knock/internal/trust"
 )
 
-const socketPath = "/var/run/knock-knock.sock"
-
 func stateDir() node.Dir {
 	if d := os.Getenv("KNOCK_STATE_DIR"); d != "" {
 		return node.Dir(d)
 	}
-	return "/var/lib/knock-knock"
+	return node.Dir(defaultStateDir)
 }
 
 func defaultName() string {
@@ -39,13 +36,6 @@ func defaultName() string {
 	h, _, _ = strings.Cut(strings.ToLower(h), ".")
 	h = strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(h, "-"), "-")
 	return strings.TrimRight(h[:min(len(h), 63)], "-")
-}
-
-func needRoot(cmd string) error {
-	if os.Geteuid() != 0 {
-		return fmt.Errorf("this changes system networking; run it as 'sudo knock %s'", cmd)
-	}
-	return nil
 }
 
 func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
@@ -70,9 +60,9 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if !trust.ValidName(*name) {
 			return errors.New("device names use a-z, 0-9 and hyphens, up to 63 characters; choose one with --name")
 		}
-		operator := -1
-		if uid, err := strconv.Atoi(os.Getenv("SUDO_UID")); err == nil {
-			operator = uid
+		operator, err := setOperator(invoker())
+		if err != nil {
+			operator = -1
 		}
 		signIn := signInHere(*signInPort)
 		if *noSignIn {
@@ -84,7 +74,7 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("Enrolled as %s (%s). Start it with: sudo knock up\n", d.Name, d.IP)
+		fmt.Printf("Enrolled as %s (%s). Start it with: %sknock up\n", d.Name, d.IP, sudo)
 		return nil
 	}
 }
@@ -122,11 +112,17 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 			netif.MarkDialer(transport.Dialer)
 			net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: transport.Dialer.DialContext}
 		}
+		if err := prepareHost(); err != nil {
+			return err
+		}
 		ln, err := node.ListenStatus(socketPath)
 		if err != nil {
 			return err
 		}
 		defer ln.Close()
+		if err := netif.Prepare(); err != nil {
+			return err
+		}
 		dev, err := tun.CreateTUN(netif.DefaultName, netif.MTU)
 		if err != nil {
 			return fmt.Errorf("creating network interface: %w", err)
@@ -143,6 +139,8 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
+		// What it sets outside the interface does not go away by itself.
+		defer netif.Unconfigure()
 		if err := netif.Configure(ifname, a.Self().IP, a.Prefix()); err != nil {
 			return err
 		}

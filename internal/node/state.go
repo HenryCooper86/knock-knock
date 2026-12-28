@@ -15,8 +15,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"knock-knock/internal/trust"
 )
 
@@ -91,7 +89,7 @@ func (d Dir) Save(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(string(d), 0o700); err != nil {
+	if err := d.make(); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(string(d), "."+name+"-*") // created with mode 0600
@@ -103,15 +101,22 @@ func (d Dir) Save(name string, v any) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), filepath.Join(string(d), name)); err != nil {
+	if err := replace(f.Name(), filepath.Join(string(d), name)); err != nil {
 		return err
 	}
-	// The rename itself is only durable once the directory is synced.
-	h, err := os.Open(string(d))
-	if err != nil {
+	return syncDir(string(d))
+}
+
+// make creates the directory for its owner alone. One that is there already
+// is left as it is, if it is this program's to use.
+func (d Dir) make() error {
+	if _, err := os.Stat(string(d)); err == nil {
+		return owned(string(d))
+	}
+	if err := os.MkdirAll(string(d), 0o700); err != nil {
 		return err
 	}
-	return errors.Join(h.Sync(), h.Close())
+	return private(string(d))
 }
 
 // Lock stops two processes creating keys in the same directory, where the
@@ -123,7 +128,7 @@ func (d Dir) LockLog(ctx context.Context) (unlock func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	for {
-		if unlock, err = d.lock("log.lock"); !errors.Is(err, unix.EWOULDBLOCK) {
+		if unlock, err = d.lock("log.lock"); !errors.Is(err, errLocked) {
 			return unlock, err
 		}
 		select {
@@ -135,14 +140,14 @@ func (d Dir) LockLog(ctx context.Context) (unlock func(), err error) {
 }
 
 func (d Dir) lock(name string) (unlock func(), err error) {
-	if err := os.MkdirAll(string(d), 0o700); err != nil {
+	if err := d.make(); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(string(d), name), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := lockFile(f); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("another knock command is using %s: %w", string(d), err)
 	}
@@ -164,6 +169,9 @@ func (d Dir) Load(name string, v any) error {
 
 // LoadIdentity reads the device identity.
 func (d Dir) LoadIdentity() (i Identity, err error) {
+	if err := owned(string(d)); err != nil && !missing(err) {
+		return i, err
+	}
 	if err = d.Load(fileIdentity, &i); err == nil {
 		err = i.valid()
 	}

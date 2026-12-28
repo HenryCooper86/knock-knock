@@ -148,7 +148,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
-	err := dispatch(ctx, os.Args[1], os.Args[2:])
+	err := start(ctx, os.Args[1], os.Args[2:])
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}

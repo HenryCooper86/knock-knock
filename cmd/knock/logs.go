@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"knock-knock/internal/node"
@@ -31,7 +30,7 @@ const logsUsage = `use:
   sudo knock logs remove <name>`
 
 // isRoot says whether this program runs as the administrator. Tests replace it.
-var isRoot = func() bool { return os.Geteuid() == 0 }
+var isRoot = elevated
 
 // kindsOf turns "changes,alarms" into the kinds of event they mean.
 func kindsOf(words string) ([]string, error) {
@@ -76,11 +75,9 @@ func wordsOf(kinds []string) string {
 // dashboard hands one over without it showing in the list of processes.
 //
 // This runs as the administrator and the file comes from a user, so it reads
-// only an ordinary, short file and follows no link put in its place. From
-// the dashboard it also refuses a file that belongs to the administrator: a
-// user's file never does, and such a file is not the user's to send anywhere.
+// only an ordinary, short file that a user made for it.
 func secretFrom(file string, page bool) (string, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openSecret(file)
 	if err != nil {
 		return "", fmt.Errorf("the file with the key cannot be read: %w", err)
 	}
@@ -89,8 +86,7 @@ func secretFrom(file string, page bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	st, _ := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || fi.Size() > 8<<10 || (st != nil && st.Nlink > 1) || (page && isRoot() && st != nil && st.Uid == 0) {
+	if !fi.Mode().IsRegular() || fi.Size() > 8<<10 || foreign(f, fi, page) {
 		return "", errors.New("the file with the key is not a file that knock made for it")
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 8<<10))

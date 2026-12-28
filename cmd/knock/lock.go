@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
-	"golang.org/x/sys/unix"
 
 	"knock-knock/internal/node"
 	"knock-knock/internal/trust"
@@ -81,7 +80,7 @@ var stdin = bufio.NewReader(os.Stdin)
 // terminal even when standard input is a file or a pipe, which a command such
 // as 'knock policy apply -' has already read. Tests replace it.
 var askPassphrase = func(prompt string) (string, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	tty, out, err := openTerminal()
 	if err != nil {
 		// No terminal: take a line, so that a script can pipe one in.
 		line, err := stdin.ReadString('\n')
@@ -91,25 +90,22 @@ var askPassphrase = func(prompt string) (string, error) {
 		return line, nil
 	}
 	defer tty.Close()
-	fd := int(tty.Fd())
-	old, err := unix.IoctlGetTermios(fd, getTermios)
+	if out != tty {
+		defer out.Close()
+	}
+	echo, err := echoOff(tty)
 	if err != nil {
 		return "", err
 	}
-	quiet := *old
-	quiet.Lflag &^= unix.ECHO
-	if err := unix.IoctlSetTermios(fd, setTermios, &quiet); err != nil {
-		return "", err
-	}
 	restore := sync.OnceFunc(func() {
-		unix.IoctlSetTermios(fd, setTermios, old)
-		fmt.Fprintln(tty)
+		echo()
+		fmt.Fprintln(out)
 	})
 	defer restore()
 	// Reading a terminal cannot be interrupted, and the rest of knock only
 	// notes a signal for later. Put the terminal back and leave.
 	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, unix.SIGINT, unix.SIGTERM, unix.SIGHUP, unix.SIGQUIT)
+	signal.Notify(stop, endings...)
 	done := make(chan struct{})
 	defer close(done)
 	defer signal.Stop(stop)
@@ -121,7 +117,7 @@ var askPassphrase = func(prompt string) (string, error) {
 		case <-done:
 		}
 	}()
-	fmt.Fprint(tty, prompt)
+	fmt.Fprint(out, prompt)
 	line, err := bufio.NewReader(tty).ReadString('\n')
 	return strings.TrimRight(line, "\r\n"), err
 }

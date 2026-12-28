@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -495,18 +494,17 @@ func TestQueueAndSettings(t *testing.T) {
 	}
 	// A pipe that nobody reads is refused at once, and holds nothing up.
 	pipe := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Skip(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- Send(t.Context(), Dest{Kind: "file", URL: pipe}, []Event{change(1, "x")}) }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Error("wrote into a pipe")
+	if err := mkfifo(pipe); err == nil { // Windows has no such pipes
+		done := make(chan error, 1)
+		go func() { done <- Send(t.Context(), Dest{Kind: "file", URL: pipe}, []Event{change(1, "x")}) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Error("wrote into a pipe")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a pipe holds the sending up")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a pipe holds the sending up")
 	}
 	// Without history, sending starts where the destination was added, and
 	// not where the device happens to look first.

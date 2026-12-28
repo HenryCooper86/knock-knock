@@ -9,11 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
-
-// HostsFile is where the operating system looks up names before asking DNS.
-const HostsFile = "/etc/hosts"
 
 const (
 	hostsStart = "# knock-knock start: managed automatically, do not edit"
@@ -99,13 +95,14 @@ func editHosts(old []byte, names []Name, hostname string) ([]byte, error) {
 }
 
 // replaceFile swaps the file in one step, so a crash cannot leave half of it.
-// A file mounted into a container cannot be swapped and is rewritten instead.
+// A file that cannot be swapped, such as one mounted into a container, is
+// rewritten instead.
 func replaceFile(file string, data []byte) error {
 	err := swapFile(file, data)
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, syscall.EBUSY) && !errors.Is(err, syscall.EXDEV) {
+	if !inPlace(err) {
 		return err
 	}
 	f, err := os.OpenFile(file, os.O_WRONLY, 0)
@@ -133,12 +130,7 @@ func swapFile(file string, data []byte) error {
 	}
 	defer os.Remove(tmp.Name()) // does nothing after a successful rename
 	defer tmp.Close()
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		if err := tmp.Chown(int(st.Uid), int(st.Gid)); err != nil {
-			return err
-		}
-	}
-	if err := errors.Join(tmp.Chmod(fi.Mode().Perm()), copyLabel(file, tmp)); err != nil {
+	if err := errors.Join(keepOwner(fi, tmp), tmp.Chmod(fi.Mode().Perm()), copyLabel(file, tmp)); err != nil {
 		return err
 	}
 	if _, err := io.Copy(tmp, bytes.NewReader(data)); err != nil {
