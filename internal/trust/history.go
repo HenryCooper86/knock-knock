@@ -149,6 +149,9 @@ func (l *Log) describe(c *change) (kind, about, text string) {
 		return "set_groups", about, fmt.Sprintf("Put %s in %s", about, groupNames(c.SetGroups.Groups))
 	case c.Policy != nil:
 		text := fmt.Sprintf("Replaced the rules: now %d %s", len(c.Policy.Rules), plural(len(c.Policy.Rules), "rule"))
+		if n := len(c.Policy.Off); n > 0 {
+			text += fmt.Sprintf(", and %d turned off", n)
+		}
 		if n := len(c.Policy.Checks); n > 0 {
 			text += fmt.Sprintf(" and %d %s", n, plural(n, "check"))
 		}

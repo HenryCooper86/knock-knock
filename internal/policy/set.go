@@ -209,11 +209,16 @@ func (t Target) in(ss []trust.Subject) bool {
 
 // Targets lists every possible destination. A route through an expired device
 // leads nowhere, so it is left out.
-func Targets(devices []trust.Device, routes []trust.Route) (out []Target) {
+func Targets(devices []trust.Device, routes []trust.Route) []Target {
+	return TargetsAt(devices, routes, now())
+}
+
+// TargetsAt is Targets as it was, or will be, at time t.
+func TargetsAt(devices []trust.Device, routes []trust.Route, t time.Time) (out []Target) {
 	gone := map[trust.Key]bool{}
 	for _, d := range devices {
 		out = append(out, Target{Device: d})
-		gone[d.Identity] = d.Expired(now())
+		gone[d.Identity] = d.Expired(t)
 	}
 	for _, r := range routes {
 		if !gone[r.Via] {
@@ -231,8 +236,11 @@ var now = time.Now
 func Between(p *trust.Policy, from, to trust.Device) Set { return To(p, from, Target{Device: to}) }
 
 // To returns what from may open on a target.
-func To(p *trust.Policy, from trust.Device, to Target) (s Set) {
-	t := now()
+func To(p *trust.Policy, from trust.Device, to Target) Set { return ToAt(p, from, to, now()) }
+
+// ToAt is To as it was, or will be, at time t. Devices never use it: each
+// enforces what holds by its own clock. It is for looking at another day.
+func ToAt(p *trust.Policy, from trust.Device, to Target, t time.Time) (s Set) {
 	if from.Expired(t) || to.Device.Expired(t) {
 		return
 	}
@@ -335,7 +343,19 @@ type View struct {
 	// Reports is what each device says it runs. Without it, the view is of
 	// the rules alone, as if every device met its requirements.
 	Reports map[trust.Key]trust.Report
+	// At is the moment the view is of. Zero is now.
+	At time.Time
 }
+
+func (v View) at() time.Time {
+	if v.At.IsZero() {
+		return now()
+	}
+	return v.At
+}
+
+// Targets lists every possible destination in this view.
+func (v View) Targets() []Target { return TargetsAt(v.Devices, v.Routes, v.at()) }
 
 // Open returns what from may open on a target in this view: what the rules
 // allow, or nothing for a device that does not meet a requirement.
@@ -343,7 +363,7 @@ func (v View) Open(from trust.Device, to Target) Set {
 	if v.Reports != nil && !Fit(v.Policy, from, v.Reports[from.Identity]) {
 		return Set{}
 	}
-	return To(v.Policy, from, to)
+	return ToAt(v.Policy, from, to, v.at())
 }
 
 // ViewOf returns the current state of a log.

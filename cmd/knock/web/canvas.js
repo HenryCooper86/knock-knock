@@ -921,33 +921,23 @@ export function makeCanvas(k) {
 
   // --- Making it real -----------------------------------------------------------
 
-  function createDialog() {
-    const name = plan.name || "home";
-    ask("Create the network", lede("A network needs one small server that is always on and that devices can reach from anywhere. It passes messages along. It cannot read traffic, add a device or open a door: that takes the key on this computer."),
-      steps([["Start the server", "On a Linux machine with a public address, with TCP and UDP port 8443 open. Put its own name or address in the command.", command("sudo knock-server --advertise vpn.example.com:8443")],
-        ["Copy the claim link it prints", "It is a secret: whoever uses it first owns the network. That is why you type it into a terminal, and not into this page."],
-        ["On this computer, run", "It asks for the claim link, makes your admin key and writes a recovery kit.", command(`knock create --name ${name} -`)],
-        ["Come back here", "This page notices by itself. Then it helps you add each device you drew."]]),
-      st().problem && h("p", { className: "banner warn" }, st().problem[0].toUpperCase() + st().problem.slice(1) + "."),
-      actions(cancel("Close")));
-    dialog.classList.add("wide");
-  }
+  // Creating the network is the same from here as from the start page.
+  const createDialog = () => k.create(plan.name || "home");
   // realise helps to add a planned device for real.
   function realise(t) {
     const s = st(), joins = t.groups.length ? `It joins ${showGroups(t.groups)}, as drawn.` : "It joins no group.";
     const choice = (ic, title, text, act) => h("button", { type: "button", className: "choice", onclick: act }, icon(ic), h("strong", {}, title), h("span", {}, text));
     const here = () => {
-      const join = command(`sudo knock join --name ${t.name} ${s.join_link}`);
+      const join = [h("div", { className: "command plain" }, h("code", {}, s.join_link), k.copy(s.join_link)), k.terminal(`sudo knock join --name ${t.name} ${s.join_link}`, "sudo knock service install")];
       ask(`Add ${t.name}: it is here`, steps([["Put knock on it", "Copy the knock program to it. It runs on Linux and macOS."],
-        ["Run this on it", s.sign_in ? "It opens a sign-in page, so that you see whose device it is." : "It shows a code. Leave it on the screen.", join],
+        [`Open knock on it, choose Connect this computer, and call it ${t.name}`, "A window asks for a link. Give it this one, which is not a secret. The device then shows a code.", join],
         s.sign_in ? ["Let it in", `It appears at the top of this page once its owner has signed in. Under Groups and expiry, give it: ${t.groups.join(", ") || "no group"}.`]
           : ["Type the code here", "It proves that this is the device in front of you. " + joins, form("cv-code", (v, b) => run(b, "approve", { code: v.code, groups: t.groups, expires: "" }, (d) => {
             // The code was typed for this drawing, so the device is this one.
             letIn = { id: t.id, name: d.name };
             const other = plan.things.some((x) => x.id !== t.id && x.name === d.name);
             return `${d.name} is in. Its address is ${d.ip}.${d.note ? " " + d.note : ""}${other ? ` It did not call itself ${t.name}, and ${d.name} is something else on the canvas, so ${t.name} stays planned.` : ""}`;
-          }), h("div", { className: "row" }, field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), h("button", { className: "main" }, "Let it in")), problem())],
-        ["Start it", "Once it is in, this connects it.", command("sudo knock up")]]), actions(h("button", { type: "button", onclick: () => realise(t) }, "Back"), cancel("Close")));
+          }), h("div", { className: "row" }, field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), h("button", { className: "main" }, "Let it in")), problem())]]), actions(h("button", { type: "button", onclick: () => realise(t) }, "Back"), cancel("Close")));
       dialog.classList.add("wide");
     };
     const link = () => ask(`Send a link for ${t.name}`, lede("Whoever opens the link on a device adds that device, without you approving it. So send it privately. It works for one device."),
@@ -958,7 +948,7 @@ export function makeCanvas(k) {
         const mine = plan.things.find((x) => x.id === t.id);
         if (mine) { mine.invite = made.id; changed(); }
         next(`The link for ${t.name}`, lede(`It is shown only once and works until ${when(made.until)}. Send it by a private channel.`), h("code", { className: "secret" }, made.link),
-          steps([["On the device", "They install knock, run this and paste the link when asked.", command(`sudo knock join --name ${t.name} -`)], ["Then they start it", null, command("sudo knock up")],
+          steps([["On the device", `They open knock, choose Connect this computer, call it ${t.name}, and paste the link when a window asks for it.`, k.terminal(`sudo knock join --name ${t.name} -`, "sudo knock service install")],
             ["The canvas notices", `${t.name} turns from planned to real here, and the doors that waited for it can be signed.`]]),
           actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
       }, h("p", {}, joins), choose("The link works for", "hours", [["1", "One hour"], ["24", "One day"], ["168", "One week"]], "24"), problem(), actions(h("button", { className: "main" }, "Create link"), h("button", { type: "button", onclick: () => realise(t) }, "Back"))));

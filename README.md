@@ -22,6 +22,12 @@ something to what they may open. Nothing is open unless a door opens it. The lis
 then builds it with you, one step at a time, with the command for each step. The steps below are
 what it walks you through.
 
+**Prefer buttons?** `./bin/knock dashboard` opens a page on your own computer that does everything
+below except starting the server: start a network, connect this computer, add devices, write rules,
+add servers and admins. A secret, such as the claim link, is typed into a window of your own system
+and never into the page. Settings can put a shortcut on your desktop, so the terminal is needed once.
+Each dialog also shows the command that does the same.
+
 1. **Server** (Linux; open TCP and UDP 8443):
 
        sudo ./bin/knock-server --advertise vpn.example.com:8443
@@ -40,6 +46,9 @@ what it walks you through.
        sudo ./bin/knock join -     # paste the invite link
        sudo ./bin/knock up
 
+   `sudo ./bin/knock service install` keeps it running and starts it with the computer; the
+   dashboard's "This computer" page does the same with a button.
+
    No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
 4. **Allow access.** Devices cannot reach each other until a policy says so. Write a file:
@@ -53,7 +62,8 @@ what it walks you through.
        ./bin/knock policy apply access.txt     # shows what changes and asks first
        ./bin/knock explain laptop nas tcp/22   # says which rule allows it
 
-   To allow everything, use `allow * -> *: any`.
+   To allow everything, use `allow * -> *: any`. To shut a door for a while and keep its rule, write
+   `off` in front of the line, or press Turn off in the dashboard.
 
 5. **Use names.** `ssh nas` or `ssh nas.home.internal`, where `home` is the network's name. Names are
    lines in `/etc/hosts`, removed when knock stops. `knock up --no-names` leaves the file alone.
@@ -74,6 +84,9 @@ what it walks you through.
    Its **Canvas** page is the drawing board from above, now showing the real network: drag a device
    into a group, draw a door, add what you plan next. Anything that changes the network is shown
    first and signed with your key; a plan is only a drawing until then.
+   On the Access page, **Rewind** replays every signed change and shows who could open what after
+   each, also for doors that have been shut since. When someone leaves, removing one of their devices
+   offers to remove every device they signed in with.
 
 8. **Let people sign in** when they add a device, so you see whose it is:
 

@@ -14,6 +14,11 @@ import (
 // replaces the previous policy completely.
 type Policy struct {
 	Rules []Rule `json:"rules"`
+	// Off are rules that are kept and allow nothing, so that an admin can
+	// shut a door without forgetting how it was opened. Nothing but the
+	// rules text reads them. A device from before they existed stops at a
+	// policy that has any, as it does at everything it does not know.
+	Off []Rule `json:"off,omitempty"`
 	// Checks say what the rules must and must not allow. An admin's program
 	// refuses to sign a change that breaks one. Devices carry them and do not
 	// enforce them: they enforce the rules.
@@ -194,7 +199,7 @@ func (p *Policy) Check() error {
 	} else if len(b) > maxPolicy {
 		return fmt.Errorf("policy is too large: %d KB, the limit is %d KB", len(b)>>10, maxPolicy>>10)
 	}
-	if len(p.Rules) > maxRules {
+	if len(p.Rules)+len(p.Off) > maxRules {
 		return fmt.Errorf("policy has more than %d rules", maxRules)
 	}
 	plain := func(note string) bool {
@@ -227,7 +232,7 @@ func (p *Policy) Check() error {
 			return fmt.Errorf("requirement %d has an invalid note; use up to %d bytes of plain text", i+1, maxNoteSize)
 		}
 	}
-	for i, r := range p.Rules {
+	for i, r := range slices.Concat(p.Rules, p.Off) {
 		for _, n := range []int{len(r.From), len(r.To), len(r.Allow)} {
 			if n < 1 || n > maxPerRule {
 				return fmt.Errorf("rule %d needs 1 to %d sources, destinations and services", i+1, maxPerRule)
