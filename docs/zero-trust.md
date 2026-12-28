@@ -22,7 +22,7 @@ and where it stops.
 | **4. A policy decides, and looks at who asks, what for, and in what state.** | Signed rules name devices and groups; a device's owner is known when people sign in; a requirement asks for a system and a version; a rule or a device can have a last day. Rules do not look at the time of day, the place or a risk score. | Partly |
 | **5. The state of every device is watched.** | Each device says which system and which knock it runs, and signs that. The Devices page shows it, and a `require` line makes the others refuse a device that falls short. This is the device's own word: no disk encryption or malware check, and no proof from hardware. | Partly |
 | **6. Who you are and what you may do is checked strictly before access, and again later.** | WireGuard checks a device's key on every packet. Each device enforces the rules itself. An expired device is refused by the others' own clocks, and a removed device as soon as they hear of it. People sign in once, when a device is added: there is no second factor and no signing in again. | Partly |
-| **7. What happens is collected and used.** | Every change is a signed entry that every device keeps, so the history cannot be edited. Rewind shows who could open what after any change. A device can send changes, refused connections and alarms to a log system. Connections that were allowed are not recorded. | Mostly |
+| **7. What happens is collected and used.** | Every change is a signed entry that every device keeps, so the history cannot be edited. Rewind shows who could open what after any change. A device can send changes, refused connections and alarms to a log system, and its workflows can tell people and prepare a change for an admin to sign. Connections that were allowed are not recorded. | Mostly |
 
 ## One step further: the server is not trusted
 
@@ -116,6 +116,11 @@ Each step has the command; the dashboard and the canvas do the same with buttons
    at Rewind when you need to know who could open what on a given day.
 
        sudo knock logs add elastic --url https://es.example:9200
+
+   And let it tell you. Under Workflows in the dashboard, build "when a device knocks where it
+   may not, tell the team chat and prepare its quarantine". A workflow never changes the network:
+   it prepares, and an admin signs. That keeps the first rule of zero trust for automation too:
+   nothing acts on trust, not even your own scripts.
 
 10. **Remove what is no longer needed.** `knock revoke <name>` removes a device for good, and
     removing a person in the dashboard removes every device they signed in with.

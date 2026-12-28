@@ -10,12 +10,14 @@ import (
 // Event is one entry of the log in words. Every event was verified with its
 // signature, so a server cannot invent, change or reorder one.
 type Event struct {
-	Seq   int
-	Time  time.Time
-	Hash  Hash
-	Kind  string // the entry's type, such as "device" or "policy"
-	About string // the device, invite, network, admin or server it concerns, if any
-	Text  string
+	Seq  int
+	Time time.Time
+	Hash Hash
+	Kind string // the entry's type, such as "device" or "policy"
+	// Applied is, for an approval, the type of the change it made.
+	Applied string
+	About   string // the device, invite, network, admin or server it concerns, if any
+	Text    string
 	// By names who signed: an admin, by the name it had then, or the invite
 	// that a device used.
 	By string
@@ -90,7 +92,7 @@ func History(id Hash, entries []Signed) ([]Event, error) {
 		case p.Approve != nil:
 			ev.Kind, ev.Text = "approve", "Approved "+waiting(*p.Approve)
 			if w, ok := l.pending[*p.Approve]; ok {
-				_, ev.About, _ = l.describe(&w.change)
+				ev.Applied, ev.About, _ = l.describe(&w.change)
 			}
 		case p.Reject != nil:
 			ev.Kind, ev.Text = "reject", "Rejected "+waiting(*p.Reject)

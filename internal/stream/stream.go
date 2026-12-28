@@ -61,6 +61,8 @@ type Event struct {
 	Hash  string `json:"hash,omitempty"`
 	By    string `json:"by,omitempty"`
 	About string `json:"about,omitempty"`
+	// Applied is, where a second admin approved a change, what that change is.
+	Applied string `json:"applied,omitempty"`
 
 	// Of refused traffic and of devices that come and go.
 	Peer    string `json:"peer,omitempty"`
@@ -121,8 +123,10 @@ var DestKinds = []struct{ Kind, Name, Needs string }{
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
-// local reports whether a host is this computer or on a network of its own,
+// Local reports whether a host is this computer or on a network of its own,
 // where sending without encryption gives nothing away to the internet.
+func Local(host string) bool { return local(host) }
+
 func local(host string) bool {
 	if host == "localhost" {
 		return true
@@ -276,6 +280,10 @@ func Load(dir string) (Config, error) {
 
 // Save writes the destinations so that a crash leaves the old or the new file.
 func (c Config) Save(dir string) error { return save(dir, File, c) }
+
+// SaveFile writes v as JSON to a file in dir that only the device's own user
+// can read, so that a crash leaves the old or the new file.
+func SaveFile(dir, name string, v any) error { return save(dir, name, v) }
 
 func save(dir, name string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")

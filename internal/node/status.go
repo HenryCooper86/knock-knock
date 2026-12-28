@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"knock-knock/internal/filter"
+	"knock-knock/internal/flow"
 	"knock-knock/internal/policy"
 	"knock-knock/internal/stream"
 )
@@ -48,6 +49,15 @@ type Status struct {
 	// StreamProblem why none is in use although some were set up.
 	Streams       []stream.Status `json:"streams,omitempty"`
 	StreamProblem string          `json:"stream_problem,omitempty"`
+	// Workflows says what this device's workflows are and how each is doing,
+	// Channels where they tell (without addresses or passwords), Prepared
+	// the changes they left for an admin to sign, and WorkflowProblem why
+	// they are not in use although some were set up.
+	Workflows       []flow.Flow   `json:"workflows,omitempty"`
+	WorkflowStatus  []flow.Status `json:"workflow_status,omitempty"`
+	Channels        []flow.Place  `json:"channels,omitempty"`
+	Prepared        []flow.Draft  `json:"prepared,omitempty"`
+	WorkflowProblem string        `json:"workflow_problem,omitempty"`
 }
 
 // RouteStatus describes a route this device may use or serves.
@@ -101,6 +111,7 @@ func (a *Agent) Status() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	a.flows.Refresh()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
@@ -145,6 +156,7 @@ func (a *Agent) Status() (Status, error) {
 	}
 	s.DNSProblem = a.dnsProblem
 	s.Streams, s.StreamProblem = a.streams.Status(), a.streams.Problem()
+	s.Workflows, s.WorkflowStatus, s.Channels, s.Prepared, s.WorkflowProblem = a.flows.Flows(), a.flows.Status(), a.flows.Places(), a.flows.Drafts(), a.flows.Problem()
 	slices.SortFunc(s.Peers, func(x, y PeerStatus) int { return x.IP.Compare(y.IP) })
 	return s, nil
 }

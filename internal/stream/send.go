@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +37,9 @@ var datadogHost = func(site string) string { return "https://http-intake.logs." 
 // Rejected is the error for events that a destination refuses for good:
 // sending the same again cannot help.
 type Rejected struct{ error }
+
+// Reject makes the error for something a destination refuses for good.
+func Reject(why string) error { return Rejected{errors.New(why)} }
 
 // Send delivers events to one destination, all or none as far as the
 // destination tells. What went wrong is said without the destination's keys,
@@ -102,7 +106,10 @@ func post(ctx context.Context, to, contentType string, body []byte, header map[s
 	defer res.Body.Close()
 	out, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode/100 != 2 {
-		said := strings.Join(strings.Fields(string(out)), " ")
+		// The other side may repeat what it was sent. A key or the secret
+		// part of an address is taken out before the answer is cut short,
+		// so that no half of one is left.
+		said := Hide(strings.Join(strings.Fields(string(out)), " "), carried(req)...)
 		if len(said) > 200 {
 			said = said[:200] + "…"
 		}
@@ -115,6 +122,65 @@ func post(ctx context.Context, to, contentType string, body []byte, header map[s
 		return out, err
 	}
 	return out, nil
+}
+
+// carried lists what a request holds that an answer must not repeat: the
+// values of its headers, and the path and question of its address, which is
+// where a chat's webhook keeps its key.
+func carried(req *http.Request) []string {
+	var out []string
+	for k, v := range req.Header {
+		if k == "Content-Type" || k == "User-Agent" {
+			continue
+		}
+		for _, v := range v {
+			out = append(out, v)
+			if _, rest, ok := strings.Cut(v, " "); ok {
+				out = append(out, rest)
+			}
+			if _, sum, ok := strings.Cut(v, "="); ok {
+				out = append(out, sum)
+			}
+		}
+	}
+	out = append(out, req.URL.RequestURI(), req.URL.EscapedPath(), req.URL.Path, req.URL.RawQuery)
+	for _, part := range strings.FieldsFunc(req.URL.Path+"&"+req.URL.RawQuery, func(r rune) bool { return r == '/' || r == '&' || r == '=' }) {
+		if len(part) >= 8 {
+			out = append(out, part)
+		}
+	}
+	if u := req.URL.User; u != nil {
+		pw, _ := u.Password()
+		out = append(out, u.Username(), pw)
+	}
+	return out
+}
+
+// Hide takes secrets out of a text, the longest first, and what is left of
+// control characters. A secret of fewer than four characters is too short to
+// tell from ordinary text.
+func Hide(text string, secrets ...string) string {
+	secrets = slices.Clone(secrets)
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		if len(secret) >= 4 {
+			text = strings.ReplaceAll(text, secret, "…")
+		}
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+// PostJSON sends one JSON document to an address, as the destinations here
+// do: with knock's name, a time limit, and an answer that is read as an
+// error unless it says the document was taken.
+func PostJSON(ctx context.Context, to string, body []byte, header map[string]string) error {
+	_, err := post(ctx, to, "application/json", body, header)
+	return err
 }
 
 // Datadog takes an array of logs. It rejects a log whose own time is more

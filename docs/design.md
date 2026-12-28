@@ -790,8 +790,104 @@ a scan of a thousand ports is reported as about a hundred refusals.
 
 Not done: the formats were tested against local stand-ins that check what each service's
 documentation asks for, not against Datadog, Elasticsearch or Wazuh themselves. No ready-made
-Wazuh decoder or rules, no Datadog pipeline, no Elasticsearch index template. No Slack message
-format. An admin's computer does not send "a device waits to be let in"; a device does not know.
+Wazuh decoder or rules, no Datadog pipeline, no Elasticsearch index template. Messages for
+people, to a chat or a mailbox, are what workflows send (next section). An admin's computer does
+not send "a device waits to be let in"; a device does not know.
+
+## Workflows
+
+A workflow says: when this happens, and only if, do these. It is built in the dashboard under
+Workflows by dragging blocks into three places, When, Only if and Then; `knock workflows` does
+the same from a file.
+
+**A workflow cannot change the network.** It can do two things. It can tell: send a message to
+a chat, a web address or a mailbox. And it can prepare: leave a change for one device (remove it,
+let it stay longer, put it in a group or take it out of one) as a note for an admin. The note
+changes nothing. An admin opens it in the dashboard, sees why it was prepared and what it would
+change, and signs it with the admin key as any other change, or dismisses it. A workflow holds no
+admin key and none is ever given to one, so the rule that only an admin's signature changes the
+network holds with workflows as it did without. Under the two-person rule a prepared change that
+one admin signs still waits for a second.
+
+**A device runs them, not the server.** Like log destinations, workflows belong to a device that
+runs `knock up`. They act on the same events: changes after this device verified them, what its
+own filter refused, alarms, and devices coming and going, plus one a clock makes ("a device
+expires within N days"). A server that was taken over cannot start a workflow, stop one, alter a
+message or learn where messages go. It can withhold a change from the device, which delays the
+workflow as it delays everything else; the alarm for that is itself something a workflow can
+start on.
+
+What starts one:
+
+| When | It is |
+|---|---|
+| A device is added, or removed | the signed change |
+| A device expires soon | a number of days before its end date; once for each device and date |
+| Rules, groups or networks change | a change to the rules, a device's groups or a network behind a device |
+| Who runs the network changes | admins, the two-person rule, how people sign in, the list of servers |
+| A change waits for a second admin | a proposal under the two-person rule |
+| Anything is signed | every change |
+| This device refuses a connection | inbound traffic that no rule allows |
+| The server may be hiding or forging | the alarms of the previous section, without the all-clear ones |
+| A device connects, or stops answering | as this device sees it |
+
+Conditions narrow it: the device's name, one of its groups, who signed, or words in the text,
+each as "is" or "is not". All must hold. Conditions about a device, and prepared changes, need a
+start that names a device; the builder and the command refuse the others before anything is
+saved. "At most once every N minutes" holds back repeats: what happens sooner is counted and
+shown, not acted on, except a device about to expire, which is told when the pause is over. A
+workflow acts on what happens after it was made or switched on again, never on the history: the
+device notes the place in the log where it first saw the workflow, and looks at nothing before
+it. Under the two-person rule a change counts as what it is when the second admin approves it,
+so "a device is removed" starts on the approval and not on the proposal.
+
+Channels are named, and a workflow names a channel. The channel holds what is secret: a chat's
+incoming-webhook address (Slack's format, which Mattermost and Rocket.Chat also take), a web
+address with an optional token for `Authorization` and an optional shared secret for
+`X-Knock-Signature: sha256=<HMAC of the body>`, or a mail server with an account. Mail goes over
+SMTP with STARTTLS or over implicit TLS, and is refused without encryption to any server that is
+not on this computer or a private network, unless the channel says `--plain`. The same holds for
+web addresses. A web address gets `{"source":"knock","flow":…,"text":…,"event":{…}}`. A message
+says what happened in knock's words, or in the workflow's own with `{device}`, `{by}`,
+`{network}`, `{time}` and `{text}` filled in. In a chat and in a mail it ends with which device
+says so and which workflow; a web address gets those as fields. In a chat, what comes from an
+event is written so that it cannot become a link or a call to everybody: some of it, such as
+what a server answered, was written by another computer. The workflow's own words are sent as
+they are.
+
+Secrets are handled as for log destinations. `workflows.json` in the device's directory holds
+them and only root reads it. On the command line an address or password is typed without being
+shown, never given as an argument. In the dashboard it is typed into a window of the system and
+passed to the administrator's side in a file that only the user reads and that is deleted at
+once. The page gets a channel's name, its kind, and where it leads without the secret part (for
+a chat only the host), and sends workflows that name channels. Saving, switching one off,
+trying one and removing one go through the administrator's password window, since these are
+settings of the computer; what the page sends is checked before that window opens, so nobody is
+asked for a password for something that would be refused. A test message is sent before a
+channel is saved, and Try runs one workflow once with a made-up event: its message says that it
+is a test, and it prepares nothing.
+
+Delivery: each channel is sent to on its own, so one that does not answer holds up only its own
+messages. When a channel does not answer, everything that waits for it is tried again together
+after a growing pause, up to six times, and then given up and shown as such; a message that a
+channel refuses for good is given up at once. If more than 500 messages wait, the oldest go, an
+alarm last, and the count is shown. What went wrong is said without the channel's address, key
+or password, also when the other side repeats one in its answer. What was looked at is written
+down before anything is sent, so a device that is stopped while sending does not act on the same
+change again; messages that wait are kept in memory and lost on a restart. Counts, what was
+already told about an expiry, and prepared changes are saved. A prepared change is not prepared
+twice, and goes by itself when the change was made by anyone, when its device has left, or after
+30 days; a device that has expired is still there, and its renewal waits. Dismissing hides a
+prepared change on this computer. If its reason comes back a day or more later, it is prepared
+again as a new one. A device that is removed tells so before it stops.
+
+Not done: tested against local stand-ins for a chat, a web address and a mail server, not
+against Slack or a real mail provider. No Microsoft Teams or Telegram format. No "a device
+waits to be let in" (the waiting list is the server's word, which nothing here acts on). No
+schedule other than expiry, no step that waits, no branching. A workflow sees what its own
+device sees: refusals and connections of other devices need a workflow there. No assistant that
+writes workflows from a sentence; whatever one would write would be these same blocks, checked
+and saved the same way.
 
 ## Windows
 

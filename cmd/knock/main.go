@@ -118,6 +118,17 @@ Events, sent by this device to a log system (it sends only what it verified or s
   knock logs                                 list them, and how the sending goes
   sudo knock logs test <name>
   sudo knock logs remove <name>
+
+Workflows, run by this device: when something happens, tell somebody and prepare a change
+(a workflow cannot change the network; an admin signs what it prepared, or does not):
+  sudo knock workflows channel add slack     the webhook's address is asked for and not shown
+  sudo knock workflows channel add web [--auth] [--sign]
+  sudo knock workflows channel add email --server smtp://mail.example.com:587 --from A --to B [--user U]
+  sudo knock workflows channel test|remove <name>
+  knock workflows                            list channels, workflows and what they prepared
+  knock workflows show                       the workflows as JSON; the dashboard builds them by hand
+  sudo knock workflows set --file F          replace them with those in a file
+  sudo knock workflows test|remove <name>
   knock doctor [device]                      say what keeps this device from the others, or from one
                                              of them, and what to do about it
 `
@@ -134,7 +145,7 @@ var commands = map[string]command{
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
-	"logs": {-1, logsCommand},
+	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }
 
 func main() {

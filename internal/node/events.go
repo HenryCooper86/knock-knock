@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"knock-knock/internal/flow"
 	"knock-knock/internal/stream"
 	"knock-knock/internal/trust"
 )
@@ -37,9 +38,28 @@ func (a *Agent) Changes(from, max int) ([]stream.Event, int, error) {
 		// keeps what each device says: two devices that were shown different
 		// histories then show as two hashes for one number.
 		out = append(out, stream.Event{ID: "chg-" + hash[:min(len(hash), 24)] + "-" + a.self.Name, Time: e.Time, Kind: stream.Change, Action: e.Kind, Severity: "info",
-			Text: e.Text, Network: network, Reporter: a.self.Name, Seq: &seq, Hash: hash, By: e.By, About: e.About})
+			Text: e.Text, Network: network, Reporter: a.self.Name, Seq: &seq, Hash: hash, By: e.By, About: e.About, Applied: e.Applied})
 	}
 	return out, n, nil
+}
+
+// Members lists the devices of the network this device verified, for its
+// workflows. One that has expired is still listed: it can be renewed.
+func (a *Agent) Members() []flow.Member {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []flow.Member
+	for _, d := range a.log.Devices() {
+		out = append(out, flow.Member{Name: d.Name, Groups: d.Groups, Expires: d.Expires, Guest: d.Guest != nil})
+	}
+	return out
+}
+
+// Here names the network and this device.
+func (a *Agent) Here() (network, device string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.log.Name(), a.self.Name
 }
 
 // How long something must last before it is worth an alarm. A server that is
@@ -183,7 +203,7 @@ func (w *watcher) observe(s Status, now time.Time) []stream.Event {
 func (a *Agent) watchLoop(ctx context.Context) error {
 	var w watcher
 	for sleep(ctx, watchEvery) {
-		if len(a.streams.Status()) == 0 {
+		if len(a.streams.Status()) == 0 && !a.flows.Active() {
 			w = watcher{} // nobody listens; start again when somebody does
 			continue
 		}
@@ -191,7 +211,9 @@ func (a *Agent) watchLoop(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		a.streams.Add(w.observe(s, time.Now())...)
+		events := w.observe(s, time.Now())
+		a.streams.Add(events...)
+		a.flows.Add(events...)
 	}
 	return nil
 }
