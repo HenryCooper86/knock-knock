@@ -565,7 +565,9 @@ func TestRunEndsWhenInterfaceDies(t *testing.T) {
 }
 
 func TestBusyPortFallsBack(t *testing.T) {
-	pc, err := net.ListenPacket("udp", ":0")
+	// Held the way another program holds it. Windows lets a socket for
+	// both kinds of address share its port with one for each kind.
+	pc, err := net.ListenPacket("udp4", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}

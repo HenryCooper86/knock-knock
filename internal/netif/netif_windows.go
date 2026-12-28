@@ -18,6 +18,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
 	"knock-knock/internal/pwsh"
+	"knock-knock/internal/winacl"
 )
 
 // DefaultName is the name of the network adapter, as Windows shows it.
@@ -114,7 +115,8 @@ Get-NetFirewallRule -Group 'knock-knock' -ErrorAction SilentlyContinue | Remove-
 New-NetFirewallRule -DisplayName 'knock-knock: what the signed rules allow' -Group 'knock-knock' -Direction Inbound -Action Allow -Profile Any -InterfaceAlias ` + quote(name) + ` | Out-Null
 New-NetFirewallRule -DisplayName 'knock-knock: connections from other devices' -Group 'knock-knock' -Direction Inbound -Action Allow -Profile Any -Protocol UDP -Program $env:KNOCK_PROGRAM | Out-Null
 `
-	if _, err := pwsh.Run(context.Background(), script, "KNOCK_PROGRAM="+self); err != nil {
+	// The firewall knows a program by its path written out in full.
+	if _, err := pwsh.Run(context.Background(), script, "KNOCK_PROGRAM="+winacl.Long(self)); err != nil {
 		return fmt.Errorf("letting the Windows firewall accept what the rules allow on %s: %w", name, err)
 	}
 	return nil

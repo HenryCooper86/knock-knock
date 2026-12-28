@@ -85,9 +85,9 @@ func MkdirPrivate(dir string) error {
 	return Ours(dir)
 }
 
-// long writes a path out in full. Windows also knows folders by a short
+// Long writes a path out in full. Windows also knows folders by a short
 // name, such as RUNNER~1, and two ways of writing one path do not compare.
-func long(path string) string {
+func Long(path string) string {
 	from, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return path
@@ -255,7 +255,7 @@ func atHome(path string) bool {
 	if err != nil || home == "" {
 		return false
 	}
-	rel, err := filepath.Rel(long(home), long(path))
+	rel, err := filepath.Rel(Long(home), Long(path))
 	return err == nil && filepath.IsLocal(rel)
 }
 

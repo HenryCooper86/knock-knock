@@ -3,6 +3,7 @@ package pwsh
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRun(t *testing.T) {
@@ -19,6 +20,25 @@ func TestRun(t *testing.T) {
 	}
 	if _, err := Run(t.Context(), `Get-Item 'C:\no\such\file'`); err == nil {
 		t.Fatal("a command that failed did not stop the script")
+	}
+}
+
+// A script finds its modules in the folder of Windows and nowhere else, and
+// starts quickly all the same.
+func TestEnvironment(t *testing.T) {
+	t.Setenv("PSModulePath", `C:\Users\Public\Modules`)
+	t.Setenv("COR_PROFILER", "{00000000-0000-0000-0000-000000000000}")
+	start := time.Now()
+	got, err := Run(t.Context(), `Write-Output ($env:PSModulePath + '|' + $env:COR_PROFILER + '|' + (Get-Command Get-NetFirewallRule).Module.ModuleBase)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := strings.Split(got, "|")
+	if len(part) != 3 || strings.Contains(strings.ToLower(part[0]), "public") || part[1] != "" || !strings.HasPrefix(strings.ToLower(part[2]), strings.ToLower(System32())) {
+		t.Errorf("a script starts with %q", got)
+	}
+	if took := time.Since(start); took > 15*time.Second {
+		t.Errorf("a script took %s to start", took.Round(time.Second))
 	}
 }
 

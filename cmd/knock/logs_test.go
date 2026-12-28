@@ -234,9 +234,10 @@ func TestLogsFromTheDashboard(t *testing.T) {
 	}
 	idle()
 	asked = answer(t)
-	n.must("logs-add", m{"kind": "file", "url": "/var/log/knock-events.json", "send": []string{"change", "refused", "alarm", "device"}}, nil)
+	events := filepath.Join(os.TempDir(), "knock-events.json") // a whole path on any system
+	n.must("logs-add", m{"kind": "file", "url": events, "send": []string{"change", "refused", "alarm", "device"}}, nil)
 	c = <-ran
-	if len(*asked) != 0 || !slices.Equal(c.args, []string{"logs", "add", "file", "--name=file", "--page", "--url=/var/log/knock-events.json"}) {
+	if len(*asked) != 0 || !slices.Equal(c.args, []string{"logs", "add", "file", "--name=file", "--page", "--url=" + events}) {
 		t.Fatalf("asked %d times, ran %v", len(*asked), c.args)
 	}
 	idle()

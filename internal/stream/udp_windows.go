@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// examplePath is what the whole path of a file looks like here.
+const examplePath = `C:\ProgramData\knock-events.json`
+
 // replace renames over a file. Windows refuses while another program has the
 // file open, which the running device does for a moment, so it tries a while.
 func replace(from, to string) error {

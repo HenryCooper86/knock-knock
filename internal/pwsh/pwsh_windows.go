@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,9 @@ func System32() string {
 // An error stops the script, and its message goes to standard error.
 func Command(ctx context.Context, script string) *exec.Cmd {
 	exe := filepath.Join(System32(), "WindowsPowerShell", "v1.0", "powershell.exe")
-	script = "$ErrorActionPreference = 'Stop'\ntry {\n" + script + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n"
+	// Progress is switched off: PowerShell would write it to standard
+	// error, in a form that is not meant for reading.
+	script = "$ProgressPreference = 'SilentlyContinue'\n$ErrorActionPreference = 'Stop'\ntry {\n" + script + "\n} catch { [Console]::Error.WriteLine('knock: ' + $_.Exception.Message); exit 1 }\n"
 	cmd := exec.CommandContext(ctx, exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", encode(script))
 	cmd.Env = environment()
 	// Without this a console window flashes up when this program has none.
@@ -44,27 +47,32 @@ func Command(ctx context.Context, script string) *exec.Cmd {
 	return cmd
 }
 
-// kept are the settings of Windows itself that a script may need. Everything
-// else in the environment stays behind: the user wrote it, a script may run
-// as an administrator, and some settings make PowerShell load code.
-var kept = []string{"SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME",
-	"USERDOMAIN", "APPDATA", "LOCALAPPDATA", "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "ProgramFiles", "ProgramFiles(x86)",
-	"ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "COMPUTERNAME", "HOMEDRIVE",
-	"HOMEPATH", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION"}
+// loaders start the names of settings that make the machinery under
+// PowerShell load code of somebody's choosing.
+var loaders = []string{"COR_", "COMPLUS_", "CORECLR_", "DOTNET_"}
 
-// environment is what a script starts with: Windows' own settings, and
-// programs and PowerShell modules from the folders of Windows only.
+// environment is what a script starts with: this program's own, except that
+// PowerShell finds its modules in the folder of Windows only, and nothing
+// tells it to load other code. The user wrote the environment, and a script
+// may run as an administrator.
+//
+// More than that is not taken out: without the rest, PowerShell takes most
+// of half a minute to start.
 func environment() []string {
-	sys := System32()
-	shell := filepath.Join(sys, "WindowsPowerShell", "v1.0")
-	env := []string{
-		"Path=" + sys + ";" + filepath.Join(sys, "Wbem") + ";" + shell,
-		"PSModulePath=" + filepath.Join(shell, "Modules"),
-	}
-	for _, name := range kept {
-		if v, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+v)
+	env := []string{"PSModulePath=" + filepath.Join(System32(), "WindowsPowerShell", "v1.0", "Modules")}
+next:
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		name = strings.ToUpper(name)
+		if name == "PSMODULEPATH" {
+			continue
 		}
+		for _, l := range loaders {
+			if strings.HasPrefix(name, l) {
+				continue next
+			}
+		}
+		env = append(env, kv)
 	}
 	return env
 }
@@ -77,14 +85,21 @@ func Run(ctx context.Context, script string, env ...string) (string, error) {
 	var out, msg bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &msg
 	if err := cmd.Run(); err != nil {
+		// The script's own line says why. Without one, PowerShell itself
+		// failed, and all it said is worth keeping.
 		text := strings.TrimSpace(msg.String())
-		if i := strings.IndexAny(text, "\r\n"); i > 0 {
-			text = text[:i]
+		for line := range strings.Lines(text) {
+			if why, ok := strings.CutPrefix(strings.TrimSpace(line), "knock: "); ok {
+				return "", errors.New(why)
+			}
 		}
 		if text == "" {
 			return "", err
 		}
-		return "", errors.New(text)
+		if len(text) > 600 {
+			text = text[:600]
+		}
+		return "", fmt.Errorf("%w: %s", err, text)
 	}
 	return strings.TrimSpace(out.String()), nil
 }

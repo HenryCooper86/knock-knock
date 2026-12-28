@@ -12,6 +12,9 @@ import (
 	"syscall"
 )
 
+// here writes what knock says the way it is typed on this system.
+func here(text string) string { return text }
+
 // sudo goes before a command that needs the administrator.
 const sudo = "sudo "
 

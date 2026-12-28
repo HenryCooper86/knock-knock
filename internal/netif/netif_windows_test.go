@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"knock-knock/internal/winacl"
 )
 
 // This makes a real network adapter and changes the firewall and the DNS
@@ -55,7 +57,7 @@ func TestRealAdapter(t *testing.T) {
 	}
 
 	self, _ := os.Executable()
-	if got, err := powershell(`Get-NetFirewallRule -Group 'knock-knock' | Get-NetFirewallApplicationFilter | Where-Object { $_.Program -ne 'Any' } | ForEach-Object { $_.Program }`); err != nil || !strings.EqualFold(strings.TrimSpace(got), self) {
+	if got, err := powershell(`Get-NetFirewallRule -Group 'knock-knock' | Get-NetFirewallApplicationFilter | Where-Object { $_.Program -ne 'Any' } | ForEach-Object { $_.Program }`); err != nil || !strings.EqualFold(strings.TrimSpace(got), winacl.Long(self)) {
 		t.Errorf("the firewall lets UDP reach %q, want %q (%v)", got, self, err)
 	}
 	if len(Resolvers()) == 0 {

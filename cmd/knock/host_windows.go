@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,6 +15,10 @@ import (
 	"knock-knock/internal/pwsh"
 	"knock-knock/internal/winacl"
 )
+
+// here writes what knock says the way it is typed on this system: Windows
+// has no sudo, and a terminal that was opened as administrator instead.
+func here(text string) string { return strings.ReplaceAll(text, "sudo knock", "knock") }
 
 // sudo goes before a command that needs the administrator. Windows has no
 // such word: the terminal itself is opened as administrator.
