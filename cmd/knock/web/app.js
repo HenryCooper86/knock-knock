@@ -362,34 +362,98 @@ function status(d) {
 }
 const dot = (d) => { const s = status(d); return h("span", { className: "state " + s.look }, s.text, s.seen && [", ", ago(s.seen)]); };
 
-// The map puts devices on a ring and draws a line for each open door. Lines
-// between two devices that can open each other have no arrow.
+// Which picture a device gets is a guess from its name, and failing that from
+// the system it runs. A wrong guess costs nothing: it is only a picture.
+const PICTURES = [["devices", /laptop|book/], ["phone", /phone|pixel|mobile/], ["tablet", /tablet|ipad/], ["tv", /tv|media|kodi|plex|cast/], ["storage", /nas|storage|backup|disk/], ["printer", /print/],
+  ["router", /gw|gateway|router|exit|relay/], ["computer", /desktop|workstation|imac|tower|\bpc\b/], ["servers", /server|srv|db|sql|web|api|pi\b|node|host|vps|vm\b/]];
+const pictureOf = (d) => PICTURES.find(([, re]) => re.test(d.name.toLowerCase()))?.[0] ?? { ios: "phone", android: "phone", linux: "servers" }[d.system] ?? "devices";
+const zoneName = (d) => (d.groups?.length ? "@" + d.groups[0] : d.guest ? "guests" : "no group");
+
+// The card that says who a device is, where a pointer rests on it.
+function deviceCard(d, world = state) {
+  const out = (world.access ?? []).filter((a) => a.from === d.name), into = (world.access ?? []).filter((a) => a.to === d.name);
+  const few = (list, key) => (list.length ? h("span", { className: "chips" }, list.slice(0, 4).map((a) => h("span", { className: "chip" }, a[key])), list.length > 4 && h("span", { className: "quiet" }, `and ${list.length - 4} more`)) : h("span", { className: "quiet" }, "nothing"));
+  const row = (k, v) => v && h("div", {}, h("dt", {}, k), h("dd", {}, v));
+  const s = world === state ? status(d) : null, path = world === state && setup.pathTo(d.name);
+  return h("div", { className: "who" }, h("p", { className: "whose" }, icon(pictureOf(d)), h("strong", {}, d.name), h("span", { className: "num" }, d.ip)),
+    h("dl", {}, s && row("Status", h("span", { className: "state " + s.look }, s.text)), world === state && row("Owner", d.owner ?? (d.guest ? "A guest from outside" : "Nobody signed in")),
+      row("Groups", d.groups?.length ? showGroups(d.groups) : "none"), d.guest ? row("May open", d.guest) : row("Can open", few(out, "to")), !d.guest && row("Opened by", few(into, "from")), path && row("From here", path)));
+}
+
+// The map is a network diagram. Devices stand in dashed frames, one for each
+// group, along the top and the bottom. Between them are the arrows, one for
+// each open door, and the server in its cloud, with dotted lines for the way
+// every device reaches it. A pair that can open each other shares one line
+// with no arrow.
 let lit; // the device whose doors are highlighted
 // map draws world: the network as it is, or as it was. then says what is new in
 // a picture of the past, and such a picture answers no clicks, because why a
 // door is open and what a device runs are known only for today.
 function map(tall = 480, world = state, then = null) {
-  const W = 760, cx = W / 2, cy = tall / 2, rx = W / 2 - 230, ry = tall / 2 - 92;
-  const ds = world.devices, pos = new Map();
+  const narrow = matchMedia("(max-width: 700px)").matches;
+  const W = narrow ? 430 : 820, PITCH = narrow ? 82 : 84, ROW = 76, x0 = narrow ? 8 : 176, x1 = W - 8;
+  const now = new Map(world.devices.map((d) => [d.name, d])), today = new Map(state.devices.map((d) => [d.name, d]));
   // In a picture of the past a device stands where it stands today, so that
-  // nothing but the doors moves while the clock runs. One that has left since
-  // takes a place after the others.
-  const ring = then ? [...new Set([...state.devices.map((d) => d.name), ...then.ever])] : ds.map((d) => d.name);
-  ds.forEach((d) => {
-    const a = (ring.indexOf(d.name) / ring.length) * 2 * Math.PI - Math.PI / 2;
-    pos.set(d.name, { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), a, d });
-  });
-  // Networks sit just outside the ring, fanned out around the device they are behind.
+  // nothing but the arrows moves while the clock runs. One that has left since
+  // keeps the place it had when it was last seen.
+  const names = then ? [...new Set([...state.devices.map((d) => d.name), ...then.ever])] : world.devices.map((d) => d.name);
+  const zoneOf = (name) => (now.has(name) ? zoneName(now.get(name)) : today.has(name) ? zoneName(today.get(name)) : then?.where.get(name) ?? "no group");
+  // A network behind a device stands next to it, in the same frame.
   const behind = {};
-  for (const r of world.routes) (behind[r.via] ??= []).push(r);
-  for (const [via, list] of Object.entries(behind)) {
-    const p = pos.get(via);
-    if (!p) continue;
-    list.forEach((r, k) => {
-      const a = p.a + (k - (list.length - 1) / 2) * Math.max(0.34, 0.5 - ds.length * 0.01);
-      pos.set(r.name, { x: cx + (rx + 84) * Math.cos(a), y: cy + (ry + 44) * Math.sin(a), a, r });
-    });
+  for (const r of then ? [...world.routes, ...state.routes.filter((r) => !world.routes.some((x) => x.name === r.name))] : world.routes) (behind[r.via] ??= []).push(r);
+  const zones = new Map();
+  for (const name of names) {
+    const z = zoneOf(name);
+    if (!zones.has(z)) zones.set(z, []);
+    zones.get(z).push({ name, d: now.get(name) }, ...(behind[name] ?? []).map((r) => ({ name: r.name, r: world.routes.find((x) => x.name === r.name), via: name })));
   }
+  const order = [...zones].sort(([a], [b]) => (a[0] !== "@") - (b[0] !== "@")).map(([label, tiles]) => ({ label, tiles }));
+  // The frames are split over the top and the bottom so that each side holds
+  // about half: the largest first, each to the side that holds less so far.
+  const sides = [[], []], held = [0, 0];
+  for (const z of [...order].sort((a, b) => b.tiles.length - a.tiles.length)) { const to = held[1] < held[0] ? 1 : 0; sides[to].push(z); held[to] += z.tiles.length; }
+  // Frames stand side by side. Those that do not fit start another line, further from the middle.
+  const most = Math.max(1, Math.floor((x1 - x0 - 14) / PITCH));
+  const bands = sides.map((side) => order.filter((z) => side.includes(z))).map((list) => {
+    const lines = [];
+    for (const z of list) {
+      const cols = Math.min(z.tiles.length, most), box = { z, cols, rows: Math.ceil(z.tiles.length / cols), w: cols * PITCH + 14 };
+      const last = lines.at(-1);
+      if (last && last.width + 14 + box.w <= x1 - x0) { last.boxes.push(box); last.width += 14 + box.w; last.rows = Math.max(last.rows, box.rows); } else lines.push({ boxes: [box], width: box.w, rows: box.rows });
+    }
+    for (const l of lines) l.tall = l.rows * ROW + 16;
+    return { lines, tall: lines.reduce((n, l) => n + l.tall, 0) + 22 * Math.max(0, lines.length - 1) };
+  });
+  const [top, bottom] = bands, mid = Math.max(narrow ? 190 : 150, tall - 46 - top.tall - bottom.tall);
+  const yTop = 24, yMid = yTop + top.tall, yBottom = yMid + mid, H = yBottom + bottom.tall + (bottom.tall ? 24 : 6), cy = yMid + mid / 2, cx = narrow ? 92 : 88;
+  const pos = new Map(), frames = [], drops = [];
+  bands.forEach((band, side) => {
+    // On top the first line is the one furthest from the middle; at the bottom it is the nearest.
+    let y = side ? yBottom : yTop;
+    band.lines.forEach((l, n) => {
+      const spare = Math.max(0, x1 - x0 - l.width) / l.boxes.length, inner = side ? n === 0 : n === band.lines.length - 1;
+      let x = x0 + spare / 2;
+      for (const { z, cols, rows, w } of l.boxes) {
+        z.tiles.forEach((t, i) => pos.set(t.name, { ...t, side, x: x + 7 + PITCH * ((i % cols) + 0.5), y: side ? y + 28 + ROW * Math.floor(i / cols) : y + l.tall - 28 - ROW * (rows - 1 - Math.floor(i / cols)) }));
+        if (z.tiles.some((t) => t.d || t.r)) {
+          frames.push(svg("g", { class: "zone" }, svg("rect", { x: x.toFixed(1), y, width: w, height: l.tall }), svg("text", { x: (x + 2).toFixed(1), y: side ? y + l.tall + 15 : y - 7 }, z.label)));
+          if (inner) drops.push([x + w / 2, side ? yBottom : yMid]);
+        }
+        x += w + 14 + spare;
+      }
+      y += l.tall + 22;
+    });
+  });
+  // The server only passes signed changes on, so its lines are dotted and lead to no device in particular.
+  const reach = drops.map(([x]) => x), wires = drops.length ? `M${Math.min(cx, ...reach).toFixed(1)} ${cy}H${Math.max(cx, ...reach).toFixed(1)}` + drops.map(([x, y]) => `M${x.toFixed(1)} ${y}V${cy}`).join("") : "";
+  const down = state.servers.filter((s) => !s.working).length;
+  const cloud = svg("g", then ? { class: "cloud" } : { class: "cloud" + (down ? " bad" : ""), tabindex: 0, role: "button", "aria-label": `${plural(state.servers.length, "server")}, ${down ? down + " not answering" : "answering"}. A server passes signed changes on and holds no key. Show the servers.`,
+    onclick: () => { location.hash = "servers"; }, onkeydown: (ev) => { if (ev.key === "Enter") location.hash = "servers"; } },
+  svg("path", { class: "puff", transform: `translate(${cx - 81} ${cy - 62})`, d: "M33 112H137a27 27 0 0 0 4.500-53.600a36 36 0 0 0-65.700-18a24.300 24.300 0 0 0-39.600 12.600a29.700 29.700 0 0 0-1.800 59z" }),
+  svg("rect", { class: "plate", x: cx - 15, y: cy - 24, width: 30, height: 30 }), svg("g", { class: "glyph", transform: `translate(${cx - 8.4} ${cy - 17.4}) scale(.7)` }, shapes("servers")),
+  !then && svg("rect", { class: "lamp", x: cx + 9, y: cy - 27, width: 7, height: 7 }),
+  svg("text", { x: cx, y: cy + 22, "text-anchor": "middle" }, then || state.servers.length === 1 ? "the server" : `${state.servers.length} servers`), svg("text", { class: "sub", x: cx, y: cy + 35, "text-anchor": "middle" }, "holds no key"));
+
   const pairs = new Map(world.access.map((a) => [a.from + "/" + a.to, a.allow]));
   const edges = [];
   for (const a of world.access) {
@@ -397,46 +461,55 @@ function map(tall = 480, world = state, then = null) {
     if (back && a.from > a.to) continue; // drawn once, from the other side
     const p = pos.get(a.from), q = pos.get(a.to);
     if (!p || !q) continue;
-    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2, c = { x: mx + (cx - mx) * 0.45, y: my + (cy - my) * 0.45 };
-    const cut = (from, to, by) => { const l = Math.hypot(to.x - from.x, to.y - from.y) || 1; return { x: to.x - ((to.x - from.x) / l) * by, y: to.y - ((to.y - from.y) / l) * by, ux: (to.x - from.x) / l, uy: (to.y - from.y) / l }; };
-    const s = cut(c, p, 17), e = cut(c, q, back ? 17 : 21);
+    // Two on the same side are joined by a bow through the middle; two on opposite sides by a straight line.
+    const bow = Math.min(mid - 24, 44 + Math.abs(p.x - q.x) * 0.3), c = p.side === q.side ? { x: (p.x + q.x) / 2, y: p.side ? yBottom - bow : yMid + bow } : { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+    const end = (from, to, by) => { const l = Math.hypot(to.x - from.x, to.y - from.y) || 1; return { x: to.x - ((to.x - from.x) / l) * by, y: to.y - ((to.y - from.y) / l) * by, ux: (to.x - from.x) / l, uy: (to.y - from.y) / l }; };
+    const s = end(c, p, 21), e = end(c, q, back ? 21 : 26);
     const line = `M${s.x.toFixed(1)} ${s.y.toFixed(1)}Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${e.x.toFixed(1)} ${e.y.toFixed(1)}`;
-    const tip = !back && `${(e.x + e.ux * 7).toFixed(1)},${(e.y + e.uy * 7).toFixed(1)} ${(e.x - e.uy * 4.5).toFixed(1)},${(e.y + e.ux * 4.5).toFixed(1)} ${(e.x + e.uy * 4.5).toFixed(1)},${(e.y - e.ux * 4.5).toFixed(1)}`;
+    const tip = !back && `${(e.x + e.ux * 8).toFixed(1)},${(e.y + e.uy * 8).toFixed(1)} ${(e.x - e.uy * 4.5).toFixed(1)},${(e.y + e.ux * 4.5).toFixed(1)} ${(e.x + e.uy * 4.5).toFixed(1)},${(e.y - e.ux * 4.5).toFixed(1)}`;
     const label = back ? `${a.from} and ${a.to} can open each other. Show why.` : `${a.from} can open ${a.allow} on ${a.to}. Show why.`;
-    const up = pos.get(a.from).d?.online && (pos.get(a.to).r || pos.get(a.to).d?.online);
+    const up = p.d?.online && (q.r || q.d?.online);
     const fresh = then && (then.fresh.has(a.from + "/" + a.to) || (back && then.fresh.has(a.to + "/" + a.from)));
     edges.push(svg("g", then ? { class: "edge" + (back ? " both" : "") + (fresh ? " fresh" : ""), "data-ends": a.from + " " + a.to } : { class: "edge" + (back ? " both" : "") + (up ? " up" : ""), "data-ends": a.from + " " + a.to, tabindex: 0, role: "button", "aria-label": label,
       onclick: () => explain(a.from, a.to), onkeydown: (ev) => { if (ev.key === "Enter") explain(a.from, a.to); } },
     svg("title", {}, back ? `${a.from} → ${a.to}: ${a.allow}\n${a.to} → ${a.from}: ${pairs.get(a.to + "/" + a.from)}` : `${a.from} → ${a.to}: ${a.allow}`),
     svg("path", { class: "hit", d: line }), svg("path", { class: "line", d: line }), tip && svg("polygon", { class: "tip", points: tip })));
   }
+  // A network is tied to the device it is behind.
+  const ties = [...pos.values()].filter((t) => t.r && pos.get(t.via)?.d).map((t) => { const v = pos.get(t.via); return svg("path", { class: "tie", d: `M${v.x.toFixed(1)} ${v.y}L${t.x.toFixed(1)} ${t.y}` }); });
+  // The card stands beside the device, on the side with more room.
+  const card = svg("foreignObject", { class: "whobox", width: 240, height: 240 });
   const light = (name) => {
     lit = name;
     root.classList.toggle("lit", !!name);
     for (const g of root.querySelectorAll(".edge")) g.classList.toggle("on", !!name && g.dataset.ends.split(" ").includes(name));
     const near = new Set(name ? [name, ...world.access.filter((a) => a.from === name || a.to === name).flatMap((a) => [a.from, a.to])] : []);
     for (const g of root.querySelectorAll(".node")) g.classList.toggle("on", near.has(g.dataset.name));
+    const p = name && pos.get(name);
+    card.replaceChildren(...(p?.d ? [deviceCard(p.d, world)] : []));
+    if (p?.d) { card.setAttribute("x", (p.x > W / 2 ? p.x - 262 : p.x + 26).toFixed(1)); card.setAttribute("y", Math.max(4, Math.min(H - 236, p.side ? p.y - 200 : p.y - 20)).toFixed(1)); }
   };
-  const nodes = [...pos].map(([name, p]) => {
-    // A device with networks behind it is named above, out of their way.
-    const side = p.d && behind[name] ? "middle" : Math.cos(p.a) > 0.25 ? "start" : Math.cos(p.a) < -0.25 ? "end" : "middle";
-    const lx = side === "start" ? 22 : side === "end" ? -22 : 0, ly = side === "middle" ? (Math.sin(p.a) < 0 || (p.d && behind[name]) ? -23 : 32) : 4;
+  const nodes = [...pos.values()].filter((p) => p.d || p.r).map((p) => {
+    const name = p.name, short = name.length > 13 ? name.slice(0, 12) + "…" : name;
     const look = p.r ? "net" : then ? (p.d.expired ? "gone" : "then") : status(p.d).look;
-    const open = () => (p.r ? (location.hash = "networks") : deviceDrawer(p.d.name));
+    const open = () => (p.r ? (location.hash = "networks") : deviceDrawer(name));
+    // The name is on the outer side, so that the arrows reach the device and not its name.
+    const ny = p.side ? 34 : p.r ? -39 : -26;
     return svg("g", then ? { class: `node ${look}${then.born.has(name) ? " born" : ""}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, onmouseenter: () => light(name), onmouseleave: () => light() }
       : { class: `node ${look}`, "data-name": name, transform: `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`, tabindex: 0, role: "button",
         "aria-label": p.r ? `Network ${name}, ${p.r.prefix}, through ${p.r.via}` : `${name}, ${status(p.d).text}. Show details.`,
         onclick: open, onkeydown: (ev) => { if (ev.key === "Enter") open(); }, onmouseenter: () => light(name), onmouseleave: () => light(), onfocus: () => light(name), onblur: () => light() },
-    p.r ? svg("rect", { class: "door", x: -13, y: -13, width: 26, height: 26 }) : svg("rect", { class: "door", x: -14, y: -14, width: 28, height: 28 }),
-    svg("g", { class: "glyph", transform: "translate(-7.200 -7.200) scale(.6)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : p.d.guest ? "guest" : "devices")),
-    !p.r && !then && svg("circle", { class: "lamp", cx: 10.500, cy: -10.500, r: 3.500 }),
-    svg("text", { x: lx, y: ly, "text-anchor": side }, name), p.r && svg("text", { class: "sub", x: lx, y: ly + 14, "text-anchor": side }, p.r.prefix));
+    short !== name && svg("title", {}, name), svg("rect", { class: "plate", x: -17, y: -17, width: 34, height: 34 }),
+    svg("g", { class: "glyph", transform: "translate(-9.600 -9.600) scale(.8)" }, shapes(p.r ? (p.r.exit ? "exit" : "networks") : pictureOf(p.d))),
+    !p.r && !then && svg("rect", { class: "lamp", x: 11, y: p.side ? -20 : 13, width: 7, height: 7 }),
+    svg("text", { y: ny, "text-anchor": "middle" }, short), p.r && svg("text", { class: "sub", y: ny + 13, "text-anchor": "middle" }, p.r.exit ? "the internet" : p.r.prefix));
   });
-  const root = svg("svg", { class: then ? "map past" : "map", viewBox: `0 0 ${W} ${tall}`, role: "group", "aria-label": then ? "Map of the devices there were and the doors that were open between them" : "Map of devices and the doors open between them" }, edges, nodes);
+  const root = svg("svg", { class: (then ? "map past" : "map") + (narrow ? " narrow" : ""), viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": then ? "Diagram of the devices there were and the doors that were open between them" : "Diagram of the devices, their groups, and the doors open between them" },
+    svg("path", { class: "uplink", d: wires }), frames, cloud, ties, edges, nodes, card);
   if (then) return h("figure", { className: "mapbox" }, root);
   return h("figure", { className: "mapbox" }, root, h("figcaption", {},
-    h("span", { className: "key on" }, "online"), h("span", { className: "key off" }, "offline"), h("span", { className: "key net" }, "network behind a device"),
-    h("span", { className: "quiet" }, "A line is an open door, and an arrow shows who may open it. Point at a device to see only its doors; click one for details.")));
+    h("span", { className: "key on" }, "online"), h("span", { className: "key off" }, "offline"), h("span", { className: "key net" }, "network behind a device"), h("span", { className: "key way" }, "the way to the server"),
+    h("span", { className: "quiet" }, "An arrow is an open door: it shows who may open something, and on what. Point at a device to see who it is; click one for details.")));
 }
 
 function attention() {
@@ -523,7 +596,7 @@ const targetOptions = () => [...deviceOptions(), ...state.routes.map((r) => [r.n
 // Rewind shows the network right after any of its changes. It is replayed from
 // the signed log on this computer, so it is what every device was told, and
 // not what a server remembers.
-const past = { seq: -1, asked: 0, seen: new Map(), ever: [], timer: 0, stage: h("div", { className: "stage" }) };
+const past = { seq: -1, asked: 0, seen: new Map(), ever: [], where: new Map(), timer: 0, stage: h("div", { className: "stage" }) };
 const pastOf = async (seq) => { if (!past.seen.has(seq)) past.seen.set(seq, await api("rewind", { seq })); return past.seen.get(seq); };
 function rewindBox() {
   const last = state.entries - 1;
@@ -543,7 +616,7 @@ function rewindBox() {
     const n = ++past.asked;
     try {
       const [now, before] = await Promise.all([pastOf(seq), seq > 0 ? pastOf(seq - 1) : null]);
-      for (const d of now.devices) if (!past.ever.includes(d.name)) past.ever.push(d.name);
+      for (const d of now.devices) { if (!past.ever.includes(d.name)) past.ever.push(d.name); past.where.set(d.name, zoneName(d)); }
       if (n !== past.asked) return;
       if (!now.access) return past.stage.replaceChildren(h("p", { className: "quiet" }, "The network was too large to draw at that point."));
       const had = new Set((before?.access ?? []).map((a) => a.from + "/" + a.to + "=" + a.allow)), were = new Set((before?.devices ?? []).map((d) => d.name));
@@ -555,7 +628,7 @@ function rewindBox() {
       const diff = [...new Set([...today.keys(), ...thenOpen.keys()])].filter((k) => today.get(k) !== thenOpen.get(k)).sort();
       past.stage.replaceChildren(
         h("p", { className: "moment" }, h("span", { className: "n" }, `${seq + 1} of ${last + 1}`), h("strong", {}, now.text), h("small", {}, when(now.time), ", signed by ", now.by)),
-        map(500, now, { fresh, born, ever: past.ever }),
+        map(500, now, { fresh, born, ever: past.ever, where: past.where }),
         h("p", { className: "quiet" }, seq === last ? "This is the network as it is now." : `${plural(now.devices.length, "device")}, ${plural(now.rules, "rule")} and ${plural(now.access.length, "open door")} right after this change.`,
           fresh.size > 0 && ` It opened ${plural(fresh.size, "door")}, drawn in amber.`, shut.length > 0 && ` It shut ${plural(shut.length, "door")}: ${shut.slice(0, 4).map((a) => `${a.from} to ${a.to}`).join(", ")}${shut.length > 4 ? " and more" : ""}.`),
         seq !== last && diff.length > 0 && h("details", { className: "since" }, h("summary", {}, `${plural(diff.length, "door is", "doors are")} different today`),
@@ -876,6 +949,17 @@ function readRules(text) {
     return m ? { i, from: m[1], to: m[2], what: m[3], until: m[4], note: note.join("#").trim() } : rule.trim() ? { i, raw: line } : null;
   }).filter(Boolean);
 }
+// Who or where a rule speaks of, as a row of labels. A device answers a
+// pointer with its card, and a group says how many it holds.
+const parties = (text) => h("span", { className: "chips" }, text.split(",").map((x) => x.trim()).filter(Boolean).map((x) => {
+  if (x === "*") return h("span", { className: "chip party" }, icon("all"), "every device");
+  if (x[0] === "@") { const in_ = state.devices.filter((d) => d.groups?.includes(x.slice(1))); return h("a", { className: "chip party", href: "#groups", title: in_.length ? in_.map((d) => d.name).join(", ") : "No device is in this group yet" }, icon("groups"), x.slice(1), h("span", { className: "count" }, String(in_.length))); }
+  const d = state.devices.find((v) => v.name === x), r = state.routes.find((v) => v.name === x);
+  if (d) return h("span", { className: "has" }, h("button", { className: "chip party", onclick: () => deviceDrawer(d.name) }, icon(pictureOf(d)), d.name), deviceCard(d));
+  return h("span", { className: "chip party" + (r ? " net" : ""), title: r ? (r.exit ? "The internet, through " + r.via : `${r.prefix}, through ${r.via}`) : "Nothing has this name" }, icon(r ? (r.exit ? "exit" : "networks") : "info"), x);
+}));
+const arrow = (both) => svg("svg", { class: "dir", viewBox: "0 0 44 12", "aria-hidden": "true" }, svg("path", { d: both ? "M5 6H39M9 2L5 6l4 4M35 2l4 4-4 4" : "M4 6H40M36 2l4 4-4 4" }));
+
 function rulesView() {
   const text = h("textarea", { value: draft ?? state.policy, spellcheck: false, "aria-label": "Rules as text", oninput: () => { draft = text.value; canvas.keep(); discard.hidden = false; previewed.replaceChildren(); drawRules(); } });
   const reset = () => { draft = undefined; canvas.keep(); previewed.replaceChildren(); shown.view = ""; };
@@ -902,11 +986,18 @@ function rulesView() {
     // it is previewed and signed before it counts.
     const turn = (r) => edit(text.value.split("\n").map((line, i) => (i !== r.i ? line : r.off ? line.replace(/^(\s*)off\s+/, "$1") : line.replace(/^(\s*)/, "$1off "))).join("\n"));
     const lines = text.value.split("\n"), fresh = (r) => (moved.rules && !moved.rules.has(lines[r.i].trim()) ? " fresh" : "");
-    ruleList.replaceChildren(list.length ? h("ol", { className: "rulelist" }, list.map((r, n) => h("li", { className: (r.off ? "off" : "") + fresh(r) },
-      h("span", { className: "mark" }, r.off ? icon("pause") : String(n + 1)),
-      r.raw && !r.off ? h("code", {}, r.raw) : h("span", {}, h("strong", {}, whoText(r.from)), r.off ? " could open " : " can open ", h("em", {}, whatText(r.what).toLowerCase()), " on ", h("strong", {}, whoText(r.to)), r.off && h("span", { className: "chip" }, "turned off"), r.until && h("span", { className: "chip" }, "until " + r.until), r.note && h("small", {}, r.note)),
-      h("span", { className: "acts" }, (!r.raw || r.off) && h("button", { className: "small", "aria-label": `Turn rule ${n + 1} ${r.off ? "on" : "off"}`, onclick: () => turn(r) }, r.off ? "Turn on" : "Turn off"),
-        h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, onclick: () => drop(r) }, "Delete")))))
+    // One row for a rule: who, which way, where, what, until when, and a switch.
+    const both = (r) => !r.off && list.some((o) => !o.off && !o.raw && o.from === r.to && o.to === r.from);
+    ruleList.replaceChildren(list.length ? h("div", { className: "policybox" }, h("table", { className: "policy" },
+      h("thead", {}, h("tr", {}, ["Rule", "Who", "", "Where", "What", "On", ""].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, list.map((r, n) => (r.raw && !r.off ? h("tr", { className: fresh(r).trim() }, h("td", { className: "n" }, String(n + 1)), h("td", { colSpan: 5 }, h("code", {}, r.raw)),
+        h("td", {}, h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, onclick: () => drop(r) }, "Delete")))
+        : h("tr", { className: (r.off ? "off" : "") + fresh(r) },
+          h("td", { className: "n", title: r.note || "" }, h("strong", {}, r.note || `Rule ${n + 1}`)),
+          h("td", {}, parties(r.from)), h("td", { className: "way" + (both(r) ? " both" : ""), title: both(r) ? "Another rule opens the way back" : "One way only" }, arrow(both(r))), h("td", {}, parties(r.to)),
+          h("td", { className: "what", title: r.what }, whatText(r.what), r.until && h("span", { className: "chip ends" }, "until " + r.until)),
+          h("td", {}, h("button", { className: "switch", role: "switch", "aria-checked": String(!r.off), "aria-label": `Rule ${n + 1} is ${r.off ? "off" : "on"}. Turn it ${r.off ? "on" : "off"}.`, title: r.off ? "Turned off. Turn it on" : "On. Turn it off", onclick: () => turn(r) }, h("span", {}))),
+          h("td", {}, h("button", { className: "small remove", "aria-label": `Delete rule ${n + 1}`, title: "Delete", onclick: () => drop(r) }, icon("trash")))))))))
       : h("p", { className: "quiet" }, "No rules, so every door is shut. Add one above."));
     moved.rules = new Set(lines.map((l) => l.trim()));
   };

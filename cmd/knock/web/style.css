@@ -338,31 +338,60 @@ table.doors td button span { position: absolute; width: 1px; height: 1px; overfl
 
 /* The map */
 .mapbox { display: grid; gap: .6rem; }
-.map { width: 100%; height: auto; max-height: 68vh; display: block; }
+.map { width: 100%; height: auto; max-height: 76vh; display: block; }
 .map .edge { cursor: pointer; outline: none; }
 .map .hit { fill: none; stroke: transparent; stroke-width: 14; }
 .map .line { fill: none; stroke: var(--line2); stroke-width: 1.3; stroke-dasharray: 3 4; }
 .map .tip { fill: var(--line2); }
-.map .edge.up .line { stroke: color-mix(in srgb, var(--accent) 55%, var(--line2)); stroke-dasharray: none; }
-.map .edge.up .tip { fill: color-mix(in srgb, var(--accent) 55%, var(--line2)); }
+.map .edge.up .line { stroke: color-mix(in srgb, var(--accent) 62%, var(--line2)); stroke-width: 1.5; stroke-dasharray: none; }
+.map .edge.up .tip { fill: color-mix(in srgb, var(--accent) 62%, var(--line2)); }
 .map .edge:hover .line, .map .edge:focus-visible .line, .map .edge.on .line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: none; }
 .map .edge:hover .tip, .map .edge:focus-visible .tip, .map .edge.on .tip { fill: var(--accent); }
 .map.lit .edge:not(.on), .map.lit .node:not(.on) { opacity: .2; }
+.map.lit .zone, .map.lit .uplink, .map.lit .cloud, .map.lit .tie { opacity: .45; }
+.map .zone rect { fill: var(--panel); stroke: var(--wall); stroke-dasharray: 6 4; }
+.map .zone text { fill: var(--bright); font: 11px var(--mono); }
+.map .uplink { fill: none; stroke: var(--faint); stroke-dasharray: 2 4; }
+.map .tie { fill: none; stroke: color-mix(in srgb, var(--net) 60%, var(--line2)); stroke-width: 1.3; }
+.map .cloud { outline: none; }
+.map .cloud[role] { cursor: pointer; }
+.map .puff { fill: var(--bg); stroke: var(--wall); stroke-width: 1.3; stroke-linejoin: round; }
+.map .cloud .plate { stroke-dasharray: 4 3; }
+.map .cloud text { fill: var(--ink); font: 11px var(--mono); }
+.map .cloud .sub { fill: var(--faint); }
+.map .cloud .lamp { fill: var(--fill); }
+.map .cloud.bad .lamp { fill: var(--bad); }
+.map .cloud[role]:hover .puff, .map .cloud:focus-visible .puff { stroke: var(--accent); }
 .map .node { cursor: pointer; outline: none; }
 .map .node text { fill: var(--bright); font: 500 12px var(--sans); }
-.map .node .sub { fill: var(--faint); font: 10.500px var(--mono); }
-.map .door { fill: var(--bg); stroke: var(--wall); stroke-width: 1.3; }
-.map .glyph { fill: none; stroke: var(--soft); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.map .lamp { fill: var(--faint); stroke: var(--bg); stroke-width: 2; }
+.map .node .sub { fill: var(--faint); font: 9.5px var(--mono); }
+.map .plate { fill: var(--raised); stroke: var(--wall); stroke-width: 1.2; }
+.map .glyph { fill: none; stroke: var(--ink); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.map .lamp { fill: var(--faint); stroke: var(--bg); stroke-width: 1.5; }
 .map .node.on .lamp { fill: var(--fill); }
 .map .node.wait .lamp { fill: var(--warn); }
 .map .node.bad .lamp, .map .node.gone .lamp { fill: var(--bad); }
 .map .node.off .glyph, .map .node.gone .glyph { stroke: var(--faint); }
-.map .node.net .door { fill: color-mix(in srgb, var(--net) 12%, var(--panel)); stroke: color-mix(in srgb, var(--net) 55%, var(--line2)); }
+.map .node.off .plate, .map .node.gone .plate { fill: var(--bg); stroke-dasharray: 4 3; }
+.map .node.net .plate { fill: color-mix(in srgb, var(--net) 12%, var(--panel)); stroke: color-mix(in srgb, var(--net) 55%, var(--line2)); }
 .map .node.net .glyph { stroke: var(--net); }
-.map .node:hover .door, .map .node:focus-visible .door, .map .node.on:hover .door { stroke: var(--accent); }
+.map .node:hover .plate, .map .node:focus-visible .plate, .map .node.on:hover .plate { stroke: var(--accent); }
+/* Who a device is, beside it on the map and under its name in a rule. */
+.map .whobox { pointer-events: none; overflow: visible; }
+.who { width: 14.75rem; padding: .7rem .8rem .75rem; background: var(--solid); border: 1px solid var(--wall); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); font: .8rem/1.45 var(--sans); color: var(--ink); text-align: left; white-space: normal; }
+.who .whose { display: flex; align-items: center; gap: .45rem; margin: 0 0 .55rem; padding-bottom: .55rem; border-bottom: 1px solid var(--line); }
+.who .whose .icon { width: 15px; height: 15px; flex: none; }
+.who .whose strong { font: 500 .82rem var(--mono); color: var(--bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who .whose .num { margin-left: auto; color: var(--soft); font-size: .76rem; }
+.who dl { margin: 0; display: grid; gap: .3rem; }
+.who dl div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
+.who dt { color: var(--soft); }
+.who dd { margin: 0; overflow-wrap: anywhere; }
+.who .chip { font-size: .74rem; line-height: 1.5; }
+.who .state { font-size: inherit; }
+.key.way::before { height: 0; width: 14px; background: none; border-top: 2px dotted var(--faint); }
 .mapbox figcaption { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; font-size: .88rem; color: var(--soft); align-items: center; padding-top: .7rem; border-top: 1px solid var(--line); }
-.key { display: inline-flex; align-items: center; gap: .4rem; }
+.key { display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; }
 .key::before { content: ""; width: 8px; height: 8px; background: var(--faint); }
 .key.on::before { background: var(--fill); }
 .key.net::before { background: var(--net); }
@@ -656,6 +685,39 @@ label.inline select { width: auto; min-width: 9rem; }
 .row.top { align-items: start; }
 
 /* A rule that is turned off: kept, and plainly not in force. */
+/* The rules as a table: who, which way, where, what, until when, and a switch. */
+.policybox { border: 1px solid var(--line); }
+table.policy { width: 100%; border-collapse: collapse; }
+table.policy th { font: 400 .8rem var(--mono); color: var(--soft); text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.policy td { padding: .55rem .6rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.policy tr:last-child td { border-bottom: 0; }
+table.policy tbody tr { transition: background-color .15s; }
+table.policy tbody tr:hover { background: var(--panel); }
+table.policy .n { white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+table.policy .n strong { font-weight: 500; color: var(--bright); }
+table.policy .remove .icon { width: 14px; height: 14px; }
+table.policy .what { font: .84rem var(--mono); color: var(--ink); }
+table.policy .what .ends { display: table; margin: .25rem 0 0; }
+table.policy td:nth-last-child(-n+2), table.policy th:nth-last-child(-n+2) { width: 1%; white-space: nowrap; }
+table.policy tr.off :is(.n, .chip.party, .dir, .what) { opacity: .5; }
+table.policy tr.fresh { animation: marks 1.6s ease-out; }
+.chip.party { display: inline-flex; align-items: center; gap: .4rem; padding: .12rem .5rem; background: var(--raised); color: var(--bright); text-decoration: none; }
+.chip.party .icon { width: 13px; height: 13px; color: var(--soft); flex: none; }
+.chip.party .count { color: var(--soft); font-size: .76rem; }
+.chip.party.net { color: var(--net); border-color: color-mix(in srgb, var(--net) 45%, var(--line2)); }
+.has { position: relative; display: inline-flex; }
+.has > .who { display: none; position: absolute; left: 0; top: calc(100% + 7px); z-index: 30; }
+.has:hover > .who, .has:focus-within > .who { display: block; }
+.way { width: 1%; }
+.dir { display: block; width: 40px; height: 26px; padding: 6px 6px; border: 1px solid var(--line2); fill: none; stroke: var(--soft); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; box-sizing: border-box; }
+.way.both .dir { stroke: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line2)); background: var(--accent-soft); }
+/* A switch is square like everything else here: the block stands right and amber when on. */
+button.switch { width: 2.5rem; height: 1.35rem; padding: 2px; border: 1px solid var(--wall); background: var(--bg); display: inline-flex; justify-content: flex-start; align-items: stretch; }
+button.switch span { width: 1rem; background: var(--faint); transition: transform .16s ease-out, background-color .16s; }
+button.switch[aria-checked=true] { border-color: var(--fill); background: var(--accent-soft); }
+button.switch[aria-checked=true] span { background: var(--fill); transform: translateX(calc(2.5rem - 1rem - 6px)); }
+button.switch:hover { border-color: var(--accent); background: var(--bg); }
+@media (max-width: 760px) { .policybox { overflow-x: auto; } table.policy { min-width: 44rem; } }
 .rulelist li.off > span:nth-child(2) { opacity: .62; }
 .rulelist li.off em { color: var(--soft); }
 .rulelist .acts { display: flex; gap: .35rem; flex: none; }
@@ -671,19 +733,19 @@ label.inline select { width: auto; min-width: 9rem; }
 .moment { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .8rem; }
 .moment .n { font: 400 .84rem/1.7 var(--mono); color: var(--soft); border: 1px solid var(--line2); padding: 0 .5rem; }
 .moment strong { font-weight: 500; color: var(--bright); font-size: 1.07rem; }
-.map .node.then .door { stroke: var(--wall); }
+.map .node.then .plate { stroke: var(--wall); }
 .map.past .edge { cursor: default; }
 .map.past .edge .line { stroke: color-mix(in srgb, var(--accent) 45%, var(--line2)); stroke-dasharray: none; }
 .map.past .edge .tip { fill: color-mix(in srgb, var(--accent) 45%, var(--line2)); }
 .map .edge.fresh .line { stroke: var(--fill); stroke-width: 2; stroke-dasharray: 600; stroke-dashoffset: 600; animation: draws .9s ease-out forwards; }
 .map .edge.fresh .tip { fill: var(--fill); animation: shows .9s ease-out; }
-.map .node.born .door { animation: born .9s ease-out; stroke: var(--fill); }
+.map .node.born .plate { animation: born .9s ease-out; stroke: var(--fill); }
 @keyframes draws { to { stroke-dashoffset: 0; } }
 @keyframes shows { 0%, 70% { opacity: 0; } }
 @keyframes born { 0% { stroke-width: 9; opacity: 0; } }
 details.since > summary { cursor: pointer; color: var(--soft); }
 details.since[open] > summary { margin-bottom: .6rem; }
-@media (prefers-reduced-motion: reduce) { .map .edge.fresh .line, .map .edge.fresh .tip, .map .node.born .door { animation: none; stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .map .edge.fresh .line, .map .edge.fresh .tip, .map .node.born .plate { animation: none; stroke-dashoffset: 0; } }
 
 /* Motion. Each piece answers something: a page that was opened, a change that
    was made, a device that came or went, someone at the door. Nothing moves to
@@ -698,11 +760,11 @@ details.since[open] > summary { margin-bottom: .6rem; }
 #view.arrive > :nth-child(3) { animation-delay: .08s; }
 #view.arrive > :nth-child(n+4) { animation-delay: .12s; }
 /* The map is set out door by door, then the open ones are drawn between them. */
-.map .node .door, .map .node .glyph { transform-box: fill-box; transform-origin: center; }
-#view.arrive .map .node .door { animation: lands .34s cubic-bezier(.2, .9, .3, 1.2) both; }
-#view.arrive .map .node:nth-of-type(3n+1) .door { animation-delay: .1s; }
-#view.arrive .map .node:nth-of-type(3n+2) .door { animation-delay: .17s; }
-#view.arrive .map .node:nth-of-type(3n) .door { animation-delay: .24s; }
+.map .node .plate, .map .node .glyph { transform-box: fill-box; transform-origin: center; }
+#view.arrive .map .node .plate { animation: lands .34s cubic-bezier(.2, .9, .3, 1.2) both; }
+#view.arrive .map .node:nth-of-type(3n+1) .plate { animation-delay: .1s; }
+#view.arrive .map .node:nth-of-type(3n+2) .plate { animation-delay: .17s; }
+#view.arrive .map .node:nth-of-type(3n) .plate { animation-delay: .24s; }
 #view.arrive .map .node text, #view.arrive .map .node .glyph, #view.arrive .map .node .lamp { animation: shows .5s ease-out both; }
 #view.arrive .map .edge { animation: shows .75s ease-out both; }
 @keyframes lands { from { transform: scale(.35); opacity: 0; } }
@@ -710,7 +772,7 @@ details.since[open] > summary { margin-bottom: .6rem; }
 .map .edge.on:not(.both) .line, .map .edge:not(.both):hover .line, .map .edge:not(.both):focus-visible .line { stroke-dasharray: 7 5; animation: march .5s linear infinite; }
 @keyframes march { to { stroke-dashoffset: -12; } }
 /* A device that came or went since the page last looked. */
-.map .node.turned .door { animation: turned 1.5s ease-out; }
+.map .node.turned .plate { animation: turned 1.5s ease-out; }
 button.name.turned .avatar { animation: turned 1.5s ease-out; }
 @keyframes turned { 0% { outline: 0 solid var(--fill); stroke: var(--fill); stroke-width: 7; } 25% { outline: 3px solid var(--fill); } 100% { outline: 6px solid transparent; } }
 /* A rule that was just added, turned off or turned on. */
