@@ -48,6 +48,28 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0 2rem; min-height: 4.4rem; padding: 0 var(--pad); background: var(--ground); border-bottom: 1px solid var(--line2); }
 .brand { display: inline-flex; align-items: center; gap: .6rem; margin-right: auto; font-size: 1.08rem; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; color: var(--bright); text-decoration: none; }
 .brand img { display: block; }
+/* The logo knocks: the bird draws back and strikes the amber brick twice. It
+   turns about its feet, which are at 40, 38 on the logo's own 64 by 64 grid. */
+.mark { display: block; flex: none; border-radius: 22%; }
+.mark-bird { transform-box: view-box; transform-origin: 40px 38px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mark.knock .mark-bird, .brand:hover .mark-bird { animation: mark-knock .76s; }
+  .mark.knock .mark-brick, .brand:hover .mark-brick { animation: mark-hit .76s; }
+}
+@keyframes mark-knock {
+  0% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  16% { transform: rotate(-11deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  25% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  46% { transform: rotate(-9deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  56%, 100% { transform: rotate(0deg); }
+}
+@keyframes mark-hit {
+  0%, 24% { fill: #ffb84d; }
+  27% { fill: #fff3d6; }
+  45%, 55% { fill: #ffb84d; }
+  58% { fill: #fff3d6; }
+  100% { fill: #ffb84d; }
+}
 nav { display: flex; align-items: center; gap: 2rem; }
 nav a { font: .86rem/1.2 var(--mono); color: var(--soft); text-decoration: none; white-space: nowrap; }
 nav a:not(.button):hover { color: var(--bright); }
@@ -92,18 +114,24 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
 .sheet { grid-area: sheet; border: 1px solid var(--line2); background: var(--ground); }
 
 /* The woodpecker at the plan's outer wall: filmed footage with its green screen
-   removed, put there by bird.js on a wide screen only. The body is a film and
-   the perch a still, so the body can tip forward and knock while the feet stay.
+   removed, put there by bird.js. The body is a film and the perch a still, so
+   the body can tip forward and knock while the feet stay.
    Lengths are in the film's own pixels (780 by 940); --u turns one into a page length.
    The wall stands 877 of them from the left, where the beak lands when it knocks. */
 .pecker { display: none; }
+.pecker .body, .pecker .perch { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pecker .body { transform-origin: 36.54% 76.54%; }
+.pecker .ring { position: absolute; left: calc(877 * var(--u) + 4px); top: calc(286 * var(--u) - .75rem); width: .86rem; height: 1.5rem; opacity: 0; transform-origin: 0 50%; }
 @media (min-width: 1121px) {
   .pitch { position: relative; }
   .pecker.on { --w: clamp(12rem, 15vw, 16rem); --u: calc(var(--w) / 780); display: block; position: absolute; left: calc(100% + var(--gap) - 877 * var(--u)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
   .pecker.tight { visibility: hidden; }
-  .pecker .body, .pecker .perch { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .pecker .body { transform-origin: 36.54% 76.54%; }
-  .pecker .ring { position: absolute; left: calc(877 * var(--u) + 4px); top: calc(286 * var(--u) - .75rem); width: .86rem; height: 1.5rem; opacity: 0; transform-origin: 0 50%; }
+}
+/* Once the diagram has scrolled away the bird follows: it sits in the corner of
+   the window, where the window's own edge is the wall it knocks on. */
+@media (min-width: 761px) {
+  .pecker.on.follow { --w: clamp(5.5rem, 7vw, 8.5rem); --u: calc(var(--w) / 780); display: block; position: fixed; z-index: 4; left: auto; right: calc(97 * var(--u)); bottom: .25rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker.follow .ring { display: none; }
 }
 .plan { display: block; width: 100%; padding: .9rem 1.25rem; }
 
@@ -712,3 +740,36 @@ nav a { font: 500 .92rem/1.2 var(--sans); }
 .bar rect { rx: 2px; }
 h1 { letter-spacing: -.022em; }
 h2 { letter-spacing: -.018em; }
+
+/* Zero trust: the seven points of the standard, and the one added here */
+.zt { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 2.5rem 3rem; align-items: start; }
+.zt-points { list-style: none; counter-reset: zt; }
+.zt-points li { counter-increment: zt; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: .25rem 1rem; padding: 1.05rem 0 1.25rem; border-top: 1px solid var(--line); }
+.zt-points li::before { content: counter(zt); grid-row: 1 / 3; font: 500 1.05rem/1.5 var(--sans); font-variant-numeric: tabular-nums; color: var(--faint); }
+.zt-points h3 { font: 500 1.05rem/1.5 var(--sans); color: var(--bright); }
+.zt-points li > p:last-child { grid-column: 2 / 4; max-width: 34rem; color: var(--soft); }
+.standing { display: flex; align-items: center; gap: .5rem; font: 500 .86rem/1.5 var(--sans); color: var(--soft); white-space: nowrap; }
+.standing::before { content: ""; width: .7rem; height: .7rem; border-radius: 50%; border: 1.5px solid var(--pass); background: var(--pass); }
+.standing.most::before { background: conic-gradient(var(--pass) 75%, transparent 0); }
+.standing.part::before { border-color: var(--warn); background: conic-gradient(var(--warn) 50%, transparent 0); }
+.zt-more { position: sticky; top: 6rem; padding: 1.7rem 2rem 1.9rem; border: 1px solid var(--line2); border-radius: var(--r); background: var(--zone); }
+.zt-more .eight { font: 500 clamp(3.4rem, 5.5vw, 4.6rem)/1 var(--sans); letter-spacing: -.04em; color: var(--amber); }
+.zt-more h3 { margin: .7rem 0; font: 500 1.45rem/1.25 var(--sans); letter-spacing: -.015em; color: var(--bright); }
+.zt-more p { color: var(--soft); }
+.zt-more ul { list-style: none; margin-top: 1.3rem; }
+.zt-more li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0 1rem; padding: .7rem 0; border-top: 1px solid var(--line); color: var(--soft); }
+.zt-more li b { font-weight: 500; color: var(--text); }
+.zt-more .zt-not { padding-top: 1rem; border-top: 1px solid var(--line); font-size: .95rem; }
+.zt-not b { font-weight: 500; color: var(--warn); }
+@media (max-width: 960px) {
+  .zt { grid-template-columns: minmax(0, 1fr); }
+  .zt-more { position: static; }
+}
+@media (max-width: 560px) {
+  .zt-more { padding: 1.4rem 1.25rem 1.5rem; }
+  .zt-more li { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 961px) and (max-width: 1080px) {
+  .top { gap: 0 1rem; }
+  nav { gap: .8rem; }
+}
