@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/raft"
+
 	"knock-knock/internal/api"
 	"knock-knock/internal/transport"
 	"knock-knock/internal/trust"
@@ -114,6 +116,40 @@ func TestClaim(t *testing.T) {
 	f.status(f.as(trust.NewSigningKey()).Claim(t.Context(), code, l.Since(0)[0]), 403)
 	f.claim()
 	f.status(f.as(f.admin).Claim(t.Context(), code, l.Since(0)[0]), 409)
+}
+
+// A server that is slow to start still answers the claim with what happened:
+// the network is stored by then, and saying otherwise would leave the admin
+// with a key and no network.
+func TestClaimWaitsForASlowStart(t *testing.T) {
+	t.Parallel()
+	f := &fixture{T: t, admin: trust.NewSigningKey()}
+	var err error
+	// Alone, a server takes at least this long to choose itself.
+	slow := func(c *raft.Config) {
+		c.HeartbeatTimeout, c.ElectionTimeout = leaderWait+time.Second, leaderWait+time.Second
+	}
+	if f.srv, err = Open(Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond, tune: slow}); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.addr = ln.Addr().String()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.srv.Serve(ctx, ln) }()
+	t.Cleanup(func() { cancel(); <-done; f.srv.Close() })
+
+	began := time.Now()
+	f.claim()
+	if took := time.Since(began); took < leaderWait {
+		t.Fatalf("the server was active after %v: this test did not make it slow", took.Round(time.Millisecond))
+	}
+	if all, err := f.fetch(f.admin, 0); err != nil || len(all) != 1 {
+		t.Fatalf("after the claim the log has %d entries: %v", len(all), err)
+	}
 }
 
 func TestAccess(t *testing.T) {
