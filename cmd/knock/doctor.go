@@ -54,7 +54,7 @@ func diagnose(s node.Status, peer string, now time.Time) (out []finding) {
 		return
 	}
 	if !s.Policy {
-		bad("An admin opens the first door on the dashboard under Rules, or with 'knock policy apply'.",
+		bad("An admin adds the first rule on the dashboard under Rules, or with 'knock policy apply'.",
 			"The network has no rules yet, and nothing is allowed until a rule allows it.")
 		return
 	}
@@ -95,7 +95,7 @@ func diagnose(s node.Status, peer string, now time.Time) (out []finding) {
 		}
 		switch {
 		case linked == 0:
-			bad("An admin opens a door on the dashboard under Rules.", "No rule connects this device with any other.")
+			bad("An admin adds a rule on the dashboard under Rules.", "No rule connects this device with any other.")
 		default:
 			ok("The rules connect this device with %d others; %d of them are connected right now.", linked, up)
 		}
@@ -131,7 +131,7 @@ func diagnose(s node.Status, peer string, now time.Time) (out []finding) {
 			"%s does not meet what the rules require, so it can open nothing here, and no rule lets this device open anything on it. It must run: %s.", p.Name, strings.Join(p.Unmet, "; "))
 		return
 	case nothing(p.Out) && nothing(p.In):
-		bad(fmt.Sprintf("An admin opens a door on the dashboard under Rules, for example: allow %s -> %s: tcp/22", s.Name, p.Name),
+		bad(fmt.Sprintf("An admin adds a rule on the dashboard under Rules, for example: allow %s -> %s: tcp/22", s.Name, p.Name),
 			"No rule lets %s and %s open anything on each other, so they do not connect at all.", s.Name, p.Name)
 		return
 	case nothing(p.Out):

@@ -34,6 +34,6 @@ struct Root: View {
             }
         }
         .environment(\.palette, p)
-        .tint(p.accent)
+        .tint(p.sel)
     }
 }

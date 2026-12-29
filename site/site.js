@@ -19,21 +19,6 @@ if (menu) {
 const links = document.querySelector(".hero .links");
 if (links) watch(links, (on) => document.documentElement.classList.toggle("past", !on), 0);
 
-// Each time another section reaches the middle of the window, the bird that
-// follows the page (bird.js) is told, and knocks. Scrolling fast past several
-// counts once.
-let knocked = -Infinity;
-function knockKnock() {
-  const now = performance.now();
-  if (now - knocked < 2500) return;
-  knocked = now;
-  document.dispatchEvent(new CustomEvent("knock-knock"));
-}
-if ("IntersectionObserver" in window) {
-  const arriving = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) knockKnock(); }, { rootMargin: "-45% 0px -45% 0px" });
-  document.querySelectorAll("main > section").forEach((s) => arriving.observe(s));
-}
-
 // The first screen: what the devices answer to a server that was taken over.
 // #n is the next place in the list of changes. A refused entry never takes it.
 const moves = {
@@ -93,7 +78,7 @@ if (demo) {
       d.setAttribute("class", "host " + (m.ok ? "yes" : "no"));
     }
     if (m.ok) {
-      // Two knocks, and the arrow is drawn.
+      // The change arrives, and the arrow is drawn.
       if (!signed) { state("accepted", "knock"); if (await late(950)) return; }
       signed = !signed; next++;
       admin.textContent = signed ? "Take it back" : "Be the admin";
@@ -216,14 +201,14 @@ if (knock) {
   const tell = () => {
     const g = chips.filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.textContent);
     if (!knock.dataset.in) says.textContent = g.length ? `It joins ${list(g)}.` : "It joins no groups.";
-    else says.textContent = `ana-laptop is in, and is ana@example.com's. It joined ${g.length ? list(g) : "no groups"}: what you signed, not what id.example.com said.`;
+    else says.textContent = `ana-laptop is approved, and is ana@example.com's. It joined ${g.length ? list(g) : "no groups"}: what you signed, not what id.example.com said.`;
   };
   chips.forEach((c) => c.addEventListener("click", () => { c.setAttribute("aria-pressed", String(c.getAttribute("aria-pressed") !== "true")); tell(); }));
   go.addEventListener("click", () => {
     const done = !knock.dataset.in;
     if (done) knock.dataset.in = "1"; else { delete knock.dataset.in; chips.forEach((c) => c.setAttribute("aria-pressed", "false")); }
     chips.forEach((c) => { c.disabled = done; });
-    go.textContent = done ? "Show it again" : "Let it in";
+    go.textContent = done ? "Show it again" : "Approve";
     go.classList.toggle("main", !done);
     tell();
   });
@@ -281,7 +266,7 @@ const sessions = {
   share: [["$", "knock share nas tcp/22 --for 7d"], ["", "Send this link to the person you are sharing nas with. It is a secret and works once, until 28 Dec 20:15:\n"], ["hint", "knock://vpn.example.com:8443/invite/GorOsWOfB…\n"],
     ["", "On their device they run 'sudo knock join <link>' and 'sudo knock up'.\nIt can open tcp/22 on nas until 3 Jan 2027 20:15 and nothing else. Nothing here can open anything on it.\nIt does see the names and addresses of the devices in this network."]],
   doctor: [["$", "knock doctor nas"], ["", "laptop (100.80.0.2) on home\n"], ["good", "ok       Connected to the server vpn.example.com:8443."],
-    ["poor", "PROBLEM  No rule lets laptop and nas open anything on each other, so they do not connect at all."], ["", "         An admin opens a door on the dashboard under Rules, for example: allow laptop -> nas: tcp/22\n\n1 to look at, in this order."]],
+    ["poor", "PROBLEM  No rule lets laptop and nas open anything on each other, so they do not connect at all."], ["", "         An admin adds a rule on the dashboard under Rules, for example: allow laptop -> nas: tcp/22\n\n1 to look at, in this order."]],
 };
 const term = document.getElementById("term");
 if (term) {

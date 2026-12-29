@@ -572,7 +572,7 @@ export function makeCanvas(k) {
     const sel2 = m.byKey.get(picked), mine = sel2?.kind === "device" ? [picked, "all", ...sel2.groups.map((g) => "g:" + g)] : [picked];
     const near = picked && (mine.includes(e.a) || mine.includes(e.b));
     const cls = ["door", kind, sel && "sel", near && "near", k2 && !k2.ok && "broken"].filter(Boolean).join(" ");
-    const say2 = r.check ? `Promise: ${whoText(e.f)} must ${r.not ? "never" : "always be able to"} open ${r.what ? whatText(r.what).toLowerCase() : "anything"} on ${whoText(e.t)}` : `Door: ${whoText(e.f)} can open ${whatText(r.what).toLowerCase()} on ${whoText(e.t)}`;
+    const say2 = r.check ? `Promise: ${whoText(e.f)} must ${r.not ? "never" : "always be able to"} open ${r.what ? whatText(r.what).toLowerCase() : "anything"} on ${whoText(e.t)}` : `Rule: ${whoText(e.f)} can open ${whatText(r.what).toLowerCase()} on ${whoText(e.t)}`;
     return svg("g", { class: cls, "data-key": e.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `${say2}. ${doorState(e)}` },
       svg("path", { class: "hit", d }), svg("path", { class: "line", d, "marker-end": `url(#tip-${sel || near ? "on" : kind})` }),
       svg("g", { class: "label", transform: `translate(${N(mid.x)} ${N(mid.y)})` }, svg("rect", { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }), svg("text", { y: 4, "text-anchor": "middle" }, shown)),
@@ -645,7 +645,7 @@ export function makeCanvas(k) {
     if (focus) world.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
     if (!placed) { look(); requestAnimationFrame(fit); }
     blank.hidden = boxes.size > 0;
-    hint.textContent = tool ? (tool.from ? "Now click what it may open. Esc cancels." : "Click who the door is for. Esc cancels.") : drag?.kind === "door" ? "Let go on what it may open." : "";
+    hint.textContent = tool ? (tool.from ? "Now click what it may open. Esc cancels." : "Click who the rule is for. Esc cancels.") : drag?.kind === "door" ? "Let go on what it may open." : "";
     hint.hidden = !hint.textContent;
   }
   let waiting = false;
@@ -668,7 +668,7 @@ export function makeCanvas(k) {
     return found;
   }
   function pick(key) {
-    if (tool && key === "srv") return say("No door leads to the server or from it: it opens nothing, and every device reaches it anyway.");
+    if (tool && key === "srv") return say("No rule can name the server: it opens nothing, and every device reaches it anyway.");
     if (tool && key && !key.startsWith("e:")) {
       if (!tool.from) { tool = { from: key }; return draw(); }
       const from = tool.from;
@@ -722,7 +722,7 @@ export function makeCanvas(k) {
       if (to === d.from && !to.startsWith("g:")) to = null;
       draw();
       if (to) doorDialog(d.from, to);
-      else if (d.to) say("Let go on a device, a group or a network to open a door to it.");
+      else if (d.to) say("Let go on a device, a group or a network to add a rule for it.");
       return;
     }
     if (!d.moved) return pick(d.key);
@@ -910,7 +910,7 @@ export function makeCanvas(k) {
       changed();
     };
     if (!mine.length && !(t.kind === "group" && t.members.length)) return go();
-    sure(`Take ${name} off the canvas?`, "Take it off", "remove", go, h("p", {}, mine.length ? `${plural(mine.length, "door or promise", "doors and promises")} that ${mine.length === 1 ? "names" : "name"} it ${mine.length === 1 ? "goes" : "go"} with it.` : "Its devices stay, in no group."),
+    sure(`Take ${name} off the canvas?`, "Take it off", "remove", go, h("p", {}, mine.length ? `${plural(mine.length, "rule or promise", "rules and promises")} that ${mine.length === 1 ? "names" : "name"} it ${mine.length === 1 ? "goes" : "go"} with it.` : "Its devices stay, in no group."),
       mine.some((d) => d.rec.src === "rules" && !d.rec.fresh) && h("p", {}, "Some of those are in effect now. They stay in effect until you review and sign."));
   }
 
@@ -924,17 +924,17 @@ export function makeCanvas(k) {
   // doorDialog asks what may pass between two things, as a sentence.
   function doorDialog(a, b) {
     const from = M.byKey.get(a), to = M.byKey.get(b), { who, where } = ends();
-    if (from && from.kind !== "device" && from.kind !== "group" && from.kind !== "all") return say("A door starts at a device or a group. A network or an exit can only be where it leads.", true);
-    if (from?.look === "guest" || to?.look === "guest") return say("No rule applies to a guest. It has what it was given when it was let in.", true);
+    if (from && from.kind !== "device" && from.kind !== "group" && from.kind !== "all") return say("A rule starts at a device or a group. A network or an exit can only be where it leads.", true);
+    if (from?.look === "guest" || to?.look === "guest") return say("No rule applies to a guest. It has what it was given when it was approved.", true);
     const custom = field("Which service", "custom", { placeholder: "tcp/8080" }, "A protocol and a port, such as tcp/8080 or udp/5000-5010.");
     custom.hidden = true;
-    const until = field("Until (optional)", "until", { type: "date" }, "The last day the door works. Empty means it stays open.");
+    const until = field("Until (optional)", "until", { type: "date" }, "The last day the rule applies. Empty means it has no end.");
     const about = h("p", { className: "quiet" });
     const explain = (kind) => {
-      about.textContent = kind === "allow" ? "A door opens one way only. For the way back, draw a second one." : kind === "never" ? "A promise is not a door. It is a line the rules must not cross: no change that would break it can be signed, whoever makes it." : "A promise is not a door. It says what must stay possible: no change that would shut it can be signed.";
+      about.textContent = kind === "allow" ? "A rule works one way only. For the way back, draw a second one." : kind === "never" ? "A promise is not a rule. It is a line the rules must not cross: no change that would break it can be signed, whoever makes it." : "A promise is not a rule. It says what must stay possible: no change that would block it can be signed.";
       until.hidden = kind !== "allow";
     };
-    ask("What may pass?", form("cv-door", async (v, button) => {
+    ask("What is allowed?", form("cv-door", async (v, button) => {
       const what = v.what === "custom" ? v.custom.trim().toLowerCase() : v.what;
       if (!what) return custom.querySelector("input").focus();
       const r = v.kind === "allow" ? { from: v.from, to: v.to, what, until: v.until, note: v.note.trim() } : { check: true, not: v.kind === "never", from: v.from, to: v.to, what: v.kind === "never" && what === "any" ? "" : what, note: v.note.trim() };
@@ -997,12 +997,12 @@ export function makeCanvas(k) {
     const empties = [...new Set(v.notes.map((n) => n.match(/no device is in group (@\S+) yet/)?.[1]).filter(Boolean))];
     const notes = [...new Set(v.notes.filter((n) => !/no device is in group/.test(n)).map((n) => n.replace(/^line \d+: /, "")))];
     ask("Review and sign", lede("Nothing has changed yet. This is exactly what your signature would change, for every pair of devices."),
-      empties.length > 0 && h("p", { className: "banner note" }, `No device is in ${empties.join(", ")} yet. A door for an empty group opens nothing until a device joins the group.`),
+      empties.length > 0 && h("p", { className: "banner note" }, `No device is in ${empties.join(", ")} yet. A rule for an empty group allows nothing until a device joins the group.`),
       notes.map((n) => h("p", { className: "banner warn" }, "Note: " + n[0].toUpperCase() + n.slice(1) + ".")), changes(v.changes),
       v.unfit?.length > 0 && h("p", { className: "banner warn" }, `With these rules, ${v.unfit.map((u) => `${u.name} (it must run ${u.unmet.join("; ")})`).join(", ")} would open nothing.`),
       lines.length > 0 && [h("h3", {}, "Lines of the rules"), h("ul", { className: "cv-lines" }, lines.map(([l, cls, word]) => h("li", { className: cls }, h("b", {}, word), h("code", {}, l))))],
       v.checks.length > 0 && h("ul", { className: "held" }, v.checks.map((c) => h("li", { className: c.ok ? "yes" : "no" }, icon(c.ok ? "ok" : "bad"), h("span", {}, h("code", {}, c.text), h("small", {}, c.ok ? "Still holds." : `Would break: ${c.why}.`))))),
-      broken.length > 0 && h("p", { className: "banner bad" }, `This cannot be signed, because it breaks ${broken.length === 1 ? "a promise" : "promises"}. Change the door, or delete the promise if it no longer says what you want.`),
+      broken.length > 0 && h("p", { className: "banner bad" }, `This cannot be signed, because it breaks ${broken.length === 1 ? "a promise" : "promises"}. Change the rule, or delete the promise if it no longer says what you want.`),
       plan.held.length > 0 && h("p", { className: "quiet" }, `${plural(plan.held.length, "planned line stays", "planned lines stay")} on the canvas and ${plan.held.length === 1 ? "is" : "are"} not part of this.`),
       problem(), actions(sign, cancel()));
     dialog.classList.add("wide");
@@ -1048,7 +1048,7 @@ export function makeCanvas(k) {
   }
   function blueprints() {
     const cards = st().templates.map((t) => h("button", { type: "button", className: "choice", onclick: () => useBlueprint(t) }, icon("template"), h("strong", {}, t.name), h("span", {}, t.about)));
-    ask("Start from a blueprint", lede("A blueprint puts groups, a few example devices and the doors between them on the canvas, with promises that keep them true. It is a plan: nothing is signed, and you can change every part."),
+    ask("Start from a blueprint", lede("A blueprint puts groups, a few example devices and the rules between them on the canvas, with promises that keep them true. It is a plan: nothing is signed, and you can change every part."),
       h("div", { className: "choices" }, cards), boxes.size > 0 && h("p", { className: "quiet" }, "It is added to what is on the canvas. Nothing is replaced."), actions(cancel()));
     dialog.classList.add("wide");
   }
@@ -1065,13 +1065,13 @@ export function makeCanvas(k) {
       const join = [h("div", { className: "command plain" }, h("code", {}, s.join_link), k.copy(s.join_link)), k.terminal(`sudo knock join --name ${t.name} ${s.join_link}`, "sudo knock service install")];
       ask(`Add ${t.name}: it is here`, steps([["Put knock on it", "Copy the knock program to it. It runs on Linux and macOS."],
         [`Open knock on it, choose Connect this computer, and call it ${t.name}`, "A window asks for a link. Give it this one, which is not a secret. The device then shows a code.", join],
-        s.sign_in ? ["Let it in", `It appears at the top of this page once its owner has signed in. Under Groups and expiry, give it: ${t.groups.join(", ") || "no group"}.`]
+        s.sign_in ? ["Approve", `It appears at the top of this page once its owner has signed in. Under Groups and expiry, give it: ${t.groups.join(", ") || "no group"}.`]
           : ["Type the code here", "It proves that this is the device in front of you. " + joins, form("cv-code", (v, b) => run(b, "approve", { code: v.code, groups: t.groups, expires: "" }, (d) => {
             // The code was typed for this drawing, so the device is this one.
             letIn = { id: t.id, name: d.name };
             const other = plan.things.some((x) => x.id !== t.id && x.name === d.name);
             return `${d.name} is in. Its address is ${d.ip}.${d.note ? " " + d.note : ""}${other ? ` It did not call itself ${t.name}, and ${d.name} is something else on the canvas, so ${t.name} stays planned.` : ""}`;
-          }), h("div", { className: "row" }, field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), h("button", { className: "main" }, "Let it in")), problem())]]), actions(h("button", { type: "button", onclick: () => realise(t) }, "Back"), cancel("Close")));
+          }), h("div", { className: "row" }, field("Code on the device", "code", { className: "code", required: true, placeholder: "XXXX-XXXX-XXXX-XXXX", maxLength: 24 }), h("button", { className: "main" }, "Approve")), problem())]]), actions(h("button", { type: "button", onclick: () => realise(t) }, "Back"), cancel("Close")));
       dialog.classList.add("wide");
     };
     const link = () => ask(`Send a link for ${t.name}`, lede("Whoever opens the link on a device adds that device, without you approving it. So send it privately. It works for one device."),
@@ -1083,10 +1083,10 @@ export function makeCanvas(k) {
         if (mine) { mine.invite = made.id; changed(); }
         next(`The link for ${t.name}`, lede(`It is shown only once and works until ${when(made.until)}. Send it by a private channel.`), h("code", { className: "secret" }, made.link), k.forPhone(made.link),
           steps([["On the device", `They open knock, choose Connect this computer, call it ${t.name}, and paste the link when a window asks for it.`, k.terminal(`sudo knock join --name ${t.name} -`, "sudo knock service install")],
-            ["The canvas notices", `${t.name} turns from planned to real here, and the doors that waited for it can be signed.`]]),
+            ["The canvas notices", `${t.name} turns from planned to real here, and the rules that waited for it can be signed.`]]),
           actions(h("button", { className: "main", onclick: async (e) => { await navigator.clipboard.writeText(made.link); e.target.textContent = "Copied"; } }, "Copy link"), cancel("Done")));
       }, h("p", {}, joins), choose("The link works for", "hours", [["1", "One hour"], ["24", "One day"], ["168", "One week"]], "24"), problem(), actions(h("button", { className: "main" }, "Create link"), h("button", { type: "button", onclick: () => realise(t) }, "Back"))));
-    ask(`Add ${t.name} for real`, lede("A device is anything that runs knock. Adding one takes about a minute, and it can open nothing until a door allows it."),
+    ask(`Add ${t.name} for real`, lede("A device is anything that runs knock. Adding one takes about a minute, and it can open nothing until a rule allows it."),
       h("div", { className: "choices" }, choice("devices", "I have the device here", "Run one command on it, then let it in on this page.", here), choice("invites", "Send a link instead", "For someone else's device, or one that is far away.", link)), actions(cancel()));
   }
 
@@ -1117,18 +1117,18 @@ export function makeCanvas(k) {
     return [h("h2", {}, icon("servers"), n > 1 ? `${n} servers` : "The server"),
       h("p", { className: "cv-state " + (building() || !n ? "plan" : "on") }, building() || !n ? "Not set up yet" : n > 1 ? `${n} servers, each a copy of the others` : "In the network"),
       h("p", {}, "Devices find each other through it and get every signed change from it. It holds no key: each device checks a change itself, so a server cannot open anything."),
-      h("p", { className: "quiet" }, "The dotted lines show who talks to it. That needs no rule, and no door leads to it or from it."),
+      h("p", { className: "quiet" }, "The dotted lines show who talks to it. That needs no rule, and no rule can name it."),
       h("div", { className: "actions" }, building() ? h("button", { className: "main", onclick: createDialog }, "Create the network") : h("a", { className: "button", href: "#servers" }, "Manage on the Servers page"))];
   }
   function inspectThing(t) {
     if (t.kind === "server") return inspectServer();
     const s = stateOf(t), opens = trial?.access?.filter((a) => a.from === t.name) ?? [], opened = trial?.access?.filter((a) => a.to === t.name) ?? [];
     const acc = (rows, other) => (rows.length ? h("ul", { className: "cv-reach" }, rows.map((a) => h("li", {}, h("strong", {}, a[other], t.real && M.things.some((x) => x.name === a[other] && !x.real) && h("small", {}, " planned")), h("span", {}, shortWhat(a.allow))))) : h("p", { className: "quiet" }, "Nothing."));
-    if (t.kind === "all") return [h("h2", {}, icon("all"), "Every device"), h("p", {}, "Stands for all devices at once, also those added later. Networks behind a device and exits are not included: each needs a door of its own."), sect("Doors and promises", doorList(t.key)),
-      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(t.key) }, icon("plus"), "Open a door from here"), !doorsOf(t.key).length && h("button", { className: "remove", onclick: () => remove(t.key) }, "Take off the canvas"))];
+    if (t.kind === "all") return [h("h2", {}, icon("all"), "Every device"), h("p", {}, "Stands for all devices at once, also those added later. Networks behind a device and exits are not included: each needs a rule of its own."), sect("Rules and promises", doorList(t.key)),
+      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(t.key) }, icon("plus"), "Add a rule from here"), !doorsOf(t.key).length && h("button", { className: "remove", onclick: () => remove(t.key) }, "Take off the canvas"))];
     const head = h("h2", {}, icon(t.kind === "exit" ? "globe" : t.kind === "network" ? "networks" : t.look === "guest" ? "guest" : lookIcon(t.look)), t.name);
     if (t.kind !== "device") return [head, h("p", { className: "cv-state " + s.look }, t.real ? "In the network" : "Planned"),
-      h("p", {}, t.kind === "exit" ? `Devices that a door allows send their internet traffic through ${t.via}.` : `${t.prefix} is reached through ${t.via}, for things that cannot run knock themselves.`),
+      h("p", {}, t.kind === "exit" ? `Devices that a rule allows send their internet traffic through ${t.via}.` : `${t.prefix} is reached through ${t.via}, for things that cannot run knock themselves.`),
       !t.real && builder(t), sect("Who may use it", doorList(t.key)),
       h("div", { className: "actions" }, t.real ? h("a", { className: "button", href: "#networks" }, "Manage on the Networks page") : h("button", { className: "remove", onclick: () => remove(t.key) }, "Take off the canvas"))];
     if (t.look === "guest") return [head, h("p", { className: "cv-state " + s.look }, s.text), h("p", {}, `A guest from outside. It may open ${t.real.guest}, and nothing else. No rule applies to it.`), h("div", { className: "actions" }, h("button", { onclick: () => k.deviceDrawer(t.name) }, "Details"))];
@@ -1145,8 +1145,8 @@ export function makeCanvas(k) {
       h("p", {}, h("span", { className: "quiet" }, "Groups: "), t.groups.length ? h("span", { className: "chips" }, t.groups.map((g) => pill(M.byKey.get("g:" + g)))) : "none. Drag it into a group."),
       p && builder(t),
       trial?.access ? [sect([h("i", { className: "dot opens" }), p ? "Could open" : "Can open"], acc(opens, "to")), sect([h("i", { className: "dot opened" }), p ? "Could be opened by" : "Can be opened by"], acc(opened, "from"))] : null,
-      sect("Doors and promises that name it", doorList(t.key)),
-      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(t.key) }, icon("plus"), "Open a door from here"),
+      sect("Rules and promises that name it", doorList(t.key)),
+      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(t.key) }, icon("plus"), "Add a rule from here"),
         t.real && h("button", { onclick: () => k.deviceDrawer(t.name) }, "Details"), t.real && h("button", { onclick: () => k.shareDialog(t.real) }, icon("share"), "Share with a guest"),
         h("button", { className: "remove", onclick: () => remove(t.key) }, t.real ? "Remove" : "Take off the canvas"))];
   }
@@ -1160,7 +1160,7 @@ export function makeCanvas(k) {
   }
   function inspectZone(z) {
     const fixed = [...z.members, ...z.also].some((t) => t.real) || st().invites.some((i) => i.groups?.includes(z.name)) || M.recs.some((r) => r.src === "rules" && !r.fresh && [...list(r.from), ...list(r.to)].includes("@" + z.name));
-    return [h("h2", {}, icon("groups"), "@" + z.name), h("p", {}, "A group is a label. A door for a group is a door for every device in it, also those added later."),
+    return [h("h2", {}, icon("groups"), "@" + z.name), h("p", {}, "A group is a label. A rule for a group is a rule for every device in it, also those added later."),
       fixed ? h("p", { className: "quiet" }, "Its name is fixed, because devices, invites or signed rules already use it.") : nameField(z.name, "Name", (name) => {
         if (name === z.name) return;
         const bad = validName(name) || (M.zones.some((q) => q.name === name) ? `There is a group ${name} already.` : "");
@@ -1176,14 +1176,14 @@ export function makeCanvas(k) {
         changed();
       }),
       sect(`In it (${z.members.length + z.also.length})`, z.members.length + z.also.length ? h("span", { className: "chips" }, [...z.members, ...z.also].map(pill)) : h("p", { className: "quiet" }, "Nothing yet. Drag a device in.")),
-      sect("Doors and promises", doorList(z.key)),
-      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(z.key) }, icon("plus"), "Open a door from here"), h("button", { onclick: () => addDevice(z.name) }, icon("plus"), "Add a device to it"),
+      sect("Rules and promises", doorList(z.key)),
+      h("div", { className: "actions" }, h("button", { onclick: () => doorDialog(z.key) }, icon("plus"), "Add a rule from here"), h("button", { onclick: () => addDevice(z.name) }, icon("plus"), "Add a device to it"),
         h("button", { className: "remove", onclick: () => remove(z.key) }, "Take off the canvas"))];
   }
   function inspectDoor(e) {
     const r = e.rec, shared = list(r.from).length * list(r.to).length > 1, kp = kept(e);
     const custom = !SERVICES.some(([v]) => squash(v) === squash(r.what)) && r.what;
-    return [h("h2", {}, icon(r.check ? (r.not ? "never" : "always") : "access"), r.check ? "A promise" : "A door"), h("p", { className: "cv-say" }, doorText(e), "."),
+    return [h("h2", {}, icon(r.check ? (r.not ? "never" : "always") : "access"), r.check ? "A promise" : "A rule"), h("p", { className: "cv-say" }, doorText(e), "."),
       h("p", { className: "cv-state " + (r.check ? (kp ? (kp.ok ? "on" : "bad") : "plan") : r.src === "held" ? "plan" : r.fresh ? "wait" : "on") }, doorState(e) || "Planned."),
       !r.check && [choose("What it opens", "what", [...SERVICES, ...(custom ? [[r.what, r.what]] : [])], custom ? r.what : SERVICES.find(([v]) => squash(v) === squash(r.what))?.[0], null, { onchange: (ev) => setDoor(e, { what: ev.target.value }) }),
         field("Until (optional)", "until", { type: "date", value: /^\d{4}-\d\d-\d\d$/.test(r.until ?? "") ? r.until : "", onchange: (ev) => setDoor(e, { until: ev.target.value }) }, "The last day it works.")],
@@ -1191,7 +1191,7 @@ export function makeCanvas(k) {
       shared && h("p", { className: "quiet" }, "This line is one of several from the same rule. Changing it gives it a rule of its own."),
       h("p", { className: "quiet" }, "As text: ", h("code", {}, lineOf(r))),
       h("div", { className: "actions" }, !r.check && r.src === "rules" && !r.fresh && M.byKey.get(e.a)?.real && M.byKey.get(e.b)?.real && h("button", { onclick: () => k.explain(e.f, e.t) }, "Why is it open?"),
-        h("button", { className: "remove", onclick: () => remove(e.key) }, r.check ? "Delete this promise" : "Close this door"))];
+        h("button", { className: "remove", onclick: () => remove(e.key) }, r.check ? "Delete this promise" : "Delete this rule"))];
   }
 
   // The build list says what stands between the drawing and a working network.
@@ -1207,7 +1207,7 @@ export function makeCanvas(k) {
       const came = via ? `It used the link you made for ${via.name}.` : by.startsWith("invite ") ? "It used an invite link that was not made on this canvas." : by ? `${by} let it in.` : "";
       const where = d.groups?.length ? `It is in ${showGroups(d.groups)}.` : "It is in no group.";
       rows.push(d.guest ? row("now", `A guest's device is called ${t.name}`, "Rules cannot name a guest. Rename the one you drew.", go("Show it", () => pick("p:" + t.id), false))
-        : row("now", `Is this the ${t.name} you drew?`, `A device called ${t.name} is in the network. ${came} ${where} A name proves nothing, so the doors drawn for ${t.name} wait until you say so. If it is another device, rename the one you drew.`,
+        : row("now", `Is this the ${t.name} you drew?`, `A device called ${t.name} is in the network. ${came} ${where} A name proves nothing, so the rules drawn for ${t.name} wait until you say so. If it is another device, rename the one you drew.`,
           go("Yes, it is", () => { mark(); join(t, d); changed(); })));
     }
     for (const t of pd) {
@@ -1226,12 +1226,12 @@ export function makeCanvas(k) {
       rows.push(row(via ? "now" : "wait", `Add ${t.name}`, via ? (t.kind === "exit" ? `An exit through ${t.via}.` : `${t.prefix} through ${t.via}.`) : `After ${t.via} has joined.`, via && go("Add", (e) => k.addNetwork({ name: t.name, prefix: t.kind === "exit" ? "internet" : t.prefix, via: t.via }, e.target))));
     }
     const signed = M.recs.filter((r) => r.src === "rules" && !r.fresh), liveDoors = signed.length, promises = signed.filter((r) => r.check).length;
-    if (u.added + u.removed) rows.push(row("now", "Sign the doors", [u.added && plural(u.added, "new line"), u.removed && plural(u.removed, "removed line")].filter(Boolean).join(" and ") + " not in effect yet.", go("Review and sign", (e) => review(e.target))));
+    if (u.added + u.removed) rows.push(row("now", "Sign the rules", [u.added && plural(u.added, "new line"), u.removed && plural(u.removed, "removed line")].filter(Boolean).join(" and ") + " not in effect yet.", go("Review and sign", (e) => review(e.target))));
     if (plan.held.length) {
       const names = [...new Set(M.recs.filter((r) => r.src === "held").flatMap((r) => [...list(r.from), ...list(r.to)]).filter((x) => plannedNames().has(x)))];
-      rows.push(row("wait", plural(plan.held.length, "planned door or promise", "planned doors and promises"), building() ? "They can be signed once the network exists." : `Waiting for ${names.join(", ")}.`));
+      rows.push(row("wait", plural(plan.held.length, "planned rule or promise", "planned rules and promises"), building() ? "They can be signed once the network exists." : `Waiting for ${names.join(", ")}.`));
     }
-    if (liveDoors && !(u.added + u.removed)) rows.push(row("done", [liveDoors > promises && plural(liveDoors - promises, "door"), promises && plural(promises, "promise")].filter(Boolean).join(" and ") + " in effect", "Every device enforces them itself."));
+    if (liveDoors && !(u.added + u.removed)) rows.push(row("done", [liveDoors > promises && plural(liveDoors - promises, "rule"), promises && plural(promises, "promise")].filter(Boolean).join(" and ") + " in effect", "Every device enforces them itself."));
     const todo = rows.filter((r) => !r.classList.contains("done")).length;
     const problems = [...(trial?.problems ?? []), ...M.lost.map((l) => `A rule names ${l.name}, which is not on the canvas: ${lineOf(l.rec)}`)];
     const broken = (trial?.checks ?? []).filter((c) => !c.ok);
@@ -1244,14 +1244,14 @@ export function makeCanvas(k) {
       }),
       !rows.length || (boxes.size === 0 && building()) ? h("p", { className: "quiet" }, "Put something on the canvas, and this list says how to make it real, one step at a time.") : null,
       h("ol", { className: "cv-build" }, rows),
-      !todo && !building() && h("p", { className: "quiet" }, "Everything drawn here is real. Add a device, a group or a door, and it shows up here as the next step."),
+      !todo && !building() && h("p", { className: "quiet" }, "Everything drawn here is real. Add a device, a group or a rule, and it shows up here as the next step."),
       problems.length > 0 && sect("Does not add up", h("ul", { className: "cv-problems" }, problems.map((p) => h("li", {}, p.replace(/^line \d+: /, ""))))),
       broken.length > 0 && sect("Promises that would break", h("ul", { className: "cv-problems" }, broken.map((c) => h("li", {}, c.why, " ", h("code", {}, c.text))))),
       sect("How to read the canvas", h("ul", { className: "cv-key" },
-        h("li", {}, h("i", { className: "k" }), "A door in effect. The arrow shows who may open it."), h("li", {}, h("i", { className: "k new" }), "A door you drew that is not signed yet."),
-        h("li", {}, h("i", { className: "k plan" }), "A planned door or thing. It exists only here."), h("li", {}, h("i", { className: "k no" }), "A promise: must never be possible."),
+        h("li", {}, h("i", { className: "k" }), "A rule in effect. The arrow shows who may open it."), h("li", {}, h("i", { className: "k new" }), "A rule you drew that is not signed yet."),
+        h("li", {}, h("i", { className: "k plan" }), "A planned rule or thing. It exists only here."), h("li", {}, h("i", { className: "k no" }), "A promise: must never be possible."),
         h("li", {}, h("i", { className: "k frame" }), "A group, around the devices in it."), h("li", {}, h("i", { className: "k way" }), "The way to the server. It opens nothing."),
-        h("li", {}, h("span", {}, "Nothing is open unless a door opens it. Drag from the ", h("b", {}, "+"), " on a device or a group to draw one."))))];
+        h("li", {}, h("span", {}, "Nothing is open unless a rule allows it. Drag from the ", h("b", {}, "+"), " on a device or a group to draw one."))))];
   }
   let sideKey = "";
   function inspect(force) {
@@ -1273,7 +1273,7 @@ export function makeCanvas(k) {
     bar.replaceChildren(
       h("div", { className: "cv-set" }, b("devices", "Device", () => addDevice(M.byKey.get(picked)?.kind === "group" ? M.byKey.get(picked).name : ""), { title: "Add a device to the plan" }), b("groups", "Group", addGroup, { title: "Add a group" }),
         b("networks", "Network", () => addBehind(false), { title: "Add something that cannot run knock, such as a printer" }), b("globe", "Exit", () => addBehind(true), { title: "Add a way to the internet through a device" })),
-      h("div", { className: "cv-set" }, b("door", "Draw a door", () => { tool = tool ? null : { from: picked && !picked.startsWith("e:") ? picked : null }; draw(); }, { "aria-pressed": String(!!tool), title: "Click who, then what it may open" })),
+      h("div", { className: "cv-set" }, b("door", "Add rule", () => { tool = tool ? null : { from: picked && !picked.startsWith("e:") ? picked : null }; draw(); }, { "aria-pressed": String(!!tool), title: "Click who, then what it may open" })),
       h("div", { className: "cv-set" }, b("undo", "Undo", () => back(undone, redone), { bare: true, disabled: !undone.length, "aria-label": "Undo" }), b("redo", "Redo", () => back(redone, undone), { bare: true, disabled: !redone.length, "aria-label": "Redo" })),
       h("div", { className: "cv-set" }, b("zoomout", "Zoom out", () => zoom(1 / 1.2), { bare: true, "aria-label": "Zoom out" }), h("output", { title: "Zoom" }, Math.round(at.z * 100) + "%"), b("zoomin", "Zoom in", () => zoom(1.2), { bare: true, "aria-label": "Zoom in" }), b("fit", "Fit", () => { fit(); tools(); }, { bare: true, "aria-label": "Show everything", title: "Show everything" })),
       h("div", { className: "cv-set" }, b("overview", "Tidy up", tidyUp, { title: "Arrange everything as a network diagram: who opens on top, what is opened below" })),
@@ -1284,7 +1284,7 @@ export function makeCanvas(k) {
   function emptyBoard() {
     const s = st();
     blank.replaceChildren(h("div", { className: "cv-start" }, h("h2", {}, building() ? "Draw the network you want" : "Draw what comes next"),
-      h("p", {}, "Put your devices here, sort them into groups, and draw a door from one to another. Nothing is open unless a door opens it. When the drawing is right, the list on the right builds it with you, one step at a time."),
+      h("p", {}, "Put your devices here, sort them into groups, and draw a rule from one to another. Nothing is open unless a rule allows it. When the drawing is right, the list on the right builds it with you, one step at a time."),
       h("div", { className: "choices" }, s.templates.map((t) => h("button", { type: "button", className: "choice", onclick: () => useBlueprint(t) }, icon("template"), h("strong", {}, t.name), h("span", {}, t.about)))),
       h("p", {}, "Or start empty: ", h("button", { type: "button", onclick: () => addDevice() }, icon("plus"), "Add your first device"))));
   }

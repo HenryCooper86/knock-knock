@@ -30,7 +30,7 @@ export function makeSetup(t) {
 
   function createDialog(name = "home") {
     const made = (v) => next(`The network ${v.name} exists`,
-      lede("This computer holds the key that signs every change to it. Nothing and nobody else can add a device or open a door."),
+      lede("This computer holds the key that signs every change to it. Nothing and nobody else can add a device or change a rule."),
       h("dl", { className: "facts wide" }, h("dt", {}, "Your admin key"), h("dd", {}, h("code", {}, v.key_file), h("small", {}, "Back this file up somewhere safe and offline.")),
         v.kit && [h("dt", {}, "Your recovery kit"), h("dd", {}, h("code", {}, v.kit), h("small", {}, "A second owner key, for the day this computer is lost. Print it or move it to a USB stick, then delete the file here."))]),
       actions(h("button", { className: "main", onclick: () => { t.dialog().close(); location.hash = "overview"; } }, "Go to the network")));
@@ -41,7 +41,7 @@ export function makeSetup(t) {
         made(got);
       } catch (e) { fail(e); }
     };
-    ask("Start a new network", lede("A network needs one small server that is always on and that devices can reach from anywhere. It passes messages along. It cannot read traffic, add a device or open a door: that takes the key this computer is about to make."),
+    ask("Start a new network", lede("A network needs one small server that is always on and that devices can reach from anywhere. It passes messages along. It cannot read traffic, add a device or change a rule: that takes the key this computer is about to make."),
       steps([["Start the server", "On a Linux machine with a public address, with TCP and UDP port 8443 open. A small cloud server will do. Put its own name or address in the command.", command("sudo knock-server --advertise vpn.example.com:8443")],
         ["Copy the claim link it prints", "It is a secret until it is used: whoever uses it first owns the network."],
         ["Name the network and create it", null, form("create", go,
@@ -80,7 +80,7 @@ export function makeSetup(t) {
     ["computer", "Connect this computer", "Someone gave you a link to their network. This computer becomes a device on it.", () => { location.hash = "here"; }],
     ["admins", "Help manage a network", "An owner wants you as an admin. This makes the key they add.", adminDialog],
     ["kit", "Take over with a recovery kit", "The computer that managed the network is gone, and you have its kit.", takeOverDialog],
-    ["canvas", "Draw a network first", "Plan devices, groups and doors on a canvas. Nothing is built until you say so.", () => { location.hash = "canvas"; }],
+    ["canvas", "Draw a network first", "Plan devices, groups and rules on a canvas. Nothing is built until you say so.", () => { location.hash = "canvas"; }],
   ];
 
   function startView() {
@@ -174,7 +174,7 @@ export function makeSetup(t) {
       client.querySelector("small").textContent = own ? "Pocket ID shows it once knock-knock is added there." : "The provider gives you one when you register knock with it as a desktop program.";
     };
     secret.hidden = true;
-    ask("Let people sign in", lede("A new device then shows you who signed in for it, by a verified email address, instead of only a code. You still let in each device yourself."),
+    ask("Let people sign in", lede("A new device then shows you who signed in for it, by a verified email address, instead of only a code. You still approve each device yourself."),
       form("signin", (v, b) => signInSend({ issuer: v.issuer, client_id: v.client, client_secret: v.kind === "pocket" ? "" : v.secret, by_code: v.by_code === "on" }, b),
         choose("Sign in with", "kind", [["pocket", "Pocket ID, which you run yourself"], ["other", "Google, Microsoft or another OpenID Connect provider"]], "pocket", "", { onchange: kind }),
         pocket, address, client, secret,

@@ -16,12 +16,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-overview-light.webp">
-  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: a card for each group with its devices, a labelled line between groups that have an open door between them, the server apart because it holds no key, and a list of things worth a look.">
+  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: a card for each group with its devices, a labelled line between groups with an allowed connection between them, the server apart because it holds no key, and a list of what needs attention.">
 </picture>
 
 Nothing is open until a signed rule opens it, every device proves who it is with a key, and each
 device enforces the rules itself. Admins sign every change and each device checks the signatures,
-so a server that has been taken over cannot add a device, open a door or redirect an address.
+so a server that has been taken over cannot add a device, change a rule or redirect an address.
 
 ## Contents
 
@@ -192,9 +192,5 @@ and keep their own terms:
   WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
 - **Icons** in the dashboard and on the website: from Lucide, under the
   [ISC license](cmd/knock/web/lucide-license.txt).
-- **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
-  on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.
-  It is not under the MIT license; see its [credits](site/assets/woodpecker/CREDITS.txt) before
-  you reuse it.
 
 WireGuard is a registered trademark of Jason A. Donenfeld.

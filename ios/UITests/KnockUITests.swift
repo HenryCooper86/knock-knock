@@ -136,7 +136,7 @@ final class KnockUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'An admin has to let this phone in'")).firstMatch.waitForExistence(timeout: 10))
         rename()
         app.buttons["Join"].tap()
-        XCTAssertTrue(app.staticTexts["Waiting to be let in"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Waiting for approval"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts["code"].waitForExistence(timeout: 5))
         picture("waiting")
         if ProcessInfo.processInfo.environment["KNOCK_TEST_APPROVED"] != nil {

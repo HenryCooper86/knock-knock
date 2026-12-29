@@ -55,7 +55,7 @@ func (l *Log) checkGuest(k Key, i Invite, now int64) error {
 	to, ok := l.devices[g.To]
 	switch {
 	case rank(l.admins[k].Role) < rank(needs(KindRules)):
-		return errors.New("sharing a device opens a door, which takes a manager or an owner")
+		return errors.New("sharing a device adds a rule, which takes a manager or an owner")
 	case l.NeedsTwo(KindRules):
 		return errors.New("this network needs two admins to change what can be opened, so one admin cannot share a device; write a rule instead")
 	case !ok || to.Guest != nil:

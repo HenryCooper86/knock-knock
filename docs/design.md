@@ -116,11 +116,11 @@ could be changed to steal the admin key, which would undo the whole design.
   its state in a word, and the networks behind them; a device's first group decides its card, and
   guests and devices in no group have cards of their own. Where a device of one card may open
   something on a device of another, one line joins the two cards and names both, however many
-  doors it stands for; its arrow points at what is opened, and a click lists the doors and leads
+  connections it stands for; its arrow points at what is opened, and a click lists them and leads
   to the rule behind each. One line for each pair of groups keeps the picture readable where a
   line for each pair of devices did not. The lines run in the gaps between the rows of cards and
   never across a card, and a label never covers a line that only passes. In a window one card
-  wide there is no room for lines, so each card names the groups it has doors with instead. The
+  wide there is no room for lines, so each card names the groups it is connected to instead. The
   server stands apart at the top, joined to nothing, because it only passes changes on. A
   device's picture is a guess from its name and its system, and nothing depends on it. Pointing
   at a device shows a card: its status, owner, groups, what it can open and what opens it, and,
@@ -132,7 +132,7 @@ could be changed to steal the admin key, which would undo the whole design.
   word `off` in the draft, so flipping it changes nothing until the change is previewed and signed.
   A comment after a rule serves as its name.
 - Motion says that something happened: a page that was opened, a rule that was changed, a device that
-  came or went, someone waiting at the door. Nothing moves for a person who asked for stillness.
+  came or went, someone waiting for approval. Nothing moves for a person who asked for stillness.
 
 Someone who can run programs as the admin's user can read the admin key anyway; the dashboard does
 not protect against that.
@@ -178,7 +178,7 @@ also works before one exists. `knock canvas` and
 - What is drawn and not real yet is a **plan**: a file, `plan.json`, next to the admin key. Nobody
   signs it and no server or device ever sees it. A planned device joins like any other device and a
   planned rule is signed like any other rule, after the same preview. So a plan that is wrong, lost
-  or changed by another program on this computer opens no door. The file can be deleted at any time;
+  or changed by another program on this computer allows nothing. The file can be deleted at any time;
   only the drawing is lost.
 - Planned things look different from real ones, and say so. A rule that names a planned thing is
   kept in the plan and is not part of the rules, because a signed rule may only name what exists.
@@ -211,7 +211,7 @@ also works before one exists. `knock canvas` and
   at the top, what is opened in a row at the bottom, the server at the left between them. "Tidy up"
   does the same again at any time, and can be undone. Where things stand is for the eye only.
 - The server is drawn so that the picture is whole, with a dotted line to every frame and device
-  that talks to it. It is no part of the plan: no door can be drawn to it or from it, and it cannot
+  that talks to it. It is no part of the plan: no rule can be drawn to it or from it, and it cannot
   be taken off. Servers are managed on their own page.
 - Admins and the two-person rule are not on the canvas. They have their own pages.
 
@@ -221,30 +221,22 @@ The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship 
 plain shapes in `icons.js`, with the license next to them, so the page still loads nothing from
 anywhere else.
 
-The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, from
-[PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
-is the knock.
+The logo is a woodpecker's head in two flat shapes, so that it still reads at 16 pixels, and it does
+not move. It is drawn after a public-domain (CC0) silhouette by Ferran Sayol, from
+[PhyloPic](https://www.phylopic.org).
+
+Each colour has one meaning, on the page, on the website and in the phone apps. Amber is the logo and
+the main button of a view, and nothing else. Green is what is online, allowed or done. Blue is what is
+new or waits for a person. Orange is a warning and red is refused or broken. What is selected or in
+focus is told by a neutral surface or outline and never by a colour.
 
 Under its first screen the website has five tabs, one for each thing people use knock-knock for.
 Each shows a piece of the dashboard that is built from page elements and a made-up network, not a
 picture, so a switch can be flipped and a device shows its card. Nothing there talks to a network.
 
 The website draws the network as a network diagram: device icons on plates, places and groups as dashed
-frames, the internet as a cloud with the server in it, and an amber arrow from one device straight to
+frames, the internet as a cloud with the server in it, and a green arrow from one device straight to
 another for what a rule allows. Its device icons are Lucide's too.
-
-The website's front page also shows a filmed woodpecker on a log beside that diagram,
-knocking on its frame. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
-with its green screen removed; `site/assets/woodpecker/CREDITS.txt` names the clip and its licence, which
-asks for a credit and is meant for non-commercial projects. The body is a short transparent film and the
-log with the feet a still picture, so `site/bird.js` can tip the body forward to knock while the feet stay
-put. The files ship with the site, so the page still loads nothing from anywhere else.
-
-Where there is no room beside the diagram, the bird stands on the diagram's corner and knocks on the
-edge of the window. A second, smaller one follows the page once the first screen has scrolled away:
-in the corner of the window, and on a phone in the bar at the top beside the Menu button, where it
-covers nothing that is being read. Touch screens get the film as an animated picture, because several
-of them draw a transparent film with a box round it.
 
 The page is laid out for a phone on its own terms and not only narrowed. A table of the made-up
 dashboard becomes a few chips for each line, the six pictures of what you get lie side by side to be
@@ -588,7 +580,7 @@ Nothing is allowed until a signed policy allows it. A policy is a short text fil
   check every packet against what that side may open now.
 - **Changes are shown first.** `knock policy check` and `apply` list what each device gains and
   loses. `knock explain laptop nas tcp/22` names the rule that allows something.
-- **A shut door says no at once.** A device that may not send a packet of its own answers the
+- **A blocked connection says no at once.** A device that may not send a packet of its own answers the
   program that sent it: a TCP reset, so that connecting fails with "connection refused", or for
   anything else the ICMP message a firewall sends ("communication administratively prohibited").
   The answer never leaves the device, and it says what the rules, which every device has, say
@@ -603,7 +595,7 @@ Nothing is allowed until a signed policy allows it. A policy is a short text fil
   the address is in the signed entry, and rules go by keys.
 
 A rule can be **turned off** without being deleted: `off allow laptop -> nas: tcp/22`. It stays in
-the signed policy, is checked like any rule, and opens nothing, so that shutting a door for a while
+the signed policy, is checked like any rule, and opens nothing, so that closing something for a while
 does not mean remembering how it was opened. Turning it on is deleting one word, previewed and
 signed like every change. A device or server from before 0.2 does not know such a rule. A server
 refuses the change, so servers are updated first; a device, as with anything it does not know, stops
@@ -668,7 +660,7 @@ A policy can say what devices must run to open anything:
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
 - A release sets the version of knock when it is built; a build from source says `0.5.0`.
-  `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
+  `knock status` and `knock doctor` say when a requirement is why a connection stays blocked, and
   `knock explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a
   change would do, so a new requirement, or a device moved into a group that has one, shows as that
@@ -689,7 +681,7 @@ A policy can say what devices must run to open anything:
 - **It always ends.** The invite fixes when the guest expires, within a year. The day can be changed
   but not lifted. Devices also refuse a guest whose end is more than a year away by their own
   clocks, because the time in an entry is the signer's word.
-- **Sharing is opening a door,** so it takes a manager or an owner, and so does letting a guest
+- **Sharing is adding a rule,** so it takes a manager or an owner, and so does letting a guest
   stay longer. Where two admins are needed to change the rules, one admin cannot share and must
   propose a rule instead, a guest's link from before stops working, and a longer stay needs the
   second signature.

@@ -129,7 +129,7 @@ struct Waiting: View {
             VStack(alignment: .leading, spacing: 0) {
                 Image("Mark").resizable().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityHidden(true)
                 Spacer().frame(height: 22)
-                Title("Waiting to be let in")
+                Title("Waiting for approval")
                 Spacer().frame(height: 8)
                 if let signIn, signIn.done {
                     Words("Your admin now sees who is asking, and decides. This phone joins by itself when they let it in.")

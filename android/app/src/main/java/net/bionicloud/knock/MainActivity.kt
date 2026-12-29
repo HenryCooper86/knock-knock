@@ -271,7 +271,7 @@ private fun Waiting(code: String, signIn: Knock.SignIn?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp)) {
         Image(painterResource(R.drawable.mark), contentDescription = null, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)))
         Spacer(Modifier.height(28.dp))
-        Title("Waiting to be let in")
+        Title("Waiting for approval")
         Spacer(Modifier.height(10.dp))
         when {
             signIn == null -> Body("Give this code to your admin. They type it into their dashboard and this phone joins by itself.")
@@ -305,7 +305,7 @@ private fun Waiting(code: String, signIn: Knock.SignIn?) {
         ) {
             // On one line, as large as fits: a code that breaks in the middle of a group is hard to read out.
             Text(
-                code, color = p.accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, textAlign = TextAlign.Center,
+                code, color = p.sel, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, textAlign = TextAlign.Center,
                 maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 30.sp, stepSize = 1.sp),
             )
             Spacer(Modifier.height(10.dp))
@@ -398,7 +398,7 @@ private fun Home(device: Knock.Device, state: Knock.State, opened: String?, take
                 onCheckedChange = { if (it) connect() else KnockVpnService.disconnect(context) },
                 enabled = state.phase == Knock.Phase.On || state.phase == Knock.Phase.Off,
                 colors = SwitchDefaults.colors(
-                    checkedTrackColor = p.fill, checkedThumbColor = p.onFill, checkedBorderColor = p.fill,
+                    checkedTrackColor = p.ok, checkedThumbColor = p.bg, checkedBorderColor = p.ok,
                     uncheckedTrackColor = p.raised, uncheckedThumbColor = p.soft, uncheckedBorderColor = p.line,
                 ),
                 modifier = Modifier.semantics { contentDescription = "Connection" },
@@ -409,7 +409,7 @@ private fun Home(device: Knock.Device, state: Knock.State, opened: String?, take
         state.problem?.let { Warning(it, p.bad) }
         if (already) Warning("This phone is already in ${device.network}. To use the link you opened, leave this network first.", p.warn)
         if (state.phase == Knock.Phase.On && status != null) {
-            if (!status.policy) Warning("No rules have been signed yet, so nothing is open. An admin opens doors in the dashboard.", p.warn)
+            if (!status.policy) Warning("No rules have been signed yet, so nothing is open. An admin adds rules in the dashboard.", p.warn)
             if (status.unmet.isNotEmpty()) Warning("This phone does not meet what the rules require, so the others let it open nothing. It must run: " + status.unmet.joinToString("; ") + ".", p.warn)
             if (status.peers.any { it.forked }) Warning("Another device has a different history of this network. The server may be hiding a change. Tell your admin before you rely on this network.", p.bad)
             else if (status.peers.any { it.ahead }) Warning("Another device knows changes this phone was not given. If this stays, the server may be holding them back.", p.warn)
@@ -429,7 +429,7 @@ private fun Home(device: Knock.Device, state: Knock.State, opened: String?, take
             }
             if (shut.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
-                Small("${shut.size} more ${if (shut.size == 1) "device is" else "devices are"} on the network with no door between ${if (shut.size == 1) "it" else "them"} and this phone.", p.faint)
+                Small("${shut.size} more ${if (shut.size == 1) "device is" else "devices are"} on the network with no rule between ${if (shut.size == 1) "it" else "them"} and this phone.", p.faint)
             }
             if (status.blocked > 0) {
                 Spacer(Modifier.height(8.dp))
@@ -471,8 +471,8 @@ private fun PeerRow(peer: Peer, network: String) {
     val (text, tone) = when {
         !peer.connected -> "not reachable" to p.faint
         peer.path == "direct" -> (if (peer.rttMillis > 0) "direct, %.0f ms".format(peer.rttMillis) else "direct") to p.ok
-        peer.path == "through" && peer.through.isNotEmpty() -> "through ${peer.through}" to p.accent
-        peer.path == "relay" -> "through a server" to p.accent
+        peer.path == "through" && peer.through.isNotEmpty() -> "through ${peer.through}" to p.sel
+        peer.path == "relay" -> "through a server" to p.sel
         else -> "connected" to p.ok
     }
     Row(
@@ -558,7 +558,7 @@ private fun Field(value: String, change: (String) -> Unit, placeholder: String, 
     val p = LocalPalette.current
     val style = TextStyle(color = p.bright, fontSize = 15.sp, lineHeight = 21.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default)
     BasicTextField(
-        value = value, onValueChange = change, textStyle = style, cursorBrush = SolidColor(p.accent),
+        value = value, onValueChange = change, textStyle = style, cursorBrush = SolidColor(p.sel),
         singleLine = lines == 1, maxLines = lines,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth(),
