@@ -134,6 +134,9 @@ func (b *Bind) gone(v *peer) {
 			slog.Info("the relay stopped", "peer", o.ip, "relay", v.ip)
 			o.best, o.attempt, o.nextRound = nil, 0, time.Time{}
 			o.route.Store(&route{relay: true})
+			// The servers carry from here. If the connection to them is
+			// waiting to retry, it is needed now.
+			b.relay.Hurry()
 		}
 	}
 }

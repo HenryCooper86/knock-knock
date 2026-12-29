@@ -141,3 +141,62 @@ func TestSilentRelayIsReplaced(t *testing.T) {
 		t.Fatal("Reconnect is slow")
 	}
 }
+
+// While the servers are away the wait between attempts grows to half a
+// minute. When something says that one is back, it is tried at once.
+func TestHurrySkipsTheWait(t *testing.T) {
+	t.Parallel()
+	key := trust.NewSigningKey()
+	cfg, err := transport.ServerConfig(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An address where nothing listens yet.
+	hold, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := hold.Addr().String()
+	hold.Close()
+	up := make(chan struct{}, 9)
+	server := []trust.Server{{Addr: addr, Key: trust.PublicKey(key)}}
+	c := NewClient(func() []trust.Server { return server }, trust.NewSigningKey(), func(Frame) {}, func() { up <- struct{}{} })
+	go c.Run(t.Context())
+	time.Sleep(9 * time.Second) // by now the next attempt is 4 to 8 seconds off, and then 8 to 16
+	ln, err := tls.Listen("tcp", addr, cfg)
+	if err != nil {
+		t.Skip("the address was taken meanwhile:", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				for r := bufio.NewReader(conn); ; {
+					if _, err := Read(r); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	// Whatever attempt was under way has failed by now; the wait is on.
+	time.Sleep(300 * time.Millisecond)
+	if c.Connected() {
+		t.Skip("an attempt happened to fall into these 300 ms")
+	}
+	c.Hurry()
+	select {
+	case <-up:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("Hurry did not skip the wait")
+	}
+	c.Hurry() // connected: nothing to do, and nothing kept for later
+	if len(c.hurry) != 0 {
+		t.Fatal("a hurry was kept while connected")
+	}
+}

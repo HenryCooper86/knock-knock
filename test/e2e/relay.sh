@@ -34,6 +34,10 @@ ip_on() { docker inspect -f "{{(index .NetworkSettings.Networks \"$id-$2\").IPAd
 # says it: "direct", "through r" for the relay, "through a" server, or "-".
 path() { ex $1 knock status | awk -v p="$2" '$1 == p { print ($4 == "direct" ? $4 : $4 " " $5) }'; }
 path_is() { [ "$(path $1 $2)" = "$3" ]; }
+# says <device> <text>: whether its status has the text. The status is read to
+# its end first: a grep that stops at the first match would end the pipe
+# early, and with pipefail that fails the step now and then.
+says() { local out; out=$(ex $1 knock status); grep -q "$2" <<<"$out"; }
 up() { docker exec -d $id-$1 sh -c "exec knock up ${2:-} >>/tmp/up.log 2>&1"; }
 down() { ex $1 pkill -x knock; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knock"; }
 # router <name> <lan> <device>: puts the device behind a NAT.
@@ -93,8 +97,8 @@ wait_for "the path back through the relay" path_is b a "through r"
 echo "through the relay after $(($(date +%s) - began)) s"
 ex a ping -c20 -i0.2 -W1 100.80.0.2 | grep ' 0% packet loss'
 ex r knock status | grep 'This device is a relay'
-ex r knock status | grep -A1 'This device is a relay' | grep -q 'for 2 of them' || { echo "FAILED: the relay does not say whom it carries for"; ex r knock status; exit 1; }
-ex r knock status | grep -q 'Devices with no access to or from this one: 3' || { echo "FAILED: the relay is connected to devices"; ex r knock status; exit 1; }
+says r 'In the last half minute for 2 of them' || { echo "FAILED: the relay does not say whom it carries for"; ex r knock status; exit 1; }
+says r 'Devices with no access to or from this one: 3' || { echo "FAILED: the relay is connected to devices"; ex r knock status; exit 1; }
 ex a knock status | grep 'Relays it can send through'
 ex a knock doctor b | grep 'Connected through r'
 
@@ -153,7 +157,7 @@ ex a knock relay remove r --yes | tail -1
 wait $p || true
 grep ' 0% packet loss' "$tmp/ping" || { echo "FAILED: packets were lost when the relay was taken away"; cat "$tmp/ping"; exit 1; }
 wait_for "the path to leave the relay" path_is a b "through a"
-! ex r knock status | grep -q 'This device is a relay' || { echo "FAILED: it still says it is a relay"; exit 1; }
+! says r 'This device is a relay' || { echo "FAILED: it still says it is a relay"; exit 1; }
 ex a knock relay list
 ex a knock status | sed -n '1,8p'
 echo "ALL PASSED"

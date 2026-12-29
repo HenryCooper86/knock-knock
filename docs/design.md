@@ -415,7 +415,8 @@ proven with receipts, and given up when it fails, by the same rules as a direct 
 - **When the relay cannot be reached.** A path through a relay is given up in the moment this
   device loses its own path to that relay, and another relay is tried at once.
 - **When it stops.** A relay that is shut down says so, and the devices go back to a server in the
-  same moment: nothing is lost. One that is cut off says nothing; after 2.5 seconds packets also
+  same moment: nothing is lost. If the connection to the servers' relay is itself waiting to
+  retry, because the servers were away, it is tried at once; so it is when a server answers again. One that is cut off says nothing; after 2.5 seconds packets also
   go through a server, and after 6 the path is dropped. A relay that is back is found again at the
   next look, within about half a minute while there is traffic. One that an admin takes away, or
   whose device is removed or expires, is used no longer from the moment a device reads that.

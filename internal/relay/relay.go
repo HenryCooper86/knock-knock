@@ -139,6 +139,19 @@ func (c *Client) Reconnect() {
 	}
 }
 
+// Hurry tries the servers again now if there is no connection, and not after
+// the wait that grew while they were away. It is for the moment something
+// says that a server is back, or that the relay is needed.
+func (c *Client) Hurry() {
+	if c.Connected() {
+		return
+	}
+	select {
+	case c.hurry <- struct{}{}:
+	default:
+	}
+}
+
 // Check makes sure a quiet relay still answers, and reconnects if it does not.
 func (c *Client) Check() {
 	c.mu.Lock()

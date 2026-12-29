@@ -236,6 +236,10 @@ func (b *Bind) DisableUDP(off bool) { b.noUDP.Store(off) }
 // RelayConnected reports whether the relay is available.
 func (b *Bind) RelayConnected() bool { return b.relay.Connected() }
 
+// ServerBack says that a server answers again. The connection to its relay
+// may be waiting to retry, with a wait that grew while the servers were away.
+func (b *Bind) ServerBack() { b.relay.Hurry() }
+
 // Forwarding sets what this device answers a peer that asks whether it leads
 // to networks right now.
 func (b *Bind) Forwarding(on bool) { b.forwards.Store(on) }
