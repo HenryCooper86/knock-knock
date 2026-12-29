@@ -286,6 +286,14 @@ html:not(.js) .moves { display: none; }
 .figures article > div { padding: 1rem 2rem 2rem; }
 .figures p { color: var(--soft); margin-top: .3rem; max-width: 32rem; }
 .figures code { display: block; margin-top: 1rem; overflow-wrap: anywhere; }
+/* A router stops and the next one carries on. The drawing plays the move, and
+   stands at its end where nothing may move. */
+.turn .first { opacity: 0; animation: turn-first 9s infinite; }
+.turn .second { animation: turn-second 9s infinite; }
+.turn .nas { opacity: .34; animation: turn-nas 9s infinite; }
+@keyframes turn-first { 0%, 38% { opacity: 1; } 42%, 96% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes turn-second { 0%, 46% { opacity: 0; } 52%, 94% { opacity: 1; } 98%, 100% { opacity: 0; } }
+@keyframes turn-nas { 0%, 38% { opacity: 1; } 42%, 94% { opacity: .34; } 100% { opacity: 1; } }
 .tick { stroke: var(--faint); }
 .form path { stroke: var(--box); }
 .hand path { stroke: var(--amber); stroke-width: 1.6; stroke-linecap: round; }

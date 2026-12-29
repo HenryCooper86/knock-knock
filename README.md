@@ -5,16 +5,32 @@ not trusted**. Nothing is open until a signed rule opens it, every device proves
 key, and each device enforces the rules itself. Admins sign every change and each device checks the
 signatures, so a compromised server cannot add a device, open a door or redirect an address.
 
+- [knock.bionicloud.net](https://knock.bionicloud.net): the website, with a tour, a year in the life
+  of one network, and what a server that has been taken over can and cannot do.
 - [docs/zero-trust.md](docs/zero-trust.md): what zero trust asks for, what knock-knock covers and
   what it does not, and how to set up a network that follows it.
 - [docs/design.md](docs/design.md): the design, its limits and the roadmap.
 - [docs/comparison.md](docs/comparison.md): knock-knock next to NetBird and others.
 
-**Status: all 6 planned steps are done, but not ready for production;** see the end of the design
-document for what is missing. Devices connect directly through most NATs and
-use an encrypted relay when they cannot. Nothing is allowed until an admin-signed policy allows it.
-Devices reach each other by name, and can reach networks behind a device. Three servers keep the network
-manageable when one fails.
+**Status: version 0.3.0. It works, and it is not ready for production.** It has had no independent
+security review, and there are no releases or installers: you build it with Go, as below. The end of
+the design document lists what else is missing.
+
+Devices connect directly through most NATs and use an encrypted relay when they cannot. Nothing is
+allowed until an admin-signed policy allows it. Devices reach each other by name, and reach networks
+behind a device, through a second device when the first one stops. Three servers keep the network
+manageable when one fails. A device sends what happens to your log system, and a workflow tells you
+and gets a change ready for you to sign.
+
+| Runs on | As | How far it is |
+| --- | --- | --- |
+| Linux | device, router, exit, server | tested with real programs in containers on every change |
+| macOS | device | works |
+| Windows | device | new: tested on GitHub's Windows machines only |
+| Android | device, as an app | new: has run in an emulator, on no real phone yet |
+| iPhone | device, as an app | built: its screens have run in a simulator, its tunnel never has |
+
+The dashboard and the canvas run on the admin's own computer: Linux, macOS or Windows.
 
 ## Try it
 
@@ -287,3 +303,19 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
 
 GitHub runs all of these on every pull request and on `main`, and builds the Android app and the
 iPhone app.
+
+## License
+
+knock-knock is under the [MIT license](LICENSE). A few files in this repository come from others
+and keep their own terms:
+
+- **Wintun**, the network driver for Windows in `internal/netif/wintun/`: unmodified files from
+  WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
+- **Icons** in the dashboard and on the website: from Lucide, under the
+  [ISC license](cmd/knock/web/lucide-license.txt).
+- **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
+  on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.
+  It is not under the MIT license; see its [credits](site/assets/woodpecker/CREDITS.txt) before
+  you reuse it.
+
+WireGuard is a registered trademark of Jason A. Donenfeld.

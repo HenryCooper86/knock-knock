@@ -1134,6 +1134,10 @@ those packets itself yet.
 5. Dashboard, OIDC sign-in (done)
 6. Three-server clusters (done)
 
+Built since, each with a section of its own above: checks and requirements, guests, several admins
+and the two-person rule, things that end by themselves, the canvas, events to a log system,
+workflows, Windows, the phone apps, and several devices for one network.
+
 Also needed before production use: never signing two entries for one log position when a
 command gives up or is interrupted, restoring a server from the admin's copy of the log, hardware protection for the admin key, WireGuard key rotation,
 relay bandwidth limits per device, and an independent security review.

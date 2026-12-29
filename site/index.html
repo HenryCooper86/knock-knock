@@ -238,17 +238,22 @@
     <article><svg class="fig net" viewBox="0 0 400 170" aria-hidden="true"><g class="host"><rect class="plate" x="41" y="35" width="38" height="38" rx="9"/><use href="#i-laptop" x="49" y="43" width="22" height="22"/><text x="60" y="87" text-anchor="middle">laptop</text></g><g class="host"><rect class="plate" x="321" y="35" width="38" height="38" rx="9"/><use href="#i-server" x="329" y="43" width="22" height="22"/><text x="340" y="87" text-anchor="middle">db</text></g><path class="uplink" d="M82 54H318"/><g class="allow"><path class="line" pathLength="1" d="M82 54H180"/><path class="flow" d="M82 54H180"/><polygon class="tip" points="188,54 180,49.5 180,58.5"/></g><text class="bright" x="254" y="46" text-anchor="middle">ended</text><path class="tick" d="M40 130H320M40 124v12M80 124v12M120 124v12M160 124v12M200 124v12M240 124v12M280 124v12M320 124v12"/><path class="sample" d="M40 130H320"/><text x="40" y="156">today</text><text x="320" y="156" text-anchor="middle">7 days</text></svg><div><h3>Access that ends by itself</h3><p>A rule can stop on a date and a device can expire. Each device checks with its own clock, also with the server down.</p><code>allow laptop -&gt; db: tcp/5432 until 2027-01-10</code></div></article>
     <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><g class="form"><path d="M8 20H392V150H8ZM8 66H392M200 66V150"/></g><text class="bright" x="24" y="48">remove admin “kim”</text><g class="hand"><path d="M30 112c8-24 18-24 13-4s8 8 14-3 9-9 8 1 9 6 15-4 10-7 9 1 14 4 34-5"/><path d="M222 110c16-28 24-20 10-8s6 14 16 1 11-7 9 2 9 4 13-5 8-7 7 2 8-11 13-4 16 4 34-2"/></g><path class="tick" d="M24 122H184M216 122H376"/><text x="24" y="141">ana</text><text x="216" y="141">sam</text></svg><div><h3>Two people for what matters</h3><p>Choose which changes need a second admin's signature. One stolen key is then not enough.</p></div></article>
     <article><svg class="fig net" viewBox="0 0 400 170" aria-hidden="true"><g class="zone"><path d="M18 26H140a10 10 0 0 1 10 10V140a10 10 0 0 1 -10 10H18a10 10 0 0 1 -10 -10V36a10 10 0 0 1 10 -10Z"/><text x="10" y="19">@guests</text></g><g class="zone"><path d="M260 26H382a10 10 0 0 1 10 10V140a10 10 0 0 1 -10 10H260a10 10 0 0 1 -10 -10V36a10 10 0 0 1 10 -10Z"/><text x="252" y="19">@servers</text></g><g class="host"><rect class="plate" x="60" y="63" width="38" height="38" rx="9"/><use href="#i-tablet" x="68" y="71" width="22" height="22"/><text x="79" y="115" text-anchor="middle">tablet</text></g><g class="host"><rect class="plate" x="302" y="63" width="38" height="38" rx="9"/><use href="#i-server" x="310" y="71" width="22" height="22"/><text x="321" y="115" text-anchor="middle">files</text></g><g class="deny"><path class="line" d="M100 82H300"/><path class="x" d="M192 74l16 16M208 74l-16 16"/><text x="200" y="112" text-anchor="middle">cannot be</text><text x="200" y="128" text-anchor="middle">signed</text></g></svg><div><h3>Promises the rules must keep</h3><p>Write a check once. No later change that breaks it can be signed.</p><code>check not @guests -&gt; @servers</code></div></article>
+    <article><svg class="fig net turn" viewBox="0 0 400 170" aria-hidden="true"><g class="zone"><path d="M302 26H382a10 10 0 0 1 10 10V140a10 10 0 0 1 -10 10H302a10 10 0 0 1 -10 -10V36a10 10 0 0 1 10 -10Z"/><text x="294" y="19">office</text></g><g class="host"><rect class="plate" x="21" y="66" width="38" height="38" rx="9"/><use href="#i-laptop" x="29" y="74" width="22" height="22"/><text x="40" y="118" text-anchor="middle">laptop</text></g><g class="host nas"><rect class="plate" x="161" y="20" width="38" height="38" rx="9"/><use href="#i-nas" x="169" y="28" width="22" height="22"/><text x="180" y="72" text-anchor="middle">nas</text></g><g class="host"><rect class="plate" x="161" y="100" width="38" height="38" rx="9"/><use href="#i-server" x="169" y="108" width="22" height="22"/><text x="180" y="152" text-anchor="middle">bak</text></g><g class="host"><rect class="plate" x="323" y="66" width="38" height="38" rx="9"/><use href="#i-printer" x="331" y="74" width="22" height="22"/><text x="342" y="118" text-anchor="middle">printer</text></g><path class="uplink" d="M62 78L158 45M202 45L320 80M62 92L158 113M202 113L320 90"/><g class="allow first"><path class="line" d="M62 78L158 45M202 45L320 80"/><path class="flow" d="M62 78L158 45M202 45L320 80"/></g><g class="allow second"><path class="line" d="M62 92L158 113M202 113L320 90"/><path class="flow" d="M62 92L158 113M202 113L320 90"/></g><text class="red second" x="180" y="13" text-anchor="middle">stopped</text></svg><div><h3>When a router stops, the next one carries on</h3><p>Name up to four devices that lead to a network, in an order. Each device moves to the next by itself within seconds, and no server is asked. What was open through the first has to be opened again.</p><code>knock route through office nas bak</code></div></article>
+    <article><svg class="fig" viewBox="0 0 400 170" aria-hidden="true"><text x="12" y="24">when</text><text x="144" y="24">tell</text><text x="276" y="24">prepare</text><rect class="plate" x="12" y="32" width="112" height="54" rx="9"/><rect class="plate" x="144" y="32" width="112" height="54" rx="9"/><rect class="plate" x="276" y="32" width="112" height="54" rx="9"/><text class="bright" x="24" y="56">a device is</text><text class="bright" x="24" y="71">refused</text><text class="bright" x="156" y="56">the team</text><text class="bright" x="156" y="71">chat</text><text class="bright" x="288" y="56">remove</text><text class="bright" x="288" y="71">tablet-sam</text><g class="allow"><path class="line" d="M127 59H135M259 59H267"/><polygon class="tip" points="142,59 134,54.5 134,63.5"/><polygon class="tip" points="274,59 266,54.5 266,63.5"/></g><path class="uplink" d="M332 88V112"/><g class="hand" transform="translate(262 52) scale(.72)"><path d="M30 112c8-24 18-24 13-4s8 8 14-3 9-9 8 1 9 6 15-4 10-7 9 1 14 4 34-5"/></g><path class="tick" d="M276 140H388"/><text x="276" y="157">ana</text><text x="12" y="126">It cannot make</text><text x="12" y="141">the change. That</text><text x="12" y="156">waits for a signature.</text></svg><div><h3>It tells you, and gets the change ready</h3><p>A workflow tells a chat, a mailbox or a web address when something happens, and prepares a change for you to sign. Build one by dragging blocks in the dashboard. Tested against stand-ins for those three so far.</p><code>knock workflows</code></div></article>
   </div>
   <dl class="schedule">
     <div><dt>See a change before you make it</dt><dd>Every rule change shows who gains and who loses what. Only what you saw can be applied.</dd></div>
     <div><dt>Ask why</dt><dd>“Can the laptop open SSH on the nas?” has an answer, and it names the rule.</dd></div>
+    <div><dt>A shut door says so at once</dt><dd>A program that tries what no rule allows is refused there and then. Nobody waits for a timeout to learn that there is no rule.</dd></div>
     <div><dt>Names that just work</dt><dd><code>ssh nas</code> from anywhere. No DNS server to run.</dd></div>
-    <div><dt>Reach what cannot run it</dt><dd>A printer, a camera or a whole office network, through a Linux device next to it.</dd></div>
+    <div><dt>No address is given twice</dt><dd>A new device gets an address that no device had before, while there are any, so firewalls and logs outside knock stay right.</dd></div>
+    <div><dt>Reach what cannot run it</dt><dd>A printer, a camera or a whole office network, through a Linux device next to it, or through several in case one stops.</dd></div>
     <div><dt>Leave through home</dt><dd>Send a device's internet traffic through another one, with its consent and yours.</dd></div>
     <div><dt>Several admins, with limits</dt><dd>Owners, managers and enrollers each sign with a key of their own.</dd></div>
     <div><dt>Share one device with a guest</dt><dd>One service on one device for someone outside. It ends by itself.</dd></div>
     <div><dt>A plan for a lost computer</dt><dd>A recovery kit to keep offline takes over and removes the lost key.</dd></div>
     <div><dt>It says what is wrong</dt><dd><code>knock doctor nas</code> names the reason two devices do not talk.</dd></div>
+    <div><dt>Who is behind an address</dt><dd><code>knock whois 100.80.0.7</code> names the device, who signed in on it and its groups, by the signed list.</dd></div>
     <div><dt>Only devices that are up to date</dt><dd>Require a system or a version of knock. Each device says what it runs, and the others refuse one that falls short. It is the device's word, not proof.</dd></div>
     <div><dt>Draw it before you build it</dt><dd>A canvas that draws your network as a diagram: devices in their groups, the server in its cloud, an arrow for each rule. Plan the whole network, then build it step by step.</dd></div>
     <div><dt>A history nobody can edit, and can replay</dt><dd>The list of signed changes is the audit trail. Rewind shows who could open what after any of them.</dd></div>
@@ -256,6 +261,7 @@
     <div><dt>When someone leaves</dt><dd>Every device a person signed in with is removed in one step.</dd></div>
     <div><dt>Events in your log system</dt><dd>Datadog, Elastic, Wazuh, syslog or your own endpoint. A device sends what it verified; the server is not asked.</dd></div>
     <div><dt>Everything in the browser</dt><dd>Start a network, connect this computer, add servers and admins from the page. A secret is typed into a window of your own system, never into the page.</dd></div>
+    <div><dt>A phone joins with its camera</dt><dd>Every link is also a QR code, in the dashboard and in the terminal, for the phone apps to scan.</dd></div>
     <div><dt>A dashboard on your computer</dt><dd>Not on the server, because a page from the server could take your key.</dd></div>
     <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
   </dl>
@@ -288,7 +294,7 @@
           <li class="now"><b>macOS</b><span>today</span></li>
           <li class="next"><b>Windows</b><span>built, being tested</span></li>
           <li class="next"><b>Android</b><span>built, being tested</span></li>
-          <li><b>iOS</b><span>next</span></li>
+          <li class="next"><b>iPhone</b><span>built, not yet run on a phone</span></li>
         </ul>
       </div>
     </div>
@@ -318,11 +324,12 @@
 </section>
 <!-- /fits -->
 <section id="setup" class="band">
-  <div class="head"><h2>Set it up</h2><p class="lede"><b>One command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
+  <div class="head"><h2>Set it up</h2><p class="lede"><b>Build it once, and run one command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
   <div class="setup">
     <div class="work">
       <div class="first"><h3>New to this? Draw it first</h3><p>A drawing board opens in your browser, also before any network exists. Put your devices in groups and draw the doors. The list beside it gives you the command for each step below.</p><code>knock canvas</code></div>
       <ol class="stepper">
+        <li><h3>Build it</h3><p>There are no installers yet. Get <a href="https://github.com/HenryCooper86/knock-knock">the source</a> and build it with Go. The two programs, knock and knock-server, land in the folder bin.</p><code>git clone https://github.com/HenryCooper86/knock-knock</code><code>go build -o bin/ ./cmd/...</code></li>
         <li><h3>On a Linux server</h3><p>Open TCP and UDP port 8443. It prints a private claim link.</p><code>sudo knock-server --advertise vpn.example.com:8443</code></li>
         <li><h3>On your own computer</h3><p>Open knock and choose Start a new network. It makes the admin key and a recovery kit. In a terminal:</p><code>knock create -</code><code>knock dashboard</code></li>
         <li><h3>On each device</h3><p>Open knock there, choose Connect this computer and paste the link. It shows a code: type that into your dashboard to let the device in. In a terminal:</p><code>sudo knock join knock://…</code><code>sudo knock up</code></li>
@@ -351,12 +358,13 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
   <div class="head"><h2>Status</h2><p class="lede"><b>knock-knock works, and it is not ready to protect anything that matters yet.</b></p></div>
   <div class="state">
     <div class="ok"><h3>Works today</h3><ul>
-      <li>It runs on Linux and macOS. The server runs on Linux. Windows and Android apps are built and still being tested; there is no iPhone app yet.</li>
-      <li>It is tested with real programs in containers on every change: joining, rules, names, routers, exits, lost servers and several kinds of home router.</li>
+      <li>It runs on Linux and macOS. The server runs on Linux. Windows and Android apps are built and still being tested. An iPhone app is built too, and has not connected from a real phone yet.</li>
+      <li>It is tested with real programs in containers on every change: joining, rules, names, routers, a router that stops, exits, lost servers and several kinds of home router.</li>
+      <li>The source code is public, at <a href="https://github.com/HenryCooper86/knock-knock">github.com/HenryCooper86/knock-knock</a>, under the MIT license, with the design and its limits written out.</li>
     </ul></div>
     <div class="warn"><h3>Not yet</h3><ul>
       <li>It has had no independent security review. Until it has, do not rely on it.</li>
-      <li>The source code is not public yet. It will be published here with a license, releases and install instructions.</li>
+      <li>There are no releases or installers: you build it from the source, which takes Go.</li>
     </ul></div>
   </div>
 </section>
@@ -364,7 +372,7 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
 
 <footer>
   <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt=""><span>knock-knock</span></a>
-  <p>WireGuard is a registered trademark of Jason A. Donenfeld. Icons are from <a href="/assets/lucide-license.txt">Lucide</a>. The woodpecker is from a <a href="/assets/woodpecker/CREDITS.txt">free video by Hamza Ansari on Vecteezy</a>. This page loads nothing from other sites and sets no cookies.</p>
+  <p>WireGuard is a registered trademark of Jason A. Donenfeld. Icons are from <a href="/assets/lucide-license.txt">Lucide</a>. The woodpecker is from a <a href="/assets/woodpecker/CREDITS.txt">free video by Hamza Ansari on Vecteezy</a>. This page loads nothing from other sites and sets no cookies. The source is on <a href="https://github.com/HenryCooper86/knock-knock">GitHub</a>.</p>
 </footer>
 </body>
 </html>
