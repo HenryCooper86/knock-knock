@@ -377,6 +377,7 @@ func (a *Agent) setServerError(err error) {
 		slog.Warn("cannot sync; existing connections continue", "err", msg)
 	} else if msg == "" && a.lastErr != "" {
 		slog.Info("sync restored")
+		a.bind.ServerBack()
 	}
 	a.lastErr = msg
 }

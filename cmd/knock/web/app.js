@@ -1377,6 +1377,43 @@ function theme(set) {
 theme();
 $("theme").onclick = () => theme(theme() === "dark" ? "light" : "dark");
 
+// The menu can be made small: icons only, and more room for the page. A
+// click on the logo does it, and another brings the names back. It starts
+// small where the window is not wide, until someone chooses. On a narrow
+// screen the menu is a row on top, and the logo leads to the first page.
+const tight = matchMedia("(max-width: 1100px)"), row = matchMedia("(max-width: 820px)");
+function sideMenu(set) {
+  if (set) localStorage.setItem("menu", set);
+  const small = (localStorage.getItem("menu") ?? (tight.matches ? "small" : "wide")) === "small";
+  document.documentElement.dataset.menu = small ? "small" : "wide";
+  const b = $("menu"), mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  b.querySelector(".turn").replaceChildren(icon("menusmall"));
+  if (row.matches) {
+    for (const a of ["role", "title", "aria-expanded"]) b.removeAttribute(a);
+  } else {
+    b.setAttribute("role", "button");
+    b.setAttribute("aria-expanded", String(!small));
+    b.title = `${small ? "Show the names in the menu" : "Make the menu small"} (${mac ? "⌘" : "Ctrl "}B)`;
+  }
+  // With the names hidden, pointing at an icon has to say what it is.
+  for (const a of document.querySelectorAll("nav a")) {
+    if (small) a.title = a.querySelector("span").textContent; else a.removeAttribute("title");
+  }
+  return small;
+}
+sideMenu();
+const turnMenu = () => {
+  sideMenu(sideMenu() ? "wide" : "small");
+  // A drawing that fits itself to the page has to hear that the page grew.
+  setTimeout(() => dispatchEvent(new Event("resize")), 220);
+};
+$("menu").onclick = (e) => { if (!row.matches) { e.preventDefault(); turnMenu(); } };
+$("menu").onkeydown = (e) => { if (e.key === " " && !row.matches) { e.preventDefault(); turnMenu(); } };
+for (const m of [tight, row]) m.addEventListener("change", () => sideMenu());
+addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !row.matches && !e.target.closest?.("input, textarea, select, [contenteditable]") && !document.querySelector("dialog[open]")) { e.preventDefault(); turnMenu(); }
+});
+
 // The canvas draws all of this, and what is planned, and keeps unsigned edits
 // to the rules in the plan, so that they outlive this page.
 const setup = makeSetup({ h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, add, groupNames,

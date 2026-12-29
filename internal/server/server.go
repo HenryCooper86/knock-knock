@@ -517,8 +517,19 @@ func (s *Server) handleClaim(who trust.Key, _ http.ResponseWriter, r *http.Reque
 	if err := s.startRaft(); err != nil {
 		return nil, err
 	}
-	if _, err := s.turn(r.Context(), true); err != nil {
-		return nil, err
+	// The network is stored and this server is its only one, so there is nothing
+	// to wait for but this server itself. On a slow computer that takes longer
+	// than a request waits for the servers to choose, and an error then would
+	// tell the admin that no network was made when one was.
+	for {
+		_, err := s.turn(r.Context(), true)
+		if err == nil {
+			break
+		}
+		var e *api.Error
+		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable || r.Context().Err() != nil || s.ctx.Err() != nil {
+			return nil, err
+		}
 	}
 	slog.Info("network created", "name", l.Name(), "id", l.ID())
 	return struct{}{}, nil
