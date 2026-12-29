@@ -3,8 +3,11 @@
 // can tip forward and knock on the diagram's frame while the feet stay put.
 // It knocks now and then, when it is clicked, and when the admin signs a change
 // in the diagram; it flinches when a forged change is refused. It stays there.
-// It also watches the pointer when that comes close: it leans its beak towards
-// a pointer in front of it, and looks round at one beside or behind it.
+// It also notices the pointer when that comes close: it leans its beak towards
+// a pointer in front of it, and glances round at one that moves beside or
+// behind it. It glances and goes back to what it was doing, as a bird does.
+// It is never held in a pose until the pointer leaves: that is a picture, and
+// looks like one.
 // A second, smaller bird follows the page: once the first screen has scrolled
 // away it sits in the corner of the window and knocks on the window's edge
 // when another section arrives. The first is shown on a wide screen only, the
@@ -26,8 +29,6 @@ const GLANCE = 2.87, BACK = 5.13, END = 8;
 const TIPS = [[0, 722, 193], [0.33, 725, 186], [0.47, 721, 148], [0.6, 723, 132], [2.07, 725, 134], [2.2, 733, 116], [2.33, 739, 128], [2.87, 743, 130]];
 const STILL_TIP = [725, 132];
 const EYE = [640, 140]; // about where the eye is while in profile
-const LOOK = 4; // the look round is fullest here, half way through the film
-const STAY = 0.85; // while it watches the pointer the film stays this near to LOOK, in seconds
 const SIGHT = 2200; // how far the bird sees the pointer: not quite three times its own width
 const REST = (Math.atan2(STILL_TIP[0] - HIP[0], HIP[1] - STILL_TIP[1]) * 180) / Math.PI; // where the beak points at rest, from the hip
 
@@ -121,8 +122,11 @@ function perchIn(box, follows) {
   const live = () => shown() && seen && !document.hidden;
 
   // What the pointer does to the bird: lean is how far the body is turned
-  // towards it, in degrees, and gaze says that the bird is looking round at it.
-  let lean = 0, gaze = false, pointer = null, queued = false;
+  // towards it, in degrees. stirred says that the pointer has moved since the
+  // bird last looked round, curious that it means to look round, and since
+  // when it last had reason to. rest is how long it stays in profile between
+  // two looks, in seconds, and differs from look to look.
+  let lean = 0, pointer = null, queued = false, stirred = false, curious = false, since = 0, rest = 2.5;
 
   function roll() {
     if (!film) return;
@@ -130,24 +134,32 @@ function perchIn(box, follows) {
     if (live() && !busy) film.play().catch((e) => { if (e.name !== "AbortError") freeze(); });
     else film.pause();
   }
-  // While the bird watches the pointer the film never stops. It plays on
-  // round the look, and when the head has turned away far enough it goes back
-  // to the moment before the look that shows the same pose: the film runs
-  // there and back, so there is such a moment, and the step cannot be seen.
-  // To begin the look it waits until the bird's pose is close to the one the
-  // look starts from, so that the head does not jump.
+  // A pointer that moves near the bird makes it look round sooner than the
+  // film would by itself. The film is moved once, to where the look begins,
+  // and then plays on: through the look, back into profile, and on with
+  // whatever the bird does next. The look in the film has a second in which
+  // the bird hardly moves, and a film kept there looks frozen.
+  // To begin the look the bird waits until it has been in profile for a
+  // while, and until its pose is close to the one the look starts from, so
+  // that the head does not jump.
   const START = tipAt(GLANCE);
-  function keep() {
-    if (!gaze || !film) return;
+  const inProfile = (t) => (t >= BACK ? t - BACK : t + END - BACK); // seconds since the film last came out of the look
+  function glance() {
+    if (!curious) return;
+    // It lets it be when the pointer has been still or away for a while, or the film cannot be moved.
+    if (!film || !live() || !reach(BACK) || performance.now() - since > 3000) { curious = false; return; }
     const t = film.currentTime;
-    if (!busy && reach(BACK)) {
-      if (t > LOOK + STAY && t < BACK) film.currentTime = END - t;
-      else if (t < GLANCE - 0.4 || t >= BACK) {
-        const tip = tipAt(t);
-        if (Math.hypot(tip[0] - START[0], tip[1] - START[1]) < 26) film.currentTime = GLANCE;
+    if (t > GLANCE - 0.4 && t < BACK) { curious = stirred = false; return; } // it is looking round as it is
+    if (!busy && inProfile(t) > rest) {
+      const tip = tipAt(t);
+      if (Math.hypot(tip[0] - START[0], tip[1] - START[1]) < 26) {
+        film.currentTime = GLANCE;
+        curious = stirred = false;
+        rest = 2.2 + Math.random() * 2;
+        return;
       }
     }
-    requestAnimationFrame(keep);
+    requestAnimationFrame(glance);
   }
 
   function watch() {
@@ -169,13 +181,16 @@ function perchIn(box, follows) {
       lean = turn;
       body.style.transform = lean ? `rotate(${lean}deg)` : "";
     }
-    if (look !== gaze) {
-      gaze = look;
-      if (gaze) requestAnimationFrame(keep);
+    if (look && stirred && film) {
+      since = performance.now();
+      if (!curious) {
+        curious = true;
+        requestAnimationFrame(glance);
+      }
     }
   }
   const soon = () => { if (!queued) { queued = true; requestAnimationFrame(watch); } };
-  addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") { pointer = [e.clientX, e.clientY]; soon(); } }, { passive: true });
+  addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") { pointer = [e.clientX, e.clientY]; stirred = true; soon(); } }, { passive: true });
   document.documentElement.addEventListener("pointerleave", () => { pointer = null; soon(); });
   addEventListener("scroll", soon, { passive: true });
   function fit() {
