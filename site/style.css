@@ -49,6 +49,30 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 0 2rem; min-height: 4.4rem; padding: 0 var(--pad); background: var(--ground); border-bottom: 1px solid var(--line2); }
 .brand { display: inline-flex; align-items: center; gap: .6rem; margin-right: auto; font-size: 1.08rem; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; color: var(--bright); text-decoration: none; }
 .brand img { display: block; }
+/* The logo knocks: the bird draws back and strikes the amber brick twice. It
+   turns about its feet, which are at 40, 38 on the logo's own 64 by 64 grid. */
+.logo { display: block; flex: none; border-radius: 22%; }
+.logo-bird { transform-box: view-box; transform-origin: 40px 38px; }
+/* It knocks twice, rests, and knocks again: one round takes three and a half seconds. */
+@media (prefers-reduced-motion: no-preference) {
+  .logo-bird { animation: logo-knock 3.5s infinite; }
+  .logo-brick { animation: logo-hit 3.5s infinite; }
+  .brand:hover .logo-bird, .brand:hover .logo-brick { animation-duration: 1.6s; }
+}
+@keyframes logo-knock {
+  0% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  5% { transform: rotate(-19deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  8% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  13% { transform: rotate(-16deg); animation-timing-function: cubic-bezier(.6, 0, 1, .7); }
+  16%, 100% { transform: rotate(0deg); }
+}
+@keyframes logo-hit {
+  0%, 7.5% { fill: #ffb84d; }
+  8.5% { fill: #fff6df; }
+  13%, 15.5% { fill: #ffb84d; }
+  16.5% { fill: #fff6df; }
+  26%, 100% { fill: #ffb84d; }
+}
 nav { display: flex; align-items: center; gap: 2rem; }
 nav a { font: .86rem/1.2 var(--mono); color: var(--soft); text-decoration: none; white-space: nowrap; }
 nav a:not(.button):hover { color: var(--bright); }
@@ -92,6 +116,46 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
 .facts dd { font-size: .9rem; color: var(--soft); }
 .sheet { grid-area: sheet; border: 1px solid var(--line2); background: var(--ground); }
 
+/* The woodpecker at the plan's outer wall: filmed footage with its green screen
+   removed, put there by bird.js. The body is a film and the perch a still, so
+   the body can tip forward and knock while the feet stay.
+   Lengths are in the film's own pixels (780 by 940); --u turns one into a page length.
+   The wall stands 877 of them from the left, where the beak lands when it knocks. */
+.pecker { display: none; }
+.pecker .body, .pecker .perch { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pecker .body { transform-origin: 36.54% 76.54%; }
+@media (prefers-reduced-motion: no-preference) { .pecker .body { transition: transform .35s ease-out; } }
+.pecker .ring { position: absolute; left: calc(877 * var(--u) + 4px); top: calc(286 * var(--u) - .75rem); width: .86rem; height: 1.5rem; opacity: 0; transform-origin: 0 50%; }
+@media (min-width: 1121px) {
+  .pitch { position: relative; }
+  /* The words keep clear of the bird's corner, whatever they say. Where that
+     would leave them too narrow a column they take their room, and the bird steps aside. */
+  .pitch .lead { max-width: min(34rem, max(24rem, 100% + var(--gap) - clamp(12rem, 15vw, 16rem) - 1.5rem)); }
+  .pecker.on { --w: clamp(12rem, 15vw, 16rem); --u: calc(var(--w) / 780); display: block; position: absolute; left: calc(100% + var(--gap) - 877 * var(--u)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker.tight { visibility: hidden; }
+}
+/* Where there is no room beside the plan the bird stands on the plan's corner,
+   and the wall it knocks on is the edge of the window. The buttons keep clear of it. */
+@media (max-width: 1120px) {
+  .pitch { position: relative; --w: clamp(4.6rem, 21vw, 6.5rem); --u: calc(var(--w) / 780); }
+  .pitch .links { padding-right: calc(var(--w) + 97 * var(--u) - var(--pad)); }
+  .pecker.on:not(.follow) { display: block; position: absolute; right: calc(97 * var(--u) - var(--pad)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker:not(.follow) .ring { display: none; }
+}
+/* A second bird follows the page once the first screen has scrolled away: it
+   sits in the corner of the window, whose own edge is the wall it knocks on. */
+.pecker.follow:not(.here) { display: none; }
+/* On a phone the corner is where the words are, so it sits in the bar at the
+   top, on the bar's lower edge, and the Menu button is its wall. The bar's own
+   gaps are taken back, so that it fits beside the name on a narrow phone. */
+@media (max-width: 760px) {
+  .pecker.follow.up.on.here { --w: 2.9rem; --u: calc(var(--w) / 780); display: block; position: relative; flex: none; align-self: flex-end; width: var(--w); aspect-ratio: 780 / 940; margin: 0 calc(97 * var(--u) - 2rem) 0 -2rem; cursor: pointer; }
+  .pecker.follow .ring { display: none; }
+}
+@media (min-width: 761px) {
+  .pecker.follow.on.here { --w: clamp(5.5rem, 7vw, 8.5rem); --u: calc(var(--w) / 780); display: block; position: fixed; z-index: 4; left: auto; right: calc(97 * var(--u)); bottom: .25rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker.follow .ring { display: none; }
+}
 .plan { display: block; width: 100%; padding: .9rem 1.25rem; }
 
 .packet rect { fill: var(--raised); stroke: var(--no); stroke-dasharray: 4 3; }

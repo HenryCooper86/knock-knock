@@ -745,6 +745,9 @@ details.since[open] > summary { margin-bottom: .6rem; }
 /* Motion. Each piece answers something: a page that was opened, a change that
    was made, a device that came or went, a device that waits. Nothing moves to
    decorate, and none of it moves for someone who asked for stillness. */
+.brand img { transform-origin: 22% 92%; }
+.brand img.knocks, .brand:hover img, .brand:focus-visible img { animation: peck .7s ease-in-out; }
+@keyframes peck { 0%, 62%, 100% { transform: rotate(0); } 14%, 44% { transform: rotate(11deg); } 28% { transform: rotate(-3deg); } }
 .count.tick { animation: tick .45s ease-out; }
 @keyframes tick { 0% { transform: translateY(-.45rem); opacity: 0; } 60% { transform: translateY(.08rem); } }
 #view.arrive > * { animation: rise .26s ease-out both; }

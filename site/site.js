@@ -19,6 +19,21 @@ if (menu) {
 const links = document.querySelector(".hero .links");
 if (links) watch(links, (on) => document.documentElement.classList.toggle("past", !on), 0);
 
+// Each time another section reaches the middle of the window, the bird that
+// follows the page (bird.js) is told, and knocks. Scrolling fast past several
+// counts once.
+let knocked = -Infinity;
+function knockKnock() {
+  const now = performance.now();
+  if (now - knocked < 2500) return;
+  knocked = now;
+  document.dispatchEvent(new CustomEvent("knock-knock"));
+}
+if ("IntersectionObserver" in window) {
+  const arriving = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) knockKnock(); }, { rootMargin: "-45% 0px -45% 0px" });
+  document.querySelectorAll("main > section").forEach((s) => arriving.observe(s));
+}
+
 // The first screen: what the devices answer to a server that was taken over.
 // #n is the next place in the list of changes. A refused entry never takes it.
 const moves = {

@@ -221,9 +221,9 @@ The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship 
 plain shapes in `icons.js`, with the license next to them, so the page still loads nothing from
 anywhere else.
 
-The logo is a woodpecker's head in two flat shapes, so that it still reads at 16 pixels, and it does
-not move. It is drawn after a public-domain (CC0) silhouette by Ferran Sayol, from
-[PhyloPic](https://www.phylopic.org).
+The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, from
+[PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
+is the knock.
 
 Each colour has one meaning, on the page, on the website and in the phone apps. Amber is the logo and
 the main button of a view, and nothing else. Green is what is online, allowed or done. Blue is what is
@@ -237,6 +237,19 @@ picture, so a switch can be flipped and a device shows its card. Nothing there t
 The website draws the network as a network diagram: device icons on plates, places and groups as dashed
 frames, the internet as a cloud with the server in it, and a green arrow from one device straight to
 another for what a rule allows. Its device icons are Lucide's too.
+
+The website's front page also shows a filmed woodpecker on a log beside that diagram,
+knocking on its frame. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
+with its green screen removed; `site/assets/woodpecker/CREDITS.txt` names the clip and its licence, which
+asks for a credit and is meant for non-commercial projects. The body is a short transparent film and the
+log with the feet a still picture, so `site/bird.js` can tip the body forward to knock while the feet stay
+put. The files ship with the site, so the page still loads nothing from anywhere else.
+
+Where there is no room beside the diagram, the bird stands on the diagram's corner and knocks on the
+edge of the window. A second, smaller one follows the page once the first screen has scrolled away:
+in the corner of the window, and on a phone in the bar at the top beside the Menu button, where it
+covers nothing that is being read. Touch screens get the film as an animated picture, because several
+of them draw a transparent film with a box round it.
 
 The page is laid out for a phone on its own terms and not only narrowed. A table of the made-up
 dashboard becomes a few chips for each line, the six pictures of what you get lie side by side to be

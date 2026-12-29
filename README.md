@@ -192,5 +192,9 @@ and keep their own terms:
   WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
 - **Icons** in the dashboard and on the website: from Lucide, under the
   [ISC license](cmd/knock/web/lucide-license.txt).
+- **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
+  on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.
+  It is not under the MIT license; see its [credits](site/assets/woodpecker/CREDITS.txt) before
+  you reuse it.
 
 WireGuard is a registered trademark of Jason A. Donenfeld.

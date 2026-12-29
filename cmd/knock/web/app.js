@@ -1610,6 +1610,9 @@ function render(force = false) {
   const turned = new Set(state.devices.filter((d) => moved.online.has(d.name) && moved.online.get(d.name) !== d.online).map((d) => d.name));
   moved.online = new Map(state.devices.map((d) => [d.name, d.online]));
   moved.drawn = true;
+  // A device is newly waiting for approval: the logo nods.
+  if (state.waiting.length > moved.waiting) again(document.querySelector(".brand img"), "knocks");
+  moved.waiting = state.waiting.length;
   for (const a of document.querySelectorAll("nav a")) {
     if (a.hash === "#" + at) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -1633,7 +1636,7 @@ function render(force = false) {
   if (turned.size) for (const e of $("view").querySelectorAll("[data-name]")) if (turned.has(e.dataset.name)) again(e, "turned");
 }
 // What the last drawing showed, to move only what changed.
-const moved = { at: "", online: new Map(), drawn: false, rules: null };
+const moved = { at: "", waiting: 0, online: new Map(), drawn: false, rules: null };
 // A network that was just made, taken over or joined opens where it starts.
 let wasPlanning;
 function landed() {
