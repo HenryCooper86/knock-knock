@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
@@ -15,6 +16,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,9 +51,36 @@ func TestVerify(t *testing.T) {
 		"verified as text":       p.Sign(with("email_verified", "true")),
 		"session part expired":   p.Sign(with("exp", time.Now().Add(-time.Hour).Unix())),
 	} {
-		if email, err := v.Verify(t.Context(), token, "nonce"); err != nil || email != "alice@example.com" {
-			t.Errorf("%s: %q %v", name, email, err)
+		if who, err := v.Verify(t.Context(), token, "nonce"); err != nil || who.Email != "alice@example.com" || who.Groups != nil {
+			t.Errorf("%s: %+v %v", name, who, err)
 		}
+	}
+
+	// The provider's groups are an offer, in the words a group has here. What
+	// cannot be a group is left out, and a claim of another shape spoils nothing.
+	for name, c := range map[string]struct {
+		groups any
+		want   []string
+	}{
+		"as they are":       {[]string{"staff", "it"}, []string{"staff", "it"}},
+		"written as here":   {[]string{"Family_Members", " Guests ", "night shift"}, []string{"family-members", "guests", "night-shift"}},
+		"not a group here":  {[]string{"staff", "", "-x", "a/b", "ünder", strings.Repeat("a", 64)}, []string{"staff"}},
+		"repeated":          {[]string{"it", "IT", "it"}, []string{"it"}},
+		"one, not a list":   {"staff", nil},
+		"a list of numbers": {[]int{1, 2}, nil},
+		"an object":         {m{"staff": true}, nil},
+	} {
+		who, err := v.Verify(t.Context(), p.Sign(with("groups", c.groups)), "nonce")
+		if err != nil || who.Email != "alice@example.com" || !slices.Equal(who.Groups, c.want) {
+			t.Errorf("groups %s: %+v %v, want %v", name, who, err, c.want)
+		}
+	}
+	var many []string
+	for i := range 40 {
+		many = append(many, "g"+strconv.Itoa(i))
+	}
+	if who, err := v.Verify(t.Context(), p.Sign(with("groups", many)), "nonce"); err != nil || len(who.Groups) != trust.MaxOfferedGroups {
+		t.Errorf("many groups: %d offered, %v", len(who.Groups), err)
 	}
 
 	// A token the server or a stranger might make up or pass on.
@@ -87,8 +117,8 @@ func TestVerify(t *testing.T) {
 		"empty":                 {"", "nonce", "malformed"},
 		"huge":                  {p.Sign(with("x", strings.Repeat("a", oidc.MaxToken))), "nonce", "malformed"},
 	} {
-		if email, err := v.Verify(t.Context(), c.token, c.nonce); err == nil || email != "" || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: got %q, %v; want an error with %q", name, email, err, c.want)
+		if who, err := v.Verify(t.Context(), c.token, c.nonce); err == nil || who.Email != "" || who.Groups != nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %+v, %v; want an error with %q", name, who, err, c.want)
 		}
 	}
 	if n := p.Requests.Load(); n > 4 {
@@ -151,8 +181,13 @@ func TestSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if email, err := oidc.NewVerifier(p.Config).Verify(t.Context(), token, "nonce"); err != nil || email != p.Email {
-		t.Errorf("%q %v", email, err)
+	if who, err := oidc.NewVerifier(p.Config).Verify(t.Context(), token, "nonce"); err != nil || who.Email != p.Email || who.Groups != nil {
+		t.Errorf("%+v %v", who, err)
+	}
+	// A provider that does not say it knows groups is not asked for them: some
+	// refuse a sign-in that asks for what they do not know.
+	if asked := *p.Asked.Load(); asked != "openid email" {
+		t.Errorf("asked a provider without groups for %q", asked)
 	}
 
 	p.Refuse.Store(true)
@@ -161,8 +196,180 @@ func TestSignIn(t *testing.T) {
 	}
 	wrong := p.Config
 	wrong.Issuer += "/"
-	if err := oidc.Check(t.Context(), wrong.Issuer); err == nil {
+	if err := oidc.Check(t.Context(), wrong); err == nil {
 		t.Error("accepted a provider with another name")
+	}
+}
+
+// A provider that has groups is asked for them, and they come back with the
+// person, for the admin to choose from.
+func TestSignInBringsTheProvidersGroups(t *testing.T) {
+	p := oidctest.New(t)
+	p.Groups = []string{"staff", "night_shift"}
+	token, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := oidc.NewVerifier(p.Config).Verify(t.Context(), token, "nonce")
+	if err != nil || who.Email != p.Email || !slices.Equal(who.Groups, []string{"staff", "night-shift"}) {
+		t.Errorf("%+v %v", who, err)
+	}
+	if asked := *p.Asked.Load(); asked != "openid email groups" {
+		t.Errorf("asked for %q", asked)
+	}
+}
+
+// A provider can know groups and still not tell them to this program. It
+// says so, and the browser is sent to sign in once more without them: a
+// sign-in that worked before groups were asked for goes on working.
+func TestSignInAsksAgainWithoutGroups(t *testing.T) {
+	p := oidctest.New(t)
+	p.Groups = []string{"staff"}
+	p.RefuseGroups.Store(true)
+	token, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if who, err := oidc.NewVerifier(p.Config).Verify(t.Context(), token, "nonce"); err != nil || who.Email != p.Email || who.Groups != nil {
+		t.Errorf("%+v %v", who, err)
+	}
+	if asked := *p.Asked.Load(); asked != "openid email" {
+		t.Errorf("signed in with %q", asked)
+	}
+	// Another refusal is not asked about twice.
+	p.Refuse.Store(true)
+	if _, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) }); err == nil || !strings.Contains(err.Error(), "access_denied") {
+		t.Errorf("refusal: %v", err)
+	}
+}
+
+// A provider that writes what is optional in a way of its own is still one to
+// sign in with: only what it offers besides is not used.
+func TestOddSettingsOfAProvider(t *testing.T) {
+	p := oidctest.New(t)
+	mux := http.NewServeMux()
+	s := httptest.NewServer(mux)
+	defer s.Close()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(m{"issuer": s.URL, "authorization_endpoint": p.Config.Issuer + "/auth", "token_endpoint": p.Config.Issuer + "/token", "jwks_uri": p.Config.Issuer + "/keys",
+			"scopes_supported": "openid email groups", "device_authorization_endpoint": []string{"http://example.com/device"}})
+	})
+	c := trust.SignIn{Issuer: s.URL, ClientID: "x"}
+	if err := oidc.Check(t.Context(), c); err != nil {
+		t.Errorf("refused for what it need not have: %v", err)
+	}
+	c.ByCode = true
+	if err := oidc.Check(t.Context(), c); err == nil {
+		t.Error("an address for codes that cannot be read was taken for one")
+	}
+}
+
+// A person signs in on another device by typing a code. The answer is still
+// for one device's own request, and only where the admins allowed this way.
+func TestSignInByCode(t *testing.T) {
+	p := oidctest.New(t)
+	p.Groups = []string{"staff"}
+	c := p.Config
+	if _, err := oidc.SignInByCode(t.Context(), c, "nonce", func(oidc.Code) { t.Error("showed a code that the settings do not allow") }); err == nil {
+		t.Error("signed in by a code without the admins' leave")
+	}
+	c.ByCode = true
+	if err := oidc.Check(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	typed := func(code oidc.Code) {
+		if !strings.HasPrefix(code.Address, c.Issuer) || !strings.HasSuffix(code.Link, code.Code) || len(code.Code) != 8 {
+			t.Errorf("shown: %+v", code)
+		}
+		if p.Type("not the code") {
+			t.Error("another code was taken")
+		}
+		go func() {
+			time.Sleep(1500 * time.Millisecond) // it has asked once by now, and was told to wait
+			p.Type(code.Code)
+		}()
+	}
+	token, err := oidc.SignInByCode(t.Context(), c, "nonce", typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who, err := oidc.NewVerifier(c).Verify(t.Context(), token, "nonce")
+	if err != nil || who.Email != p.Email || !slices.Equal(who.Groups, []string{"staff"}) {
+		t.Errorf("%+v %v", who, err)
+	}
+	if _, err := oidc.NewVerifier(c).Verify(t.Context(), token, "another"); err == nil {
+		t.Error("the statement counts for another device's request")
+	}
+
+	now := func(code oidc.Code) { p.Type(code.Code) }
+	// A provider that does not tie its answer to the device is of no use.
+	p.DropNonce.Store(true)
+	if _, err := oidc.SignInByCode(t.Context(), c, "nonce", now); err == nil || !strings.Contains(err.Error(), "different device") {
+		t.Errorf("a statement for no device in particular: %v", err)
+	}
+	p.DropNonce.Store(false)
+	p.Refuse.Store(true)
+	if _, err := oidc.SignInByCode(t.Context(), c, "nonce", now); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("refusal: %v", err)
+	}
+	p.Refuse.Store(false)
+	// What stands in front of the provider restarts for a moment: it is asked again.
+	p.Hiccups.Store(2)
+	if _, err := oidc.SignInByCode(t.Context(), c, "nonce", now); err != nil {
+		t.Errorf("after two answers that were not the provider's: %v", err)
+	}
+	if left := p.Hiccups.Load(); left >= 0 {
+		t.Errorf("it was not asked while it was away: %d left", left)
+	}
+	// It knows groups and does not tell them to this program: the code is
+	// asked for once more without them.
+	p.RefuseGroups.Store(true)
+	token, err = oidc.SignInByCode(t.Context(), c, "nonce", now)
+	if who, _ := oidc.NewVerifier(c).Verify(t.Context(), token, "nonce"); err != nil || who.Email != p.Email || who.Groups != nil {
+		t.Errorf("without the groups it may not have: %+v %v", who, err)
+	}
+	p.RefuseGroups.Store(false)
+	// Nobody types it: it ends when the one who waits does.
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	if _, err := oidc.SignInByCode(ctx, c, "nonce", func(oidc.Code) {}); err == nil || !strings.Contains(err.Error(), "nobody signed in") {
+		t.Errorf("nobody typed the code: %v", err)
+	}
+	p.NoCode.Store(true)
+	if err := oidc.Check(t.Context(), c); err == nil || !strings.Contains(err.Error(), "by a code") {
+		t.Errorf("a provider that cannot: %v", err)
+	}
+	if _, err := oidc.SignInByCode(t.Context(), c, "nonce", func(oidc.Code) { t.Error("showed a code") }); err == nil {
+		t.Error("signed in by a code at a provider that has none")
+	}
+	plain := c
+	plain.ByCode = false
+	if err := oidc.Check(t.Context(), plain); err != nil {
+		t.Errorf("a provider without codes is refused for signing in on the device: %v", err)
+	}
+}
+
+// A provider that says to ask less often is asked less often.
+func TestSignInByCodeSlowsDownWhenTold(t *testing.T) {
+	t.Parallel()
+	p := oidctest.New(t)
+	p.SlowDown.Store(true)
+	c := p.Config
+	c.ByCode = true
+	began := time.Now()
+	told := make(chan time.Time, 1)
+	_, err := oidc.SignInByCode(t.Context(), c, "nonce", func(code oidc.Code) {
+		go func() {
+			for p.Slowed.Load() == 0 {
+				time.Sleep(20 * time.Millisecond)
+			}
+			told <- time.Now()
+			p.Type(code.Code)
+		}()
+	})
+	// It asked every second, and now waits six before it asks again.
+	if since := time.Since(<-told); err != nil || since < 5*time.Second || time.Since(began) < 7*time.Second {
+		t.Errorf("signed in %v after it was told to ask less often, %v", since.Round(time.Millisecond), err)
 	}
 }
 
@@ -219,7 +426,7 @@ func TestInsecureRedirect(t *testing.T) {
 		// "localhost" is a name, which could lead anywhere.
 		http.Redirect(w, r, strings.Replace(s.URL, "127.0.0.1", "localhost", 1)+"/there", http.StatusFound)
 	})
-	if err := oidc.Check(t.Context(), s.URL); err == nil || !strings.Contains(err.Error(), "refused redirect") || reached {
+	if err := oidc.Check(t.Context(), trust.SignIn{Issuer: s.URL, ClientID: "x"}); err == nil || !strings.Contains(err.Error(), "refused redirect") || reached {
 		t.Errorf("%v, reached: %v", err, reached)
 	}
 }

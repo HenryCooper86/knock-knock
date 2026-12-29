@@ -142,17 +142,49 @@ export function makeSetup(t) {
 
   // --- Settings ---------------------------------------------------------------
 
+  // Signing in by a code is weaker than signing in on the device, and older
+  // devices cannot read the setting. The dashboard says what it means, and
+  // the change is made only once exactly that is confirmed.
+  function signInSend(body, button, id) {
+    return run(button, "sign-in", { ...body, confirmed: id }, (res) => {
+      if (!res.confirm) return "People can now sign in. Make new join links: links from before do not offer it.";
+      sure("Let people sign in by a code?", "Turn it on", "main", (b) => signInSend(body, b, res.confirm.id),
+        res.confirm.means.map((m) => h("p", {}, m)), (res.confirm.notes ?? []).map((n) => h("p", { className: "banner warn" }, n)));
+      return "";
+    });
+  }
   function signInDialog() {
-    ask("Let people sign in", lede("With an OpenID Connect provider, such as Google or Microsoft, a new device shows you a verified email address instead of only a code. You still approve each device yourself."),
-      form("signin", (v, b) => run(b, "sign-in", { issuer: v.issuer, client_id: v.client, client_secret: v.secret }, "People can now sign in. Make new join links: links from before do not offer it."),
-        field("Provider address", "issuer", { required: true, type: "url", placeholder: "https://accounts.google.com", autocomplete: "off" }, "Where the provider publishes its sign-in details."),
-        field("Client ID", "client", { required: true, autocomplete: "off", className: "code" }, "The provider gives you one when you register knock with it as a desktop program."),
-        field("Client secret, if the provider asks for one", "secret", { autocomplete: "off", className: "code" }, "Every device can read it, so it protects nothing. Some providers want one all the same."),
+    const address = field("Pocket ID's address", "issuer", { required: true, type: "url", placeholder: "https://id.example.com", autocomplete: "off" }, "Where people open it in a browser.");
+    const client = field("Client ID", "client", { required: true, autocomplete: "off", className: "code" }, "Pocket ID shows it once knock-knock is added there.");
+    const secret = field("Client secret, if the provider asks for one", "secret", { autocomplete: "off", className: "code" }, "Every device can read it, so it protects nothing. Some providers want one all the same.");
+    const pocket = h("div", { className: "provider" },
+      h("p", {}, "Pocket ID is a small sign-in service that you run yourself. People sign in with a passkey: a fingerprint, a face or a security key, and no password."),
+      steps([["Add knock-knock to Pocket ID", "As an admin there, add an OIDC client and name it knock-knock. Make it a public client: it then has no secret to keep."],
+        ["Give it this callback URL", "Signing in returns to the device that asked, on a port it chooses, and Pocket ID accepts any port for this address.", h("div", { className: "command value" }, h("code", {}, "http://127.0.0.1/callback"), copy("http://127.0.0.1/callback"))],
+        ["Decide about codes there", "Pocket ID lets someone sign in for a device by a code typed on another one, unless the client says no. Turn off \u201cAllow device code sign-in\u201d on the client, unless you also tick the box below. What Pocket ID allows is what counts: the box below only tells devices to offer it."],
+        ["Copy its client ID to here", "Then, in Pocket ID, see that each person's email address is verified: without that their sign-in does not count here."]]));
+    // One form for every provider: what differs is what it is called and asked.
+    const kind = (e) => {
+      const own = e.target.value === "pocket";
+      pocket.hidden = !own;
+      secret.hidden = own;
+      address.firstChild.textContent = own ? "Pocket ID's address" : "Provider address";
+      address.querySelector("input").placeholder = own ? "https://id.example.com" : "https://accounts.google.com";
+      address.querySelector("small").textContent = own ? "Where people open it in a browser." : "Where the provider publishes its sign-in details.";
+      client.querySelector("small").textContent = own ? "Pocket ID shows it once knock-knock is added there." : "The provider gives you one when you register knock with it as a desktop program.";
+    };
+    secret.hidden = true;
+    ask("Let people sign in", lede("A new device then shows you who signed in for it, by a verified email address, instead of only a code. You still let in each device yourself."),
+      form("signin", (v, b) => signInSend({ issuer: v.issuer, client_id: v.client, client_secret: v.kind === "pocket" ? "" : v.secret, by_code: v.by_code === "on" }, b),
+        choose("Sign in with", "kind", [["pocket", "Pocket ID, which you run yourself"], ["other", "Google, Microsoft or another OpenID Connect provider"]], "pocket", "", { onchange: kind }),
+        pocket, address, client, secret,
+        h("label", { className: "check" }, h("input", { type: "checkbox", name: "by_code" }), h("span", {}, "Also let people sign in on another device, by a code that the new one shows")),
+        h("p", { className: "quiet" }, "That is for devices without a browser, and it is weaker. You are shown what it means before it is turned on. If the provider tells its groups, you see a person's groups when you let their device in."),
         problem(), actions(h("button", { className: "main" }, "Turn on signing in"), cancel())));
   }
   const signInCard = () => card("Signing in",
-    st().sign_in ? h("p", {}, "People sign in with ", h("strong", {}, new URL(st().sign_in).host), " when they add a device, and you see their verified email address before you let it in.")
-      : h("p", {}, "Off. New devices show a code that you type here. With an OpenID Connect provider, such as Google or Microsoft, you approve a verified email address instead."),
+    st().sign_in ? h("p", {}, "People sign in with ", h("strong", {}, new URL(st().sign_in).host), " when they add a device, and you see their verified email address before you let it in.", st().sign_in_by_code && " They can also sign in on another device, by a code that the new one shows.")
+      : h("p", {}, "Off. New devices show a code that you type here. With Pocket ID, which you run yourself, or another OpenID Connect provider such as Google or Microsoft, you approve a verified email address instead."),
     actions(st().sign_in ? h("button", { type: "button", onclick: () => sure("Turn signing in off?", "Turn it off", "remove", (b) => run(b, "sign-in", { issuer: "" }, "Signing in is off. New devices show a code."), h("p", {}, "New devices show a code again. Devices that are already in keep their owner.")) }, "Turn it off")
       : h("button", { type: "button", onclick: signInDialog }, "Set it up")),
     h("p", { className: "quiet" }, "After changing this, make new join links. Signing in never lets a device in by itself: you still approve each one."));

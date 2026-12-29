@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,33 @@ type SignIn struct {
 	// ClientSecret is required by some providers even for programs that cannot
 	// keep one. Every device can read it, so it must not protect anything.
 	ClientSecret string `json:"client_secret,omitempty"`
+	// ByCode lets a person sign in on another device, by typing there a code
+	// that this one shows. It is for devices without a browser. The answer no
+	// longer returns to the device that asked, so someone who holds a join link
+	// can ask a member to type a code for them: an admin turns it on knowingly.
+	ByCode bool `json:"by_code,omitempty"`
+}
+
+// SignInByCodeSince is the first version of knock that reads sign-in settings
+// with ByCode. An older one does not read the entry and stops there.
+const SignInByCodeSince = "0.5.0"
+
+// MaxOfferedGroups is how many of a provider's groups are shown to an admin.
+const MaxOfferedGroups = 16
+
+// OfferedGroups returns those of a provider's group names that can be groups
+// here, in the provider's order and without repeats, written as a group is
+// written here. They are only shown to the admin who lets the device in: the
+// provider puts nothing in a group.
+func OfferedGroups(names []string) (out []string) {
+	for _, n := range names {
+		// Providers write family_members where a group here is family-members.
+		n = strings.NewReplacer("_", "-", " ", "-").Replace(strings.ToLower(strings.TrimSpace(n)))
+		if ValidName(n) && !slices.Contains(out, n) && len(out) < MaxOfferedGroups {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (s SignIn) check() error {

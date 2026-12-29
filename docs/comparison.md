@@ -59,7 +59,7 @@ knock-knock stands on each:
 | NetBird shows | knock-knock |
 |---|---|
 | **Remote access:** policies by group | Done: rules by device, group, network or exit, with an end date and a switch |
-| **Zero trust and identity:** single sign-on, MFA, posture checks | Partly. Signing in names an owner; requirements cover the system, its version and the knock version. No MFA state, no device management or location checks |
+| **Zero trust and identity:** single sign-on, MFA, posture checks | Partly. Signing in names an owner and shows the provider's groups to the admin; with Pocket ID people sign in with a passkey. Requirements cover the system, its version and the knock version. No MFA state of our own, no device management or location checks |
 | **Sites and clouds:** routing peers with failover | Yes for networks: up to four devices lead to one network in a signed order, and each device moves to the next by itself within seconds. Not for exits, and no sharing of load |
 | **AI security:** a gateway to model providers with budgets | Not planned. A different product |
 | **Post-quantum networking:** ML-KEM, one setting | Not built. See row 15 below |
@@ -84,7 +84,7 @@ without trusting the server.
 | 9 | **Kernel WireGuard** on Linux | Already listed as a later optimization. |
 | 10 | **IPv6** inside the network and for routes | Address range in genesis is IPv4 only today. |
 | 11 | **Traffic events and flow logs**; ~~streaming events to a SIEM~~ **Streaming done:** `knock logs add` sends signed changes, refused traffic, alarms and connections from a device to Datadog, Elasticsearch, Wazuh, syslog, an HTTP endpoint or a file. Not tested against the real services. Still missing: flow logs of allowed traffic | The device that verified an event sends it, so the server cannot leave one out unnoticed or make one up. Flow summaries could be signed and uploaded, encrypted to the admin key so the server stores what it cannot read. |
-| 12 | **Identity provider sync** (SCIM): groups from the directory, removal when a person leaves | Runs on the admin's computer and signs group changes. Automatic removal means a key that is online somewhere; it needs the limited keys of item 6. |
+| 12 | **Identity provider sync** (SCIM): groups from the directory, removal when a person leaves | **A first part is done:** when someone signs in, the provider's groups for them are shown to the admin who lets the device in, to press or leave (tested with a real Pocket ID). Nothing follows the directory afterwards. The rest runs on the admin's computer and signs group changes. Automatic removal means a key that is online somewhere; it needs the limited keys of item 6. |
 | 13 | **Lazy connections** for very large networks | Connect on first packet. Matters above our present 500-device scope. |
 | 14 | **Reverse proxy** for publishing a service to the internet; Kubernetes operator; Terraform provider; MDM and EDR integrations | Each is a separate program. None changes the trust model. |
 | 15 | **Post-quantum key exchange.** Rosenpass is deprecated there; 0.85 has a built-in hybrid of X25519 and ML-KEM-1024, experimental and off by default | A preshared key per pair, rotated by a PQ exchange between the two devices. |

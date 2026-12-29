@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -342,6 +343,7 @@ func TestDashboardApproval(t *testing.T) {
 func TestDashboardSignIn(t *testing.T) {
 	n := newTestNet(t)
 	p := oidctest.New(t)
+	p.Groups = []string{"family", "Night_Shift", "not a group!"}
 	n.ok(dispatch(t.Context(), "sign-in", []string{"set", p.Config.Issuer, p.Config.ClientID, "--client-secret", p.Config.ClientSecret}))
 	n.relink()
 	joined := make(chan error, 2)
@@ -379,6 +381,11 @@ func TestDashboardSignIn(t *testing.T) {
 	if real.Email != "alice@example.com" || fake.Email != "" || !strings.Contains(fake.Problem, "different device") {
 		t.Fatalf("%+v %+v", real, fake)
 	}
+	// The provider's groups for Alice are offered with her, as groups are
+	// written here. A sign-in that does not count offers nothing.
+	if !slices.Equal(real.Offered, []string{"family", "night-shift"}) || fake.Offered != nil {
+		t.Fatalf("offered: %v, and with the stolen sign-in: %v", real.Offered, fake.Offered)
+	}
 	for name, in := range map[string]m{
 		"stolen sign-in": {"id": fake.ID, "email": "alice@example.com", "groups": []string{}},
 		"no email":       {"id": fake.ID, "email": "", "groups": []string{}},
@@ -393,6 +400,10 @@ func TestDashboardSignIn(t *testing.T) {
 	n.must("state", m{}, &s)
 	if len(s.Devices) != 1 || s.Devices[0].Owner != "alice@example.com" {
 		t.Fatalf("%+v", s.Devices)
+	}
+	// It is in the group the admin named, and in no other the provider has her in.
+	if !slices.Equal(s.Devices[0].Groups, []string{"family"}) {
+		t.Fatalf("the device is in %v", s.Devices[0].Groups)
 	}
 	// When Alice leaves, everything she signed in with goes in one step,
 	// and only if the page showed exactly those devices.

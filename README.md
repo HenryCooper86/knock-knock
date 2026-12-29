@@ -47,6 +47,10 @@ so a server that has been taken over cannot add a device, open a door or redirec
   internet traffic through another one.
 - **Several admins, with limits.** Owners, managers and enrollers each sign with a key of their
   own, and a change can need two of them. Access can end by itself on a date.
+- **People sign in, and you still decide.** With [Pocket ID](https://github.com/pocket-id/pocket-id),
+  which you run yourself and which uses passkeys, or any OpenID Connect provider, a new device
+  shows you whose it is and the groups they are in there. Your computer checks that, not the server,
+  and no device is let in or put in a group without you.
 - **A dashboard and a canvas on your own computer,** not on the server. Draw the network before
   you build it, then build it one step at a time. Everything can be done in the browser or in a
   terminal.
@@ -84,7 +88,7 @@ server that you have taken over, to try to break in with.
 
 ## Status
 
-**Version 0.4.0. It works, and it is not ready for production.** It has had no independent
+**Version 0.5.0. It works, and it is not ready for production.** It has had no independent
 security review, and there are no releases or installers: you build it with Go, as below. The end of
 the design document lists what else is missing.
 
@@ -172,6 +176,7 @@ recovery, your log system and workflows.
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
     test/e2e/relay.sh      # a device as a relay between two NAT routers; needs Docker
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
+    test/e2e/pocketid.sh   # signing in with a real Pocket ID; needs Docker, downloads its image
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 

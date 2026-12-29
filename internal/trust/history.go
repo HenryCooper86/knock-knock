@@ -78,6 +78,9 @@ func History(id Hash, entries []Signed) ([]Event, error) {
 			ev.Kind = "sign_in"
 			if ev.Text = "Turned signing in off"; p.SignIn.Issuer != "" {
 				ev.Text = "Set signing in to " + p.SignIn.Issuer
+				if p.SignIn.ByCode {
+					ev.Text += ", also by a code typed on another device"
+				}
 			}
 		case p.Servers != nil:
 			ev.Kind = "servers"

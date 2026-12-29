@@ -184,6 +184,56 @@ register `http://127.0.0.1:N/callback`. Use this client for nothing else, becaus
 the sign-in results it passes on. You still approve each device, and a device without a browser can
 be approved by its code. Update knock on every device before you turn this on.
 
+### With Pocket ID, which you run yourself
+
+[Pocket ID](https://github.com/pocket-id/pocket-id) is a small sign-in service of your own. People
+sign in to it with a passkey: a fingerprint, a face or a security key, and no password. knock is
+tested against a real Pocket ID on every change (`test/e2e/pocketid.sh`, with version 3.5.0).
+
+1. In Pocket ID, as an admin, add an OIDC client and name it knock-knock. Make it a public client,
+   which has no secret, and give it the callback URL `http://127.0.0.1/callback`. Pocket ID accepts
+   any port for that address, so no fixed port is needed. Turn off **Allow device code sign-in** on
+   the client, which is on for a new one: see "A device without a browser" below for why.
+2. Tell knock, with the address people open Pocket ID at and the client ID it shows:
+
+       ./bin/knock sign-in set https://id.example.com CLIENT_ID
+
+   In the dashboard it is under Settings, **Signing in**, which shows the same steps.
+3. See that each person's email address is verified in Pocket ID. A sign-in with an address that is
+   not verified does not count: the device says so, and can still be let in by its code.
+
+Pocket ID has to be reached over `https://` under a name, which passkeys need as well. Leave the
+client's signing algorithm at RS256, its default, or ES256: knock reads no other.
+
+**Its groups are offered to you.** When someone signs in, you see the groups Pocket ID has them in:
+`knock pending` lists them, and the dashboard shows them as chips to press when you let the device
+in. They put the device in nothing by themselves. It joins the groups you name:
+
+    ./bin/knock pending
+    ./bin/knock approve CODE --groups night-shift
+
+A group is written here in small letters with hyphens, so `Night_Shift` there is offered as
+`night-shift`, and a name that cannot be a group here is left out. Any provider that tells groups
+when asked for the `groups` scope works the same way.
+
+**A device without a browser** can be signed in for from another one, if you allow it:
+
+    ./bin/knock sign-in set https://id.example.com CLIENT_ID --by-code
+
+`knock join` then also shows a short code and an address. The device's owner opens the address on a
+phone or another computer, signs in there and types the code. In Pocket ID, turn **Allow device code
+sign-in** on for the client as well. That switch is the one that counts: knock's setting only tells
+devices to offer a code, and someone with a join link and another program can ask Pocket ID for one
+whatever knock's setting says. So keep it off in Pocket ID for as long as it is off here. Not every
+provider can tie a code to one device as knock needs; Pocket ID can, so with another provider try
+it with one device first. This way is weaker than signing in on the device: whoever types the code signs
+in for the device that shows it, wherever that device is. Someone who holds a join link can ask a
+member to type a code for them, and their device then shows that member's email address to you. So
+let in only a device you expect from that person, and tell people to type a code only for a device
+of their own. It needs knock 0.5.0 or newer on every server and device, and the command and the
+dashboard say all of this before anything is signed. The phone apps do not sign in yet; they are
+let in by their code.
+
 ## 9. Survive the loss of a server
 
 **Survive the loss of a server.** Start two more servers, on different machines, as in step 1. Each

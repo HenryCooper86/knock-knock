@@ -1118,3 +1118,14 @@ button.block.spare[aria-disabled] { opacity: .4; cursor: not-allowed; }
   [data-menu=small] .count.attn:not(:empty) { display: block; position: absolute; top: .4rem; right: .5rem; width: .5rem; height: .5rem; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; }
 }
 @media (prefers-reduced-motion: reduce) { body, .brand .turn { transition: none; } }
+
+/* Signing in: the steps for a provider, and the provider's groups for the
+   person who knocks, offered as chips that the admin presses or leaves. */
+.provider { display: grid; gap: .8rem; }
+.knocker .signed strong { color: var(--bright); }
+.command.value code::before { content: none; } /* something to paste, not to run */
+.offer { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; color: var(--soft); }
+.offer small { flex-basis: 100%; color: var(--faint); }
+.offer .chip { border-radius: var(--r3); transition: background .15s, border-color .15s, color .15s; }
+.offer .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.offer .chip[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.06); }
