@@ -112,14 +112,22 @@ could be changed to steal the admin key, which would undo the whole design.
   after it, as of the time that change was signed. It is computed on this computer from entries it
   verified. What devices said they ran on that day is not in the log, so requirements are left out,
   and whether a device was switched on is not known either.
-- The map is a network diagram. Devices stand in dashed frames, one for each group, along the top
-  and the bottom; a device's first group decides its frame, and guests and devices in no group have
-  frames of their own. Arrows between them are the open doors. The server stands apart in a cloud
-  with dotted lines to the frames, because it only passes changes on. A device's picture is a guess
-  from its name and its system, and nothing depends on it. Pointing at a device shows a card: its
-  status, owner, groups, what it can open and what opens it, and, once "This computer" has been
-  looked at, whether this computer reaches it directly. The card is built from what the page
-  already holds, so it asks the server nothing.
+- The map is a network diagram of cards. Each group has a card that lists its devices, each with
+  its state in a word, and the networks behind them; a device's first group decides its card, and
+  guests and devices in no group have cards of their own. Where a device of one card may open
+  something on a device of another, one line joins the two cards and names both, however many
+  doors it stands for; its arrow points at what is opened, and a click lists the doors and leads
+  to the rule behind each. One line for each pair of groups keeps the picture readable where a
+  line for each pair of devices did not. The lines run in the gaps between the rows of cards and
+  never across a card, and a label never covers a line that only passes. In a window one card
+  wide there is no room for lines, so each card names the groups it has doors with instead. The
+  server stands apart at the top, joined to nothing, because it only passes changes on. A
+  device's picture is a guess from its name and its system, and nothing depends on it. Pointing
+  at a device shows a card: its status, owner, groups, what it can open and what opens it, and,
+  once "This computer" has been looked at, whether this computer reaches it directly. That card
+  is built from what the page already holds, so it asks the server nothing. The page may set no
+  styles, so the gaps are elements whose height is an attribute, and the lines are drawn from
+  the measured places of the cards.
 - The rules are a table: who, an arrow, where, what, and a switch. The switch writes or removes the
   word `off` in the draft, so flipping it changes nothing until the change is previewed and signed.
   A comment after a rule serves as its name.
