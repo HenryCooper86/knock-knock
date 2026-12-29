@@ -13,8 +13,8 @@ signatures, so a compromised server cannot add a device, open a door or redirect
 - [docs/comparison.md](docs/comparison.md): knock-knock next to NetBird and others.
 
 **Status: version 0.3.0. It works, and it is not ready for production.** It has had no independent
-security review, there are no releases or installers (you build it with Go, as below), and a license
-has not been chosen yet. The end of the design document lists what else is missing.
+security review, and there are no releases or installers: you build it with Go, as below. The end of
+the design document lists what else is missing.
 
 Devices connect directly through most NATs and use an encrypted relay when they cannot. Nothing is
 allowed until an admin-signed policy allows it. Devices reach each other by name, and reach networks
@@ -303,3 +303,19 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
 
 GitHub runs all of these on every pull request and on `main`, and builds the Android app and the
 iPhone app.
+
+## License
+
+knock-knock is under the [MIT license](LICENSE). A few files in this repository come from others
+and keep their own terms:
+
+- **Wintun**, the network driver for Windows in `internal/netif/wintun/`: unmodified files from
+  WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
+- **Icons** in the dashboard and on the website: from Lucide, under the
+  [ISC license](cmd/knock/web/lucide-license.txt).
+- **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
+  on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.
+  It is not under the MIT license; see its [credits](site/assets/woodpecker/CREDITS.txt) before
+  you reuse it.
+
+WireGuard is a registered trademark of Jason A. Donenfeld.
