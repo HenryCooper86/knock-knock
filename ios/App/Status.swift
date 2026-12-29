@@ -7,8 +7,10 @@ struct Peer: Identifiable, Equatable {
     let connected: Bool
     /// False when no rule lets either device open anything on the other.
     let linked: Bool
-    /// "direct", "relay", or empty when there is no way to it.
+    /// "direct", "through" a device that is a relay, "relay" for a server's, or empty when there is no way to it.
     let path: String
+    /// The relay that carries, when the path is through one.
+    let through: String
     let rttMillis: Double
     /// What this device may open there, and what that one may open here, in the words of the rules.
     let out: String
@@ -60,7 +62,7 @@ struct Status: Equatable {
             policy: flag(o, "policy"), expires: text(o, "expires"), unmet: list(o, "unmet"),
             peers: records("peers").map {
                 Peer(name: text($0, "name"), ip: text($0, "ip"), connected: flag($0, "connected"), linked: flag($0, "linked"),
-                     path: text($0, "path"), rttMillis: ($0["rtt_ms"] as? NSNumber)?.doubleValue ?? 0,
+                     path: text($0, "path"), through: text($0, "through"), rttMillis: ($0["rtt_ms"] as? NSNumber)?.doubleValue ?? 0,
                      out: text($0, "out"), into: text($0, "in"), unmet: list($0, "unmet"), ahead: flag($0, "ahead"), forked: flag($0, "forked"))
             }.sorted { $0.name < $1.name },
             routes: records("routes").filter { !flag($0, "serve") }.map {

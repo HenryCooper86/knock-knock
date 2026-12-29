@@ -39,7 +39,7 @@ func TestCannotFloodThirdParty(t *testing.T) {
 		b.mu.Lock()
 		b.peers[id].lastRound, b.peers[id].callGap = time.Time{}, 0 // the worst case for the per-address limit
 		b.mu.Unlock()
-		b.onProbe(s.seal(call, tx, receipt{}), id, netip.AddrPort{})
+		b.onProbe(s.seal(call, tx, receipt{}), id, netip.AddrPort{}, nil)
 		time.Sleep(5 * time.Millisecond)
 	}
 	got := 0
@@ -67,7 +67,7 @@ func TestReplayedCallIsIgnored(t *testing.T) {
 		var tx txID
 		binary.BigEndian.PutUint64(tx[:], uint64(at.UnixMilli()))
 		b.peers[id].lastRound, b.peers[id].callGap = time.Time{}, 0
-		b.onProbe(s.seal(call, tx, receipt{}), id, netip.AddrPort{})
+		b.onProbe(s.seal(call, tx, receipt{}), id, netip.AddrPort{}, nil)
 		return b.peers[id].lastRound
 	}
 	now := time.Now()
@@ -81,14 +81,14 @@ func TestReplayedCallIsIgnored(t *testing.T) {
 
 func TestReplayedPingsAreBounded(t *testing.T) {
 	now := time.Now()
-	b := &Bind{recv: map[netip.AddrPort]*received{}}
+	b := &Bind{recv: map[source]*received{}}
 	p := &peer{}
 	ip := netip.MustParseAddr("198.51.100.1")
 	genuine := &candidate{addr: netip.AddrPortFrom(ip, 1), learned: true, lastPing: now}
 	p.learn(genuine, now)
 	for i := range maxSources + 500 {
 		a := netip.AddrPortFrom(ip, uint16(i+2))
-		b.receipts(a, session{}, now)
+		b.receipts(source{addr: a}, session{}, now)
 		p.learn(&candidate{addr: a, learned: true, lastPing: now}, now)
 	}
 	if len(b.recv) > maxSources || len(p.cands) > maxLearned {

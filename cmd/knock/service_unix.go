@@ -83,7 +83,7 @@ func (h serviceHost) installed() (upOptions, bool) {
 		return upOptions{}, false
 	}
 	s := string(raw)
-	o := upOptions{Router: strings.Contains(s, "--router"), ExitNode: strings.Contains(s, "--exit-node")}
+	o := upOptions{Router: strings.Contains(s, "--router"), ExitNode: strings.Contains(s, "--exit-node"), Relay: strings.Contains(s, "--relay")}
 	words := strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" \t\n<>", r) })
 	for i, w := range words {
 		var next string

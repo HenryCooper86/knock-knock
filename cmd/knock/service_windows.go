@@ -78,6 +78,7 @@ func optionsOf(command string) upOptions {
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&o.Router, "router", false, "")
 	fs.BoolVar(&o.ExitNode, "exit-node", false, "")
+	fs.BoolVar(&o.Relay, "relay", false, "")
 	fs.StringVar(&o.UseExit, "use-exit", "", "")
 	fs.IntVar(&o.Port, "port", 0, "")
 	fs.Parse(args[2:]) // after the program and "up"

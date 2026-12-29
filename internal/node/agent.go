@@ -49,6 +49,7 @@ type Options struct {
 	Endpoints []netip.AddrPort // extra addresses to announce, such as a port forward
 	Router    bool             // forward for routes that an admin assigns to this device
 	ExitNode  bool             // forward to the internet for an exit that an admin assigns to this device
+	Relay     bool             // carry packets between devices that cannot reach each other, if an admin makes this device a relay
 	Exit      string           // name of the exit to send this device's internet traffic through
 	Mark      uint32           // put on this program's own packets, which must not enter an exit
 	DNS       bool             // use the DNS servers the log names
@@ -69,6 +70,8 @@ type Options struct {
 	streamTick    time.Duration // tests: how often events are sent on
 	report        *trust.Report // tests: say this instead of what the device runs
 	mute          bool          // tests: answer no question about forwarding, as a knock from before them
+	// tests: addresses this device cannot send to, as if a NAT were in the way
+	unreachable func(netip.AddrPort) bool
 }
 
 type access struct{ in, out policy.Set }
@@ -76,6 +79,7 @@ type access struct{ in, out policy.Set }
 type peer struct {
 	device    trust.Device
 	linked    bool // the policy connects us, so WireGuard knows it
+	hop       bool // not linked, and a path to it is kept: it is a relay, or this device carries for it
 	announced trust.Announcement
 	signed    trust.Signed
 	kicked    time.Time      // last handshake attempt
@@ -122,6 +126,9 @@ type Agent struct {
 	// via is the device each network with several is reached through now,
 	// by the network's name.
 	via map[string]trust.Key
+
+	carrying     bool // this device carries packets for others now
+	askedToCarry bool // an admin made it a relay, when last looked
 
 	routeProblems map[string]string // by route name
 	exitProblem   string
@@ -236,12 +243,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer cancel(nil)
 	var wg sync.WaitGroup
 	// The paths outlive the rest by a moment, so that a device that leads
-	// to a network can still say through the relay that it stops.
+	// to a network, or carries for others, can still say that it stops.
 	paths, stopPaths := context.WithCancel(context.WithoutCancel(ctx))
 	pathsDone := make(chan struct{})
 	go func() { a.bind.Run(paths); close(pathsDone) }()
 	defer func() {
-		if a.left.Swap(false) {
+		left := a.left.Swap(false)
+		if a.bind.StopCarrying() || left {
 			time.Sleep(200 * time.Millisecond)
 		}
 		stopPaths()
@@ -453,6 +461,7 @@ func (a *Agent) reconcile() error {
 			a.unlink(p)
 		}
 		clear(a.peers)
+		a.carryNothing()
 		return ErrRevoked
 	}
 	// An expired device is a stranger until an admin renews it. It keeps
@@ -463,6 +472,7 @@ func (a *Agent) reconcile() error {
 		for _, p := range a.peers {
 			errs = errors.Join(errs, a.unlink(p))
 		}
+		a.carryNothing()
 		if !a.expired {
 			slog.Warn("this device has expired and is disconnected until an admin renews it", "since", self.Expires)
 		}
@@ -549,6 +559,7 @@ func (a *Agent) reconcile() error {
 		}
 		slog.Info("peer connected by policy", "name", d.Name, "ip", d.IP)
 	}
+	a.carry(self)
 	a.watch(routes.watch, time.Now())
 	return errs
 }
@@ -583,15 +594,20 @@ func (a *Agent) remember(p *trust.Policy, self, d trust.Device) access {
 	return now
 }
 
+// unlink takes a peer out of WireGuard and forgets the paths to it. One that
+// this device still sends through, or carries for, gets its path back from
+// carry, without WireGuard.
 func (a *Agent) unlink(p *peer) error {
-	if !p.linked {
+	if !p.linked && !p.hop {
 		return nil
 	}
-	if err := a.engine.remove(p.device.WireGuard); err != nil {
-		return err
+	if p.linked {
+		if err := a.engine.remove(p.device.WireGuard); err != nil {
+			return err
+		}
 	}
 	a.bind.RemovePeer(p.device.Identity)
-	p.linked, p.watched = false, false
+	p.linked, p.watched, p.hop = false, false, false
 	return nil
 }
 
@@ -620,6 +636,7 @@ func (a *Agent) dialable(overlay netip.Prefix) func(netip.AddrPort) bool {
 		ip := ep.Addr().Unmap()
 		return ep.IsValid() && ep.Port() != 0 && !ip.IsUnspecified() && !ip.IsMulticast() && ip.Zone() == "" &&
 			(!ip.IsLoopback() || a.opt.allowLoopback) &&
+			(a.opt.unreachable == nil || !a.opt.unreachable(ep)) &&
 			!overlay.Contains(ip) && !a.routing.Load().tunneled(ip) // would route the tunnel through itself
 	}
 }
@@ -748,7 +765,7 @@ func (a *Agent) kickLoop(ctx context.Context) error {
 				}
 				continue
 			}
-			if time.Since(p.kicked) < max(p.wait, kickInterval) || !st.Relay && !st.Testing && !st.Direct.IsValid() {
+			if time.Since(p.kicked) < max(p.wait, kickInterval) || !st.Relay && !st.Testing && !st.Direct.IsValid() && st.Through == (trust.Key{}) {
 				continue
 			}
 			p.kicked, p.wait = time.Now(), min(max(p.wait, kickInterval/2)*2, maxKickInterval)

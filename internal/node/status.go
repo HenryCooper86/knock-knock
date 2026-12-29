@@ -44,6 +44,9 @@ type Status struct {
 	Routes []RouteStatus `json:"routes"`
 	// Exit is where this device's internet traffic goes, if it asked for one.
 	Exit *RouteStatus `json:"exit,omitempty"`
+	// Relay says how this device stands as a relay and which relays it can
+	// send through. It is absent in a network that has none.
+	Relay *RelayStatus `json:"relay,omitempty"`
 	// DNS lists the signed DNS servers in use here, by domain.
 	DNS        []DNSStatus    `json:"dns,omitempty"`
 	DNSProblem string         `json:"dns_problem,omitempty"`
@@ -124,8 +127,11 @@ type PeerStatus struct {
 	// runs. With any, this device lets it open nothing.
 	Unmet  []string `json:"unmet,omitempty"`
 	Linked bool     `json:"linked"`
-	// Path is "direct", "relay" or empty when there is no way to reach the peer.
-	Path      string    `json:"path"`
+	// Path is "direct", "through" a device that is a relay, "relay" for the
+	// servers' relay, or empty when there is no way to reach the peer.
+	Path string `json:"path"`
+	// Through names the relay that carries, when Path is "through".
+	Through   string    `json:"through,omitempty"`
 	Endpoint  string    `json:"endpoint,omitempty"`
 	RTTMillis float64   `json:"rtt_ms,omitempty"`
 	Handshake time.Time `json:"handshake,omitzero"`
@@ -162,13 +168,19 @@ func (a *Agent) Status() (Status, error) {
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),
 		}
-		if r := a.bind.Status(id); r.Direct.IsValid() {
+		if r := a.bind.Status(id); !p.linked {
+			// A path may be kept to it for carrying, which says nothing
+			// about reaching it: the rules do not connect the two.
+		} else if r.Direct.IsValid() {
 			ps.Path, ps.Endpoint, ps.RTTMillis = "direct", r.Direct.String(), float64(r.RTT.Microseconds())/1000
+		} else if via, ok := a.peers[r.Through]; ok {
+			ps.Path, ps.Through, ps.RTTMillis = "through", via.device.Name, float64(r.RTT.Microseconds())/1000
 		} else if r.Relay {
 			ps.Path = "relay"
 		}
 		s.Peers = append(s.Peers, ps)
 	}
+	s.Relay = a.relayStatus()
 	r := a.routeAccess(self, nil)
 	for _, x := range slices.Concat(r.serve, r.use) {
 		serve := x.Through(self.Identity)

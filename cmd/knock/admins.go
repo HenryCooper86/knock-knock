@@ -292,6 +292,16 @@ func signCommand(ctx context.Context, fset *flag.FlagSet) func([]string) error {
 				fmt.Println("Note:", note)
 			}
 		}
+		if p.SetRelay != nil {
+			if d, ok := s.log.Device(p.SetRelay.Device); ok {
+				for _, line := range relayMeans(d.Name, p.SetRelay.On) {
+					fmt.Println(line)
+				}
+			}
+			for _, note := range relayNotes(s.log, s.said) {
+				fmt.Println("Note:", note)
+			}
+		}
 		printChanges(cs)
 		if !*yes {
 			if err := confirm("Sign this as the second admin?"); err != nil {

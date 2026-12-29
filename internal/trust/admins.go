@@ -35,7 +35,7 @@ type Admin struct {
 const (
 	KindRules    = "rules"    // replacing the access rules
 	KindGroups   = "groups"   // changing a device's groups
-	KindNetworks = "networks" // networks behind devices, exits and DNS servers
+	KindNetworks = "networks" // networks behind devices, exits, DNS servers and relays
 	KindDevices  = "devices"  // removing a device or changing when it expires
 	KindAdmins   = "admins"   // admins, their roles, and this setting itself
 )
@@ -77,7 +77,7 @@ func (c *change) kind() string {
 		return KindRules
 	case c.SetGroups != nil:
 		return KindGroups
-	case c.SetRoute != nil, c.RemoveRoute != nil, c.SetDNS != nil, c.RemoveDNS != nil:
+	case c.SetRoute != nil, c.RemoveRoute != nil, c.SetDNS != nil, c.RemoveDNS != nil, c.SetRelay != nil:
 		return KindNetworks
 	case c.RevokeDevice != nil, c.SetExpiry != nil:
 		return KindDevices

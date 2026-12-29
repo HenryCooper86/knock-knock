@@ -744,7 +744,7 @@ function drawDevices() {
     .sort((a, b) => (SORTS[sortBy](a, b) || a.name.localeCompare(b.name)) * (sortUp ? 1 : -1));
   deviceList.replaceChildren(list.length ? table([by("name", "Device"), by("ip", "Address"), "Groups", by("system", "System"), by("knock", "knock"), by("state", "State"), by("expires", "Expires"), ""], list.map((d) => [
     h("button", { className: "name", "data-name": d.name, onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
-    h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : chips(d.groups),
+    h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : h("span", { className: "stack" }, chips(d.groups), d.relay && h("a", { className: "chip role", href: "#networks", title: "Devices that cannot reach each other directly may send through it" }, "relay")),
     runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
     h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
       d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", "aria-label": `Remove ${d.name}`, title: "Remove", onclick: () => removeDialog(d) }, icon("trash"))]]), "rows")
@@ -788,6 +788,7 @@ async function deviceDrawer(name) {
       row("System", runs(d) ? [runs(d), d.system === "linux" && h("small", {}, "the version of its kernel")] : "It has not said"), row("knock", d.knock ? h("span", { className: "num" }, d.knock) : "It has not said"),
       row("Reachable at", d.endpoints.length ? h("span", { className: "num" }, d.endpoints.join(", ")) : "Not announced"),
       routes.length ? row("Leads to", routes.map((r) => `${r.name} (${r.prefix})`).join(", ")) : null,
+      d.relay ? row("Relay", "Devices that cannot reach each other directly may send through it. It cannot read what it carries.") : null,
       row("WireGuard key", [h("code", { title: d.key }, short(d.key)), " ", copy(d.key)]), row("Identity key", [h("code", { title: d.id }, short(d.id)), " ", copy(d.id)])),
     past.length ? [h("h3", {}, "History"), timeline(past)] : null);
   dlg.className = "drawer";
@@ -943,6 +944,31 @@ function dnsDialog() {
       domain, field("Server addresses", "servers", { required: true, placeholder: "10.0.0.53" }, "One to three addresses, separated by commas."), problem(),
       actions(h("button", { className: "main" }, "Set servers"), cancel())));
 }
+// A device that carries for two others, in place of a server. The page shows
+// what the change means, as the dashboard worked it out, and confirms exactly that.
+function relaySend(name, on, button, id) {
+  return run(button, "relay-set", { device: name, on, confirmed: id }, (res) => {
+    if (res.confirm) {
+      sure(on ? `Make ${name} a relay?` : `Stop ${name} being a relay?`, on ? "Make it a relay" : "Stop it", on ? "main" : "remove", (b) => relaySend(name, on, b, res.confirm.id),
+        res.confirm.means.map((t) => h("p", {}, t)), notes(res.confirm.notes));
+      return "";
+    }
+    if (!on) return `${name} is no longer a relay.`;
+    next(`${name} is a relay`, lede("One thing is left. Until it is done, it carries nothing."),
+      steps([[`On ${name}, open knock and go to This computer`, "Tick that it carries for devices that cannot reach each other, and save. This is how that device agrees to it.", terminal("sudo knock service install --relay")]]),
+      actions(cancel("Done")));
+    return "";
+  });
+}
+// A guest is from outside, and the phone apps only connect.
+const relayable = () => state.devices.filter((d) => !d.relay && !d.guest && d.system !== "ios" && d.system !== "android");
+function relayDialog() {
+  const can = relayable().map((d) => [d.name, `${d.name}${d.online ? "" : " (offline)"}`]);
+  ask("Add a relay", lede("Two devices behind strict routers sometimes cannot reach each other directly. They then send through a server. A relay is a device of yours that carries for them instead: often closer, and still there when no server can be reached."),
+    form("relay", (v, b) => relaySend(v.device, true, b, ""),
+      choose("Which device", "device", can, null, "One that stays switched on and that others can reach: with a public address, or a forwarded UDP port. A phone cannot be one."), problem(),
+      actions(h("button", { className: "main" }, "Review the change"), cancel())));
+}
 function networksView() {
   const users = (name) => state.access ? state.access.filter((a) => a.to === name).length : null;
   const rows = (list, lost) => list.map((r) => [h("strong", {}, r.name), r.exit ? "The internet" : h("span", { className: "num" }, r.prefix),
@@ -954,18 +980,23 @@ function networksView() {
   const nets = state.routes.filter((r) => !r.exit), exits = state.routes.filter((r) => r.exit);
   const allNames = (d) => d.domain === ".";
   const need = !state.devices.length && h("p", { className: "quiet" }, "Add a device first.");
+  const relays = state.devices.filter((d) => d.relay);
   return [head("Networks", "Reach things beyond your devices: a printer, an office, the internet through home, and names only your own servers know."),
     cols([
       panel("Networks behind a device", !need && add("Add a network", networkDialog), lede("For things that cannot run knock, such as a printer or an office network."),
         nets.length ? table(["Name", "Address", "Through", "Who may use it", ""], rows(nets, (r) => `Devices can no longer reach ${r.prefix} through ${routers(r).join(" or ")}.`)) : need || h("p", { className: "quiet" }, "None yet.")),
       panel("Exits", !need && add("Add an exit", exitDialog), lede("Send a device's internet traffic through another one, for example from a café through home."),
         exits.length ? table(["Name", "Reaches", "Leaves at", "Who may use it", ""], rows(exits, (r) => `Devices that use ${r.name} lose their internet connection until they are started without it.`)) : need || h("p", { className: "quiet" }, "None yet.")),
+      panel("Relays", !need && relayable().length > 0 && add("Add a relay", relayDialog), lede("A device of yours that carries for two others when they cannot reach each other directly, in place of a server."),
+        relays.length ? table(["Device", "State", "knock", ""], relays.map((d) => [h("button", { className: "link", onclick: () => deviceDrawer(d.name) }, h("strong", {}, d.name)), dot(d), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
+          h("button", { className: "small remove", onclick: (e) => relaySend(d.name, false, e.currentTarget, "") }, "Remove")])) : need || h("p", { className: "quiet" }, "None. Devices that cannot reach each other directly send through a server.")),
       panel("DNS servers", add("Set DNS servers", dnsDialog), lede("Which servers turn names into addresses, for example the names of an office."),
         state.dns.length ? table(["Names", "Servers", "Used by", ""], state.dns.map((d) => [h("strong", {}, allNames(d) ? "Every other name" : d.domain), h("span", { className: "num" }, d.servers.join(", ")), allNames(d) ? "Devices that use an exit" : "Every device",
           h("button", { className: "small remove", onclick: () => sure(`Remove the DNS servers for ${allNames(d) ? "every other name" : d.domain}?`, "Remove", "remove", (b) => run(b, "dns-remove", { domain: d.domain }, "Removed. Devices ask their usual DNS servers again."),
             h("p", {}, "Devices go back to the DNS servers their own network gives them for these names.")) }, "Remove")])) : h("p", { className: "quiet" }, "None. Devices use the servers their own network gives them."))],
     help("Three parties must agree", "You, by adding it here and writing a rule. The device that passes traffic on, by how it is started. And for an exit, each device that uses it.",
-      "So neither an admin nor a server can quietly send a device's traffic somewhere else.", "An exit opens the internet only. Private networks always need an entry and a rule of their own."))];
+      "So neither an admin nor a server can quietly send a device's traffic somewhere else.", "An exit opens the internet only. Private networks always need an entry and a rule of their own.",
+      "A relay is different: it opens nothing. What it carries stays encrypted between the two devices, and the rules decide who may talk as before."))];
 }
 
 // Rules can be written without knowing how they are spelled.
@@ -1145,7 +1176,7 @@ function rulesView() {
 let kind = "all", sought = "";
 const eventList = h("div");
 const kinds = { all: "Everything", devices: "Devices", access: "Rules and groups", invites: "Invites", networks: "Networks", admins: "Admins and second signatures", setup: "Servers and sign-in" };
-const kindOf = { device: "devices", revoke_device: "devices", set_expiry: "devices", set_dns: "networks", remove_dns: "networks", set_admin: "admins", remove_admin: "admins", two_person: "admins", propose: "admins", approve: "admins", reject: "admins", set_groups: "access", policy: "access", invite: "invites", revoke_invite: "invites", set_route: "networks", remove_route: "networks", genesis: "setup", servers: "setup", sign_in: "setup" };
+const kindOf = { device: "devices", revoke_device: "devices", set_expiry: "devices", set_dns: "networks", remove_dns: "networks", set_admin: "admins", remove_admin: "admins", two_person: "admins", propose: "admins", approve: "admins", reject: "admins", set_groups: "access", policy: "access", invite: "invites", revoke_invite: "invites", set_route: "networks", remove_route: "networks", set_relay: "networks", genesis: "setup", servers: "setup", sign_in: "setup" };
 function drawEvents() {
   const q = sought.trim().toLowerCase();
   const list = events.list.filter((e) => (kind === "all" || kindOf[e.kind] === kind) && (!q || (e.text + " " + e.by).toLowerCase().includes(q)));

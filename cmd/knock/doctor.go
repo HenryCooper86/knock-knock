@@ -146,8 +146,10 @@ func diagnose(s node.Status, peer string, now time.Time) (out []finding) {
 	switch {
 	case p.Connected && p.Path == "direct":
 		ok("Connected directly to %s, %.0f ms away.", p.Endpoint, p.RTTMillis)
+	case p.Connected && p.Path == "through":
+		ok("Connected through %s, a device that an admin made a relay, %.0f ms away. The two devices' routers do not let them reach each other directly. %s cannot read what it carries.", p.Through, p.RTTMillis, p.Through)
 	case p.Connected:
-		ok("Connected through a relay. That works and is slower: the two devices' routers do not let them reach each other directly.")
+		ok("Connected through a server. That works and is slower: the two devices' routers do not let them reach each other directly. A device with a public address that an admin makes a relay ('knock relay add') can carry instead.")
 	case p.Handshake.IsZero() && p.Path == "":
 		bad(fmt.Sprintf("Check that %s is switched on and that 'knock status' there says it is connected.", p.Name),
 			"%s has not been heard from. It is switched off, offline, or not running knock.", p.Name)

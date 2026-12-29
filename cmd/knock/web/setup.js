@@ -200,12 +200,14 @@ export function makeSetup(t) {
     clearTimeout(hereTimer);
     if (t.section() === "here") hereTimer = setTimeout(hereRefresh, here?.trying.busy ? 1200 : 5000);
   }
-  const optionFields = () => (here.forward ? [h("h3", {}, "What this computer does for others"),
+  const optionFields = () => [h("h3", {}, "What this computer does for others"),
     h("div", { className: "checks" },
-      h("label", { className: "check" }, h("input", { type: "checkbox", name: "router", checked: here.options.router }), h("span", {}, "Pass traffic on to a network behind it, such as an office or a printer")),
-      h("label", { className: "check" }, h("input", { type: "checkbox", name: "exit_node", checked: here.options.exit_node }), h("span", {}, "Carry other devices' internet traffic, as an exit"))),
-    choose("Send this computer's internet traffic through", "use_exit", [["", "Nothing: straight to the internet"], ...(st().routes ?? []).filter((r) => r.exit).map((r) => [r.name, `${r.name}, on ${r.via}`]), ...(here.options.use_exit && !(st().routes ?? []).some((r) => r.name === here.options.use_exit) ? [[here.options.use_exit, here.options.use_exit]] : [])], here.options.use_exit)] : null);
-  const optionsOf = (form) => (here.forward ? { router: form.elements.router.checked, exit_node: form.elements.exit_node.checked, use_exit: form.elements.use_exit.value, port: here.options.port } : { router: false, exit_node: false, use_exit: "", port: here.options.port });
+      here.forward && h("label", { className: "check" }, h("input", { type: "checkbox", name: "router", checked: here.options.router }), h("span", {}, "Pass traffic on to a network behind it, such as an office or a printer")),
+      here.forward && h("label", { className: "check" }, h("input", { type: "checkbox", name: "exit_node", checked: here.options.exit_node }), h("span", {}, "Carry other devices' internet traffic, as an exit")),
+      h("label", { className: "check" }, h("input", { type: "checkbox", name: "relay", checked: here.options.relay }), h("span", {}, "Carry for devices that cannot reach each other directly, as a relay"))),
+    h("p", { className: "quiet" }, "Each of these takes an admin as well: ticking one is how this computer agrees to it."),
+    here.forward && choose("Send this computer's internet traffic through", "use_exit", [["", "Nothing: straight to the internet"], ...(st().routes ?? []).filter((r) => r.exit).map((r) => [r.name, `${r.name}, on ${r.via}`]), ...(here.options.use_exit && !(st().routes ?? []).some((r) => r.name === here.options.use_exit) ? [[here.options.use_exit, here.options.use_exit]] : [])], here.options.use_exit)];
+  const optionsOf = (form) => ({ ...(here.forward ? { router: form.elements.router.checked, exit_node: form.elements.exit_node.checked, use_exit: form.elements.use_exit.value } : { router: false, exit_node: false, use_exit: "" }), relay: form.elements.relay.checked, port: here.options.port });
   // The answer comes at once; what happens next shows as the page looks again.
   const asking = () => { setTimeout(hereRefresh, 200); return "Your computer is asking for the administrator's password."; };
   const rootNote = (why = "add a network connection, and to start with the computer from now on") => h("p", { className: "fact yes" }, icon("lock"), h("span", {}, `Your computer asks for its administrator password in a window of its own. knock needs it to ${why}.`));
@@ -314,13 +316,17 @@ export function makeSetup(t) {
 
     if (here.running && here.status) {
       const x = here.status;
-      const path = (p) => (!p.connected ? "–" : p.path === "direct" ? `Direct, ${p.rtt_ms ? p.rtt_ms.toFixed(1) + " ms" : "measuring"}` : p.path === "relay" ? "Through a server" : "–");
+      const path = (p) => (!p.connected ? "–" : p.path === "direct" ? `Direct, ${p.rtt_ms ? p.rtt_ms.toFixed(1) + " ms" : "measuring"}` : p.path === "through" ? `Through ${p.through}${p.rtt_ms ? ", " + p.rtt_ms.toFixed(1) + " ms" : ""}` : p.path === "relay" ? "Through a server" : "–");
       const bad = here.findings.filter((f) => !f.ok);
       out.push(card([icon("computer"), `${x.name}, on ${x.network}`],
         h("dl", { className: "facts wide" }, h("dt", {}, "Address"), h("dd", {}, h("span", { className: "num" }, x.ip)),
           h("dt", {}, "Server"), h("dd", {}, x.connected ? ["Connected to ", h("span", { className: "num" }, x.server)] : h("span", { className: "state bad" }, "Not connected", x.server_error ? ": " + x.server_error : "")),
           x.expires && [h("dt", {}, "Expires"), h("dd", {}, when(x.expires), h("small", {}, "Unless an admin renews it."))],
           x.exit && [h("dt", {}, "Internet through"), h("dd", {}, `${x.exit.name}, on ${x.exit.via}`, x.exit.problem && h("small", {}, x.exit.problem))],
+          x.relay?.signed && [h("dt", {}, "Relay"), h("dd", {}, x.relay.on ? `Carries for devices that cannot reach each other directly: ${plural(x.relay.devices ?? 0, "device")} in the last half minute.`
+            : h("span", { className: "state wait" }, "An admin made this computer a relay, and it has not agreed"), !x.relay.on && h("small", {}, "Tick it under How it runs, below, and save."))],
+          x.relay?.others?.length > 0 && [h("dt", {}, "Relays it can use"), h("dd", {}, x.relay.others.map((o) => `${o.name} (${o.reached ? (o.rtt_ms ? o.rtt_ms.toFixed(1) + " ms" : "reached") : "not reached"})`).join(", "),
+            h("small", {}, "For devices it cannot reach directly."))],
           h("dt", {}, "Starts with the computer"), h("dd", {}, here.service ? "Yes" : "No. It runs until the terminal that started it is closed."))),
       h("section", { className: "card flush" }, h("div", { className: "cardhead" }, h("h2", {}, bad.length ? `${plural(bad.length, "thing")} to look at` : "Nothing is wrong, as far as knock can tell"),
         h("label", { className: "inline" }, "Look at", h("select", { "aria-label": "Look at one device", onchange: (e) => { looking = e.target.value; hereRefresh(); } }, h("option", { value: "" }, "every device"), x.peers.map((p) => h("option", { value: p.name, selected: p.name === looking }, p.name))))),
@@ -330,8 +336,8 @@ export function makeSetup(t) {
           : h("p", { className: "quiet pad" }, "No other device yet.")),
       logsCard(x));
       if (here.service) {
-        out.push(card("How it runs", form("hererun", (v, b) => run(b, "here-run", { run: true, options: optionsOf(b.form) }, asking), optionFields(), here.forward && rootNote(), problem(),
-          actions(here.forward && h("button", {}, "Save and restart"), h("button", { type: "button", className: "remove", onclick: () => sure("Disconnect this computer?", "Disconnect", "remove", (b) => run(b, "here-run", { run: false, options: {} }, asking),
+        out.push(card("How it runs", form("hererun", (v, b) => run(b, "here-run", { run: true, options: optionsOf(b.form) }, asking), optionFields(), rootNote(), problem(),
+          actions(h("button", {}, "Save and restart"), h("button", { type: "button", className: "remove", onclick: () => sure("Disconnect this computer?", "Disconnect", "remove", (b) => run(b, "here-run", { run: false, options: {} }, asking),
             h("p", {}, "knock stops, and no longer starts with the computer. This computer stays a member of the network and can be connected again."), rootNote()) }, "Disconnect")))));
       }
     } else if (!tr.busy) {
@@ -370,7 +376,7 @@ export function makeSetup(t) {
   // How this computer reaches another device, once "This computer" has been looked at.
   const pathTo = (name) => {
     const p = here?.running && here.status?.peers.find((x) => x.name === name);
-    return p && p.connected ? (p.path === "direct" ? `Direct${p.rtt_ms ? ", " + p.rtt_ms.toFixed(1) + " ms" : ""}` : p.path === "relay" ? "Through a server" : null) : null;
+    return p && p.connected ? (p.path === "direct" ? `Direct${p.rtt_ms ? ", " + p.rtt_ms.toFixed(1) + " ms" : ""}` : p.path === "through" ? `Through ${p.through}` : p.path === "relay" ? "Through a server" : null) : null;
   };
   return { startView, hereView, lockedView, createDialog, serverCard, serverActs, signInCard, keyActs, programCard, pathTo };
 }

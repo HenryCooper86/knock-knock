@@ -12,11 +12,12 @@ signatures, so a compromised server cannot add a device, open a door or redirect
 - [docs/design.md](docs/design.md): the design, its limits and the roadmap.
 - [docs/comparison.md](docs/comparison.md): knock-knock next to NetBird and others.
 
-**Status: version 0.3.0. It works, and it is not ready for production.** It has had no independent
+**Status: version 0.4.0. It works, and it is not ready for production.** It has had no independent
 security review, and there are no releases or installers: you build it with Go, as below. The end of
 the design document lists what else is missing.
 
-Devices connect directly through most NATs and use an encrypted relay when they cannot. Nothing is
+Devices connect directly through most NATs. When they cannot, they send through one of your own
+devices that you made a relay, or through a server; neither can read what it carries. Nothing is
 allowed until an admin-signed policy allows it. Devices reach each other by name, and reach networks
 behind a device, through a second device when the first one stops. Three servers keep the network
 manageable when one fails. A device sends what happens to your log system, and a workflow tells you
@@ -24,7 +25,7 @@ and gets a change ready for you to sign.
 
 | Runs on | As | How far it is |
 | --- | --- | --- |
-| Linux | device, router, exit, server | tested with real programs in containers on every change |
+| Linux | device, router, exit, relay, server | tested with real programs in containers on every change |
 | macOS | device | works |
 | Windows | device | new: tested on GitHub's Windows machines only |
 | Android | device, as an app | new: has run in an emulator, on no real phone yet |
@@ -130,6 +131,16 @@ Each dialog also shows the command that does the same.
    answering, and moves back when it has returned and stayed. Connections that were open through
    one are cut by a move and have to be opened again. The printer above is inside the office, so
    it gets the same devices with the same command. `knock status` shows which is in use.
+
+   **Two devices that cannot reach each other directly** send through a server. A device of yours
+   that the others can reach, such as one with a public address, can carry for them instead:
+
+       ./bin/knock relay add box
+       sudo ./bin/knock up --relay             # on box; any desktop system
+
+   That is often faster, and it goes on working when no server can be reached. The relay cannot
+   read or change what it carries, and it opens nothing: the rules decide who may talk, as before.
+   It does see which devices talk, when and how much. `knock status` shows a path as `through box`.
 
 7. **Use the dashboard** for any of this: `./bin/knock dashboard` opens it in your browser. It runs on
    your computer, not on the server, because it uses your admin key. It shows what needs attention, a network
@@ -297,6 +308,7 @@ To enroll by approval instead of a secret link, use `knock link`, then `knock ap
     test/e2e/failover.sh   # several devices that lead to one network; needs Docker
     test/e2e/cluster.sh    # losing and replacing servers; needs Docker
     test/e2e/nat.sh        # NAT traversal through real NAT routers; needs Docker
+    test/e2e/relay.sh      # a device as a relay between two NAT routers; needs Docker
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
