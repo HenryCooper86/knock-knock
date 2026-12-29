@@ -323,10 +323,13 @@ type (
 	}
 	// webWaiting leaves out the code, because it must come from the device.
 	webWaiting struct {
-		ID      string `json:"id"` // of this exact request
-		Name    string `json:"name"`
-		Email   string `json:"email,omitempty"`   // proven by the provider
-		Problem string `json:"problem,omitempty"` // why a sign-in does not count
+		ID    string `json:"id"` // of this exact request
+		Name  string `json:"name"`
+		Email string `json:"email,omitempty"` // proven by the provider
+		// Offered are the groups the provider has this person in. The admin
+		// chooses among them: none is given to the device by itself.
+		Offered []string `json:"offered,omitempty"`
+		Problem string   `json:"problem,omitempty"` // why a sign-in does not count
 	}
 	webRoute struct {
 		Name   string `json:"name"`
@@ -641,6 +644,7 @@ type webState struct {
 	Invites   []webInvite       `json:"invites"`
 	Waiting   []webWaiting      `json:"waiting"`
 	SignIn    string            `json:"sign_in,omitempty"`
+	ByCode    bool              `json:"sign_in_by_code,omitempty"` // people may also sign in on another device
 	Policy    string            `json:"policy"`
 	Rules     int               `json:"rules"`
 	Checks    []webCheck        `json:"checks"`
@@ -690,7 +694,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
 	if c, _ := s.log.SignIn(); c.Issuer != "" {
-		out.SignIn = c.Issuer
+		out.SignIn, out.ByCode = c.Issuer, c.ByCode
 	}
 	mine := trust.PublicKey(s.key)
 	out.TwoPerson, out.Kinds, out.Proposals = append([]string{}, s.log.TwoPerson()...), trust.Kinds, []webProposal{}
@@ -786,7 +790,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	}
 	soon, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
-	var checks []func() (string, string)
+	var checks []func() (oidc.Person, string)
 	for _, r := range reqs {
 		j, err := trust.OpenJoin(r.Entry, s.Network)
 		if err != nil {
@@ -796,7 +800,8 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		checks = append(checks, d.whoSoon(soon, s.log, r))
 	}
 	for i, answer := range checks {
-		out.Waiting[i].Email, out.Waiting[i].Problem = answer()
+		p, problem := answer()
+		out.Waiting[i].Email, out.Waiting[i].Offered, out.Waiting[i].Problem = p.Email, p.Groups, problem
 	}
 	slices.SortFunc(out.Waiting, func(a, b webWaiting) int { return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.ID, b.ID)) })
 	if p := s.log.Policy(); p != nil && len(p.Rules)+len(p.Off)+len(p.Checks)+len(p.Needs) > 0 {
@@ -821,29 +826,32 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 // whoSoon starts who, and returns a function that waits for the answer until ctx
 // ends, so that a slow provider does not hold up the page. The check itself goes
 // on, so its answer is there the next time.
-func (d *dash) whoSoon(ctx context.Context, l *trust.Log, r api.JoinBody) func() (email, problem string) {
-	type answer struct{ email, problem string }
+func (d *dash) whoSoon(ctx context.Context, l *trust.Log, r api.JoinBody) func() (who oidc.Person, problem string) {
+	type answer struct {
+		who     oidc.Person
+		problem string
+	}
 	got := make(chan answer, 1)
 	v := d.provider(l)
 	go func() {
-		email, err := who(context.WithoutCancel(ctx), v, l, r)
+		p, err := who(context.WithoutCancel(ctx), v, l, r)
 		if err != nil {
 			got <- answer{problem: err.Error()}
 			return
 		}
-		got <- answer{email: email}
+		got <- answer{who: p}
 	}()
-	return func() (string, string) {
+	return func() (oidc.Person, string) {
 		select {
 		case a := <-got:
-			return a.email, a.problem
+			return a.who, a.problem
 		case <-ctx.Done():
 		}
 		select { // an answer may have come while waiting for another device
 		case a := <-got:
-			return a.email, a.problem
+			return a.who, a.problem
 		default:
-			return "", "the sign-in provider has not answered yet"
+			return oidc.Person{}, "the sign-in provider has not answered yet"
 		}
 	}
 }
@@ -960,14 +968,14 @@ func (d *dash) approvePerson(ctx context.Context, s *session, body []byte) (any,
 		if trust.JoinNonce(r.Entry) != in.ID {
 			continue
 		}
-		email, err := who(ctx, d.provider(s.log), s.log, r)
+		p, err := who(ctx, d.provider(s.log), s.log, r)
 		if err != nil {
 			return nil, err
 		}
-		if email == "" || email != in.Email {
+		if email := p.Email; email == "" || email != in.Email {
 			return nil, errors.New("this device's owner has changed; look again")
 		}
-		x, err := s.admit(ctx, r.Entry, email, in.Groups, end)
+		x, err := s.admit(ctx, r.Entry, p.Email, in.Groups, end)
 		return map[string]string{"name": x.Name, "ip": x.IP.String()}, err
 	}
 	return nil, errors.New("this device is no longer waiting, or asks for something else now; look again")

@@ -17,8 +17,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"knock-knock/internal/trust"
@@ -46,6 +49,35 @@ type metadata struct {
 	Auth   string `json:"authorization_endpoint"`
 	Token  string `json:"token_endpoint"`
 	Keys   string `json:"jwks_uri"`
+	// What follows is used if it is there and can be read. A provider that
+	// writes it in another way is still a provider to sign in with.
+	Device text  `json:"device_authorization_endpoint"`
+	Scopes names `json:"scopes_supported"`
+}
+
+// text is a string, or nothing if the provider sent something else.
+type text string
+
+func (t *text) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*t = text(s)
+	}
+	return nil
+}
+
+// plainScope asks who signed in, and nothing else.
+const plainScope = "openid email"
+
+// scope is what a sign-in asks for: who it is, and their groups where the
+// provider says it can tell. Some providers refuse a scope they do not know.
+// One that knows groups may still not tell them to this program; it then
+// answers invalid_scope, and the sign-in is asked for again with plainScope.
+func (m metadata) scope() string {
+	if slices.Contains(m.Scopes, "groups") {
+		return plainScope + " groups"
+	}
+	return plainScope
 }
 
 func fetch(req *http.Request, out any) error {
@@ -89,12 +121,19 @@ func discover(ctx context.Context, issuer string) (m metadata, err error) {
 			return m, errors.New("the provider has an insecure or missing address")
 		}
 	}
+	if u, err := url.Parse(string(m.Device)); err != nil || u.Host == "" || !trust.SecureURL(u) {
+		m.Device = "" // it is not offered, or not in a way that can be used
+	}
 	return m, nil
 }
 
-// Check reports whether a provider can be reached and looks usable.
-func Check(ctx context.Context, issuer string) error {
-	_, err := discover(ctx, issuer)
+// Check reports whether a provider can be reached and can do what the
+// settings ask of it.
+func Check(ctx context.Context, c trust.SignIn) error {
+	m, err := discover(ctx, c.Issuer)
+	if err == nil && c.ByCode && m.Device == "" {
+		err = errors.New("this provider does not offer signing in by a code on another device")
+	}
 	return err
 }
 
@@ -122,13 +161,18 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 	}
 	q := u.Query()
 	for k, v := range map[string]string{
-		"response_type": "code", "client_id": c.ClientID, "redirect_uri": redirect, "scope": "openid email",
+		"response_type": "code", "client_id": c.ClientID, "redirect_uri": redirect, "scope": m.scope(),
 		"state": state, "nonce": nonce, "code_challenge": base64.RawURLEncoding.EncodeToString(challenge[:]), "code_challenge_method": "S256",
 		"prompt": "select_account",
 	} {
 		q.Set(k, v)
 	}
 	u.RawQuery = q.Encode()
+	first := u.String()
+	q.Set("scope", plainScope)
+	u.RawQuery = q.Encode()
+	plain := u.String()
+	var again atomic.Bool
 
 	type answer struct {
 		code string
@@ -139,6 +183,12 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 		v := r.URL.Query()
 		if r.URL.Path != "/callback" || subtle.ConstantTimeCompare([]byte(v.Get("state")), []byte(state)) != 1 {
 			http.NotFound(w, r)
+			return
+		}
+		// The provider knows groups and does not tell them to this program:
+		// the browser is sent back to sign in without them, once.
+		if v.Get("error") == "invalid_scope" && first != plain && again.CompareAndSwap(false, true) {
+			http.Redirect(w, r, plain, http.StatusFound)
 			return
 		}
 		a := answer{code: v.Get("code")}
@@ -162,7 +212,7 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 		defer cancel()
 		srv.Shutdown(ctx)
 	}()
-	open(u.String())
+	open(first)
 	var a answer
 	select {
 	case a = <-got:
@@ -195,6 +245,146 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 	return t.ID, nil
 }
 
+// Code is what a person needs to sign in on another device.
+type Code struct {
+	Address string // the page to open there
+	Code    string // what to type on it
+	Link    string // the same page with the code filled in, if the provider has one
+}
+
+// shown reports whether a provider's text can be printed and read aloud: it
+// goes to a terminal, and a person types it.
+func shown(s string, max int) bool {
+	return s != "" && len(s) <= max && !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' })
+}
+
+// SignInByCode has a person sign in on another device and returns the
+// provider's signed statement about them, which includes nonce. show is given
+// the page to open there and the code to type. Unlike SignIn, the answer does
+// not return to the device that asked: whoever types the code signs in for
+// it. The settings must allow it.
+func SignInByCode(ctx context.Context, c trust.SignIn, nonce string, show func(Code)) (string, error) {
+	if !c.ByCode {
+		return "", errors.New("this network does not let people sign in by a code")
+	}
+	ctx, cancel := context.WithTimeout(ctx, signInTime)
+	defer cancel()
+	m, err := discover(ctx, c.Issuer)
+	if err != nil {
+		return "", err
+	}
+	if m.Device == "" {
+		return "", errors.New("the provider does not offer signing in by a code")
+	}
+	// post returns what the provider refused with, if it did. A refusal that
+	// is no answer of the provider's own, such as a proxy's while it restarts,
+	// is an error instead: it may be over in a moment.
+	post := func(to string, form url.Values, out any) (string, error) {
+		form.Set("client_id", c.ClientID)
+		if c.ClientSecret != "" {
+			form.Set("client_secret", c.ClientSecret)
+		}
+		req, err := http.NewRequestWithContext(ctx, "POST", to, strings.NewReader(form.Encode()))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(io.LimitReader(resp.Body, maxReply))
+		if err != nil {
+			return "", err
+		}
+		if resp.StatusCode != http.StatusOK {
+			var e struct {
+				Error string `json:"error"`
+			}
+			json.Unmarshal(b, &e)
+			switch {
+			case e.Error == "" && (resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests):
+				return "", fmt.Errorf("%s replied %d", req.URL.Host, resp.StatusCode)
+			case e.Error == "":
+				e.Error = strconv.Itoa(resp.StatusCode)
+			}
+			return e.Error, nil
+		}
+		return "", json.Unmarshal(b, out)
+	}
+
+	var asked struct {
+		Device   string `json:"device_code"`
+		User     string `json:"user_code"`
+		Address  string `json:"verification_uri"`
+		Link     string `json:"verification_uri_complete"`
+		Interval int    `json:"interval"`
+	}
+	refused, err := post(string(m.Device), url.Values{"scope": {m.scope()}, "nonce": {nonce}}, &asked)
+	if err == nil && refused == "invalid_scope" && m.scope() != plainScope {
+		refused, err = post(string(m.Device), url.Values{"scope": {plainScope}, "nonce": {nonce}}, &asked)
+	}
+	if err != nil {
+		return "", fmt.Errorf("asking for a code: %w", err)
+	} else if refused != "" {
+		return "", fmt.Errorf("the provider gives this program no code to sign in with: %q", refused)
+	}
+	page := func(s string) bool {
+		u, err := url.Parse(s)
+		return err == nil && u.Host != "" && trust.SecureURL(u) && shown(s, 512)
+	}
+	if asked.Device == "" || !shown(asked.User, 32) || !page(asked.Address) {
+		return "", errors.New("the provider's answer cannot be used to sign in by a code")
+	}
+	if !page(asked.Link) {
+		asked.Link = ""
+	}
+	show(Code{Address: asked.Address, Code: asked.User, Link: asked.Link})
+
+	// The provider says how often to ask. One that says nothing means five seconds.
+	// One that says something absurd is not believed.
+	wait := time.Duration(min(max(asked.Interval, 1), 60)) * time.Second
+	if asked.Interval <= 0 {
+		wait = 5 * time.Second
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return "", errors.New("nobody signed in")
+		case <-time.After(min(wait, time.Minute)):
+		}
+		var t struct {
+			ID string `json:"id_token"`
+		}
+		refused, err := post(m.Token, url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {asked.Device}}, &t)
+		switch {
+		case err != nil:
+			if ctx.Err() != nil {
+				return "", errors.New("nobody signed in")
+			}
+			continue // the provider may be away for a moment
+		case refused == "authorization_pending":
+			continue
+		case refused == "slow_down":
+			wait += 5 * time.Second
+			continue
+		case refused == "access_denied":
+			return "", errors.New("the person at the other device refused")
+		case refused == "expired_token":
+			return "", errors.New("the code ran out before anyone typed it")
+		case refused != "":
+			return "", fmt.Errorf("the provider refused: %q", refused)
+		}
+		// The statement must be for this device's own request, or it is worth
+		// nothing to the admin. A provider that leaves the nonce out fails here.
+		if _, err := NewVerifier(c).Verify(ctx, t.ID, nonce); err != nil {
+			return "", err
+		}
+		return t.ID, nil
+	}
+}
+
 // Verifier checks statements from one provider.
 type Verifier struct {
 	c       trust.SignIn
@@ -215,30 +405,39 @@ func (v *Verifier) For(c trust.SignIn) bool { return v != nil && v.c == c }
 // single device key, so its age matters little.
 const maxAge = 24 * time.Hour
 
-// Verify returns the email address a token proves for this nonce.
-func (v *Verifier) Verify(ctx context.Context, token, nonce string) (email string, err error) {
+// Person is what a provider's statement says about who signed in.
+type Person struct {
+	Email string
+	// Groups are the provider's groups for them that can be groups here. They
+	// are an offer to the admin who lets the device in, and nothing more.
+	Groups []string
+}
+
+// Verify returns who a token proves signed in, for this nonce.
+func (v *Verifier) Verify(ctx context.Context, token, nonce string) (who Person, err error) {
+	none := Person{}
 	head, claims, signed, sig, err := split(token)
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	if err := v.checkSignature(ctx, head, signed, sig); err != nil {
-		return "", err
+		return none, err
 	}
 	now := time.Now()
 	issued := time.Unix(claims.Issued, 0)
 	switch {
 	case claims.Issuer != v.c.Issuer:
-		return "", errors.New("sign-in is from a different provider")
+		return none, errors.New("sign-in is from a different provider")
 	case !claims.Audience.only(v.c.ClientID) || claims.Party != "" && claims.Party != v.c.ClientID:
-		return "", errors.New("sign-in was for a different program")
+		return none, errors.New("sign-in was for a different program")
 	case nonce == "" || subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1:
-		return "", errors.New("sign-in was for a different device")
+		return none, errors.New("sign-in was for a different device")
 	case issued.After(now.Add(trust.MaxClockSkew)) || now.Sub(issued) > maxAge:
-		return "", errors.New("sign-in is too old, or a clock is wrong")
+		return none, errors.New("sign-in is too old, or a clock is wrong")
 	case !trust.ValidOwner(claims.Email):
-		return "", errors.New("the provider did not give an email address")
+		return none, errors.New("the provider did not give an email address")
 	case !bool(claims.Verified):
-		return "", errors.New("the provider has not verified this person's email address")
+		return none, errors.New("the provider has not verified this person's email address")
 	}
-	return claims.Email, nil
+	return Person{Email: claims.Email, Groups: trust.OfferedGroups(claims.Groups)}, nil
 }

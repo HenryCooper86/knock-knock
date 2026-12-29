@@ -265,18 +265,31 @@ function welcome(d) {
       ["Let it reach something", "A new device can open nothing until a rule allows it."]]),
     actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ from: d.name }); } }, "Write a rule for it"), cancel("Later")));
 }
+// showOffer marks the offered groups that are in a form's Groups field.
+const showOffer = (f) => { for (const b of f.querySelectorAll(".offer .chip")) b.setAttribute("aria-pressed", String(groups(f.elements.groups.value).includes(b.value))); };
 function drawWaiting() {
   const people = state.waiting.filter((w) => w.email), others = state.waiting.filter((w) => !w.email);
   order = [...order.filter((id) => people.some((w) => w.id === id)), ...people.map((w) => w.id).filter((id) => !order.includes(id))];
   people.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const admitted = (d) => { welcome(d); return ""; };
-  const more = () => h("details", {}, h("summary", {}, "Groups and expiry"), h("div", { className: "row" }, field("Groups", "groups", { placeholder: "servers, web" }, "Rules can name a group instead of each device."), whenField("Expires", "expires", "For a guest: 30d. Empty means never.")));
+  const more = (open) => h("details", { open }, h("summary", {}, "Groups and expiry"), h("div", { className: "row" }, field("Groups", "groups", { placeholder: "servers, web", oninput: (e) => showOffer(e.target.form) }, "Rules can name a group instead of each device."), whenField("Expires", "expires", "For a guest: 30d. Empty means never.")));
+  // The provider's groups for the person who signed in. They are an offer:
+  // a click puts one in the Groups field, where it can be seen and changed,
+  // and nothing joins a group that the admin did not put there.
+  const offer = (w) => w.offered?.length && h("div", { className: "offer" },
+    h("span", {}, `${new URL(state.sign_in).host} has them in:`),
+    h("span", { className: "chips" }, w.offered.map((g) => h("button", { type: "button", className: "chip", value: g, "aria-pressed": "false", title: `Put this device in @${g}`, onclick: (e) => {
+      const input = e.target.form.elements.groups, now = groups(input.value);
+      input.value = (now.includes(g) ? now.filter((x) => x !== g) : [...now, g]).join(", ");
+      showOffer(e.target.form);
+    } }, "@" + g))),
+    h("small", {}, "Click the ones this device should join. It joins none by itself."));
   const letIn = (w) => (v) => sure(`Let in ${w.name}?`, `Let in ${w.name}`, "main", (b) => run(b, "approve-person", { id: w.id, email: w.email, groups: groups(v.groups), expires: v.expires.trim() }, admitted),
-    h("p", {}, h("strong", {}, w.email), " signed in on this device and becomes its owner."),
+    h("p", {}, h("strong", {}, w.email), state.sign_in_by_code ? " signed in for this device, on it or by its code on another device, and becomes its owner." : " signed in for this device and becomes its owner."),
     h("p", {}, groups(v.groups).length ? `It joins ${showGroups(groups(v.groups))}.` : "It joins no groups.", v.expires.trim() && v.expires.trim() !== "never" ? ` It expires: ${v.expires.trim()}.` : " It never expires."));
   const names = others.map((w) => w.name);
   return [...people.map((w) => h("div", { className: "knocker" }, h("h2", {}, icon("bell"), `${w.name} is knocking`),
-    form(w.id, letIn(w), h("p", { className: "who" }, h("strong", {}, w.email), ` signed in on it with ${new URL(state.sign_in).host}`), more(), h("button", { className: "main" }, "Let it in")))),
+    form(w.id, letIn(w), h("p", { className: "signed" }, h("strong", {}, w.email), state.sign_in_by_code ? ` signed in for it with ${new URL(state.sign_in).host}, on it or by its code on another device` : ` signed in for it with ${new URL(state.sign_in).host}`), offer(w), more(!!w.offered?.length), h("button", { className: "main" }, "Let it in")))),
   others.length && h("div", { className: "knocker" }, h("h2", {}, icon("bell"), names.length === 1 ? `${names[0]} is knocking` : `${names.length} devices are knocking: ${names.join(", ")}`),
     h("p", {}, "Type the code shown on the device itself. A name proves nothing, because anyone can choose it."),
     others.filter((w) => w.problem).map((w) => h("p", {}, `${w.name}: the sign-in does not count, because ${w.problem}.`)),
@@ -1464,7 +1477,9 @@ function render(force = false) {
   }
   // While a dialog walks someone through adding a device, the knock shows there.
   $("waiting").hidden = !state.waiting.length || !!liveDialog;
-  redraw($("waiting"), JSON.stringify([state.waiting, state.sign_in]), drawWaiting, force);
+  redraw($("waiting"), JSON.stringify([state.waiting, state.sign_in, state.sign_in_by_code]), drawWaiting, force);
+  // A redraw keeps what was typed in a Groups field; the chips follow it.
+  for (const f of $("waiting").querySelectorAll("form")) if (f.elements.groups) showOffer(f);
   liveDialog?.();
   // The canvas keeps its own drawing and changes only what changed.
   if (at === "canvas") {

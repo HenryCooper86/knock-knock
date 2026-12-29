@@ -191,22 +191,46 @@ func setSignIn(ctx context.Context, s *session, body []byte) (any, error) {
 		Issuer       string
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
+		ByCode       bool   `json:"by_code"`
+		Confirmed    string
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	c := trust.SignIn{Issuer: strings.TrimSpace(in.Issuer), ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret)}
+	c := trust.SignIn{Issuer: strings.TrimSpace(in.Issuer), ClientID: strings.TrimSpace(in.ClientID), ClientSecret: strings.TrimSpace(in.ClientSecret), ByCode: in.ByCode}
 	if c.Issuer == "" {
 		c = trust.SignIn{}
 	} else {
 		if c.ClientID == "" {
 			return nil, errors.New("the provider gives you a client ID when you register knock with it; it is needed here")
 		}
-		if err := oidc.Check(ctx, c.Issuer); err != nil {
+		if err := oidc.Check(ctx, c); err != nil {
 			return nil, err
 		}
 	}
-	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSignIn(s.key, c) })
+	head := s.log.Head()
+	if c.ByCode {
+		// A weaker way to sign in, and one that older devices cannot read: the
+		// page shows what it means and confirms exactly that.
+		now := signInPreview{Means: byCodeMeans(), Notes: byCodeNotes(s.log, s.said)}
+		if now.ID = digest(c, head, now); now.ID != in.Confirmed {
+			return map[string]any{"confirm": now}, nil
+		}
+	}
+	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
+		if c.ByCode && l.Head() != head {
+			return trust.Signed{}, errors.New("the network changed in the meantime; try again")
+		}
+		return l.SignSignIn(s.key, c)
+	})
+}
+
+// signInPreview is what an admin sees before people may sign in by a code.
+// The ID covers all of it, the settings and the state of the network.
+type signInPreview struct {
+	ID    string   `json:"id"`
+	Means []string `json:"means"`
+	Notes []string `json:"notes"`
 }
 
 // lockHere gives this computer's admin key a passphrase, or takes it off.

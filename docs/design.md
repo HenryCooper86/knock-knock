@@ -245,7 +245,8 @@ The server is not trusted with any of it:
    works with the code, but names the old provider, so a hostile server can still send people there;
    the admin's computer accepts only the current one.
 2. The device signs in directly with the provider (authorization code with PKCE). The answer returns
-   to a port on the same device, so a link sent to someone else gains its sender nothing.
+   to a port on the same device, so a link sent to someone else gains its sender nothing. That holds
+   for as long as the provider gives this client no other way to sign in: see "Signing in by a code".
 3. The provider signs a statement that includes a hash of the device's own join request.
 4. The server passes the statement on. The **admin's computer** gets the provider's keys itself and
    checks the statement. A statement copied to another device does not match that device.
@@ -266,6 +267,76 @@ a public provider anyone can sign in, and only the admin knows who belongs.
   because nothing can be taken out of it.
 - Versions of knock from before this feature reject a log that uses it, so update every device first.
 - Only RS256 and ES256 signatures are accepted.
+
+### The provider's groups
+
+A provider that says it knows the `groups` scope is asked for it, and its statement then names the
+groups it has the person in. The admin's computer shows them when the device waits to be let in:
+`knock pending` in a column, the dashboard as chips. They are an offer and nothing more. A device
+joins the groups in the entry an admin signs, and the provider's list is not in it, so neither the
+provider nor the server can put a device in a group. Names are shown as a group is written here
+(`Night_Shift` as `night-shift`), at most sixteen of them, and a name that cannot be a group is left
+out. A provider that does not list the scope is not asked: some refuse a sign-in that asks for what
+they do not know. One that lists it and still refuses it to this client is asked once more without
+it, so asking for groups breaks no sign-in that worked before. The server sees the groups in the
+statement it passes on, as it sees the email address.
+
+### Signing in by a code
+
+A device without a browser cannot show the provider's page. If the admins allow it, such a device
+asks the provider for a code (the device authorization grant, RFC 8628) and shows it with an
+address; its owner opens the address on another device, signs in there and types the code. The
+request carries the same hash of the device's join request, and the admin's computer accepts the
+statement only if the provider put that hash in it, so the statement still counts for one device
+only and the server still cannot move it to another.
+
+What is lost is point 2 above. The answer no longer returns to the device that asked: whoever
+types the code signs in for the device that shows it, wherever that device is. Someone who holds a
+join link can ask a member to type a code for them, and their device then shows that member's email
+address to the admin. That is why it is off unless the signed settings say otherwise, why the
+command and the dashboard say what it means before anything is signed, and why a device shows the
+way through its own browser first. The setting is part of the entry the join link names, so a server
+cannot turn it on. An admin should let in only a device they expect from that person.
+
+**The setting here is not what refuses a code. The provider is.** The signed setting tells knock on a
+new device whether to ask for a code. Someone who holds a join link and runs another program can
+ask the provider for one all the same, and the admin's computer cannot tell the two ways apart in
+what comes back. So the switch that counts is the provider's own, for this client: in Pocket ID,
+"Allow device code sign-in", which is on for a new client until someone turns it off. Keep it off
+there for as long as the setting is off here. The guide and the dashboard's steps say so, and the
+dashboard never says that someone signed in *on* a device: it says they signed in *for* it.
+
+- The setting needs knock 0.5.0 on every server and device: an older one does not read the entry
+  and stops taking changes there. The devices that said they run an older one are named before
+  anything is signed.
+- The admin cannot tell from the statement which of the two ways was used.
+- The grant has no field of its own for the hash of the join request. knock sends it as `nonce`
+  and takes the statement only if the provider put it in. Pocket ID does. A provider that leaves it
+  out can be chosen, and every sign-in by a code then ends with "sign-in was for a different
+  device" after the person typed the code; nothing wrong is accepted. Try it with one device.
+- While both ways are open, one that fails says so at once and the other stays open. A provider
+  that is away for a moment, or a proxy in front of it that answers in its place, is asked again.
+- The phone apps do not sign in at all yet, by either way.
+
+### Pocket ID
+
+[Pocket ID](https://github.com/pocket-id/pocket-id) is an OpenID Connect provider that people run
+themselves, and it signs people in with passkeys only. It fits a network whose server is not
+trusted: nobody outside has to be asked who a person is. Nothing of it is in knock and nothing in
+knock is special to it. What makes it first among the providers is that it is tested:
+`test/e2e/pocketid.sh` runs a real Pocket ID (version 3.5.0, pinned by its digest) in a container
+beside a server and devices, over HTTPS, on every change. It registers knock-knock with the
+callback address the dashboard tells an admin to use, signs a person in on a device, checks that
+the admin sees their email address and their group and that the group puts the device in nothing,
+that an address Pocket ID has not verified does not count, that Pocket ID gives no code to any
+program while its client does not allow that, that a device shows no code until an admin allowed
+it, that it says so at once when only knock allows it and Pocket ID does not, and that with both
+it is signed in for from another device.
+
+The test does not use a passkey: that needs a browser and a key. The person is signed in to Pocket
+ID with a one-time code from its admin interface instead, and everything after that is what a
+browser does. What Pocket ID then says to knock is the same either way; the passkey step itself is
+Pocket ID's and is not tested here.
 
 ## Several servers
 
@@ -568,7 +639,7 @@ A policy can say what devices must run to open anything:
 - **A server can only make it worse for a device, not better.** It can hide a device's newest
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
-- A release sets the version of knock when it is built; a build from source says `0.4.0`.
+- A release sets the version of knock when it is built; a build from source says `0.5.0`.
   `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
   `knock explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a

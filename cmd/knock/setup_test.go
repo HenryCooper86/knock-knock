@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,6 +19,8 @@ import (
 	"time"
 
 	"knock-knock/internal/link"
+	"knock-knock/internal/node"
+	"knock-knock/internal/oidc"
 	"knock-knock/internal/oidc/oidctest"
 	"knock-knock/internal/trust"
 )
@@ -250,6 +254,151 @@ func TestSignInFromThePage(t *testing.T) {
 	s.SignIn = ""
 	if n.must("state", m{}, &s); s.SignIn != "" {
 		t.Fatalf("still signing in with %q", s.SignIn)
+	}
+}
+
+// With two ways to sign in open at once, one that fails says so at once. The
+// other may stay open for minutes, and a browser that says "see the terminal"
+// has to find something there.
+func TestSignInSaysAtOnceWhatFailed(t *testing.T) {
+	p := oidctest.New(t)
+	p.NoCode.Store(true) // the provider's own switch for codes is off
+	c := p.Config
+	c.ByCode = true
+	pages, said := make(chan string, 1), make(chan string, 8)
+	say := func(format string, a ...any) {
+		if strings.Contains(format, "in a browser on this device") {
+			pages <- a[1].(string)
+		}
+		said <- fmt.Sprintf(format, a...)
+	}
+	type result struct {
+		token string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		token, err := signInWith(0, say)(t.Context(), c, "nonce")
+		done <- result{token, err}
+	}()
+	page := <-pages
+	for told := false; !told; {
+		select {
+		case line := <-said:
+			told = strings.Contains(line, "The code for another device signed nobody in")
+		case r := <-done:
+			t.Fatalf("it ended before anyone signed in: %+v", r)
+		case <-time.After(10 * time.Second):
+			t.Fatal("nothing said that the code cannot be used, while the browser was still waited for")
+		}
+	}
+	resp, err := http.Get(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	r := <-done
+	if who, _ := oidc.NewVerifier(c).Verify(t.Context(), r.token, "nonce"); r.err != nil || who.Email != p.Email {
+		t.Fatalf("the way that was left: %+v %v", who, r.err)
+	}
+
+	// Both fail: each said why, and the end says that nothing is left.
+	p.Refuse.Store(true)
+	said = make(chan string, 8)
+	go func() { http.Get(<-pages) }()
+	if _, err := signInWith(0, say)(t.Context(), c, "nonce"); err == nil || !strings.Contains(err.Error(), "neither way") {
+		t.Errorf("both failed: %v", err)
+	}
+	close(said)
+	var all []string
+	for line := range said {
+		all = append(all, line)
+	}
+	if text := strings.Join(all, ""); !strings.Contains(text, "The browser on this device signed nobody in") || !strings.Contains(text, "The code for another device signed nobody in") {
+		t.Errorf("what was said: %q", text)
+	}
+}
+
+// Signing in by a code is weaker and older devices cannot read the setting, so
+// the page is told what it means first and the change is made only once
+// exactly that is confirmed. A device without a browser then signs in by it.
+func TestSignInByCodeFromThePage(t *testing.T) {
+	n := newTestNet(t)
+	p := oidctest.New(t)
+	old := n.enroll("old-laptop")
+	n.says(old, trust.Report{System: "linux", Release: "6.8.0", Knock: "0.4.0"})
+	in := m{"issuer": p.Config.Issuer, "client_id": p.Config.ClientID, "client_secret": p.Config.ClientSecret, "by_code": true}
+	type state struct {
+		SignIn  string `json:"sign_in"`
+		ByCode  bool   `json:"sign_in_by_code"`
+		Waiting []webWaiting
+	}
+	var s state
+	var res struct{ Confirm signInPreview }
+	n.must("sign-in", in, &res)
+	c := res.Confirm
+	if c.ID == "" || len(c.Means) == 0 || !strings.Contains(strings.Join(c.Means, " "), "weaker") {
+		t.Fatalf("what it means: %+v", c)
+	}
+	if notes := strings.Join(c.Notes, " "); !strings.Contains(notes, trust.SignInByCodeSince) || !strings.Contains(notes, "old-laptop") {
+		t.Fatalf("the notes do not name the version and the device that is too old: %q", notes)
+	}
+	if n.must("state", m{}, &s); s.SignIn != "" {
+		t.Fatal("it was turned on before anyone confirmed")
+	}
+	// A confirmation of something else confirms nothing.
+	in["confirmed"] = "0000"
+	res.Confirm = signInPreview{}
+	if n.must("sign-in", in, &res); res.Confirm.ID != c.ID {
+		t.Fatalf("a wrong confirmation: %+v", res.Confirm)
+	}
+	other := m{"issuer": p.Config.Issuer, "client_id": "another", "by_code": true, "confirmed": c.ID}
+	res.Confirm = signInPreview{}
+	if n.must("sign-in", other, &res); res.Confirm.ID == "" || res.Confirm.ID == c.ID {
+		t.Fatalf("the confirmation of one setting was taken for another: %+v", res.Confirm)
+	}
+	if n.must("state", m{}, &s); s.SignIn != "" {
+		t.Fatal("it was turned on by a confirmation of something else")
+	}
+	in["confirmed"] = c.ID
+	n.must("sign-in", in, nil)
+	if n.must("state", m{}, &s); s.SignIn != p.Config.Issuer || !s.ByCode {
+		t.Fatalf("after confirming: %+v", s)
+	}
+
+	// A server has no browser. Its owner types its code on a phone.
+	n.relink()
+	waiting, joined := make(chan string, 1), make(chan error, 1)
+	go func() {
+		_, err := node.Join(t.Context(), node.Dir(t.TempDir()), n.link, "nas", -1, func(ctx context.Context, c trust.SignIn, nonce string) (string, error) {
+			return oidc.SignInByCode(ctx, c, nonce, func(code oidc.Code) { p.Type(code.Code) })
+		}, func(c string) { waiting <- c })
+		joined <- err
+	}()
+	<-waiting
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if n.must("state", m{}, &s); len(s.Waiting) == 1 && s.Waiting[0].Email != "" {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("nobody signed in by the code: %+v", s.Waiting)
+		}
+	}
+	n.must("approve-person", m{"id": s.Waiting[0].ID, "email": p.Email, "groups": []string{}}, nil)
+	n.ok(<-joined)
+
+	// A provider that has no such codes is refused before anything is asked.
+	p.NoCode.Store(true)
+	if e := n.call("sign-in", in, nil); !strings.Contains(e, "by a code") {
+		t.Fatalf("a provider without codes: %q", e)
+	}
+	// Without the code it is as before: nothing to confirm.
+	delete(in, "by_code")
+	delete(in, "confirmed")
+	n.must("sign-in", in, nil)
+	s = state{}
+	if n.must("state", m{}, &s); s.SignIn != p.Config.Issuer || s.ByCode {
+		t.Fatalf("after turning the code off: %+v", s)
 	}
 }
 

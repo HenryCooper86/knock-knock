@@ -659,22 +659,30 @@ func pending(ctx context.Context, _ *flag.FlagSet) func([]string) error {
 		w := table()
 		cfg, _ := s.log.SignIn()
 		v := oidc.NewVerifier(cfg)
-		fmt.Fprintln(w, "NAME\tCODE\tSIGNED IN AS")
+		fmt.Fprintln(w, "NAME\tCODE\tSIGNED IN AS\tTHEIR GROUPS THERE")
+		offered := false
 		for _, r := range reqs {
 			j, err := trust.OpenJoin(r.Entry, s.Network)
 			if err != nil {
 				continue
 			}
-			owner, err := who(ctx, v, s.log, r)
+			p, err := who(ctx, v, s.log, r)
+			owner, there := p.Email, "-"
 			if err != nil {
 				owner = "not verified: " + err.Error()
 			} else if owner == "" {
 				owner = "-"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\n", j.Name, trust.JoinFingerprint(r.Entry), owner)
+			if len(p.Groups) > 0 {
+				there, offered = strings.Join(p.Groups, ","), true
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", j.Name, trust.JoinFingerprint(r.Entry), owner, there)
 		}
 		w.Flush()
 		fmt.Println("\nApprove only if you can see the code on the device itself, or if you expect the person who signed in: knock approve <code>")
+		if offered {
+			fmt.Println("The provider's groups put a device in nothing. To use them, name them yourself: knock approve <code> --groups <groups>")
+		}
 		return nil
 	}
 }
@@ -723,11 +731,11 @@ func (s *session) approve(ctx context.Context, code string, groups []string, exp
 		if trust.JoinFingerprint(r.Entry) != want {
 			continue
 		}
-		owner, err := who(ctx, nil, s.log, r)
+		p, err := who(ctx, nil, s.log, r)
 		if err != nil {
-			owner, note = "", fmt.Sprintf("Its owner is not recorded, because the sign-in could not be verified: %v.", err)
+			p, note = oidc.Person{}, fmt.Sprintf("Its owner is not recorded, because the sign-in could not be verified: %v.", err)
 		}
-		d, err := s.admit(ctx, r.Entry, owner, groups, expires)
+		d, err := s.admit(ctx, r.Entry, p.Email, groups, expires)
 		return d, note, err
 	}
 	return none, "", errors.New("no waiting device shows that code; check it, and that the device is still waiting")

@@ -30,6 +30,19 @@ type claims struct {
 	Issued   int64    `json:"iat"`
 	Email    string   `json:"email"`
 	Verified truth    `json:"email_verified"`
+	Groups   names    `json:"groups"`
+}
+
+// names is a list of names, or nothing if the provider sent something else:
+// a claim that only makes an offer must not spoil the rest of the statement.
+type names []string
+
+func (n *names) UnmarshalJSON(b []byte) error {
+	var list []string
+	if json.Unmarshal(b, &list) == nil {
+		*n = list
+	}
+	return nil
 }
 
 // audience is a string or a list of them.
