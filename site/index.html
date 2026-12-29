@@ -37,6 +37,7 @@
     <a href="#zero">Zero trust</a>
     <a href="#server">Limits</a>
     <a href="#features">What you get</a>
+    <a href="#signin">Signing in</a>
     <a href="#status">Status</a>
     <a class="button" href="#setup">Draw your network</a>
   </nav>
@@ -194,7 +195,7 @@
       <li><h3>Access to one thing at a time</h3><p class="standing part">Partly</p><p>A rule opens one service on one device or group, in one direction. Nobody signs in again for each connection.</p></li>
       <li><h3>A policy decides</h3><p class="standing part">Partly</p><p>Signed rules look at the device, its group, its owner, what it runs and the date. Not at the place, the hour or a risk score.</p></li>
       <li><h3>The state of every device is watched</h3><p class="standing part">Partly</p><p>Each device signs which system and which knock it runs, and the others refuse one that falls short. It is the device's word, not proof.</p></li>
-      <li><h3>Checked before access, and again later</h3><p class="standing part">Partly</p><p>The key is checked on every packet and the rules on every connection. People sign in once, with no second factor.</p></li>
+      <li><h3>Checked before access, and again later</h3><p class="standing part">Partly</p><p>The key is checked on every packet and the rules on every connection. People sign in once, when a device is added. With Pocket ID that takes a passkey; knock asks for no second factor of its own.</p></li>
       <li><h3>What happens is recorded</h3><p class="standing most">Mostly</p><p>A signed history nobody can edit, Rewind, and events in your log system. Connections that were allowed are not recorded.</p></li>
     </ol>
     <div class="zt-more">
@@ -206,7 +207,7 @@
         <li><b>Checking</b><span>Every device, against the whole signed list.</span></li>
         <li><b>Enforcing</b><span>Every device, with the rules it checked itself.</span></li>
       </ul>
-      <p class="zt-not"><b>Not here yet:</b> a second factor, proof of a device's state from its hardware, rules that look inside a connection, and an independent security review.</p>
+      <p class="zt-not"><b>Not here yet:</b> a second factor of its own, proof of a device's state from its hardware, rules that look inside a connection, and an independent security review.</p>
     </div>
   </div>
 </section>
@@ -225,7 +226,7 @@
     </ul></div>
     <div class="yes"><h3><b>3 not prevented</b> …and what still works for them</h3><ul>
       <li><h4>Hide a new change, such as a removed device</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</p></li>
-      <li><h4>See who talks to whom</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It sees names, addresses inside the network, where devices connect from, and when.</p></li>
+      <li><h4>See who talks to whom</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It sees names, addresses inside the network, where devices connect from, and when. Where people sign in, it also sees their email address and their groups there.</p></li>
       <li><h4>Stop working</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</p></li>
     </ul></div>
   </div>
@@ -250,12 +251,14 @@
     <div><dt>Reach what cannot run it</dt><dd>A printer, a camera or a whole office network, through a Linux device next to it, or through several in case one stops.</dd></div>
     <div><dt>Leave through home</dt><dd>Send a device's internet traffic through another one, with its consent and yours.</dd></div>
     <div><dt>A relay of your own</dt><dd>Two devices behind strict routers can send through a device of yours instead of through the server. It carries what it cannot read, and only once you signed it and it agreed.</dd></div>
-    <div><dt>Sign in with Pocket ID</dt><dd>People sign in to a Pocket ID of your own, which uses passkeys, or to another sign-in service. A new device then shows you whose it is and their groups there. You still let in each one.</dd></div>
+    <div><dt>Sign in with a passkey</dt><dd>At a Pocket ID of your own, or at another sign-in service. A new device then shows you whose it is. <a href="#signin">How signing in works</a></dd></div>
+    <div><dt>DNS servers no server can swap</dt><dd>Say which DNS servers answer for a domain of yours, on every device. They are signed like the rules.</dd></div>
+    <div><dt>Rules to start from</dt><dd><code>knock policy template</code> prints three sets of rules, each with checks that later changes must keep.</dd></div>
     <div><dt>Several admins, with limits</dt><dd>Owners, managers and enrollers each sign with a key of their own.</dd></div>
     <div><dt>Share one device with a guest</dt><dd>One service on one device for someone outside. It ends by itself.</dd></div>
     <div><dt>A plan for a lost computer</dt><dd>A recovery kit to keep offline takes over and removes the lost key.</dd></div>
     <div><dt>It says what is wrong</dt><dd><code>knock doctor nas</code> names the reason two devices do not talk.</dd></div>
-    <div><dt>Who is behind an address</dt><dd><code>knock whois 100.80.0.7</code> names the device, who signed in on it and its groups, by the signed list.</dd></div>
+    <div><dt>Who is behind an address</dt><dd><code>knock whois 100.80.0.7</code> names the device, who signed in for it and its groups, by the signed list.</dd></div>
     <div><dt>Only devices that are up to date</dt><dd>Require a system or a version of knock. Each device says what it runs, and the others refuse one that falls short. It is the device's word, not proof.</dd></div>
     <div><dt>Draw it before you build it</dt><dd>A canvas that draws your network as a diagram: devices in their groups, the server in its cloud, an arrow for each rule. Plan the whole network, then build it step by step.</dd></div>
     <div><dt>A history nobody can edit, and can replay</dt><dd>The list of signed changes is the audit trail. Rewind shows who could open what after any of them.</dd></div>
@@ -266,6 +269,42 @@
     <div><dt>A phone joins with its camera</dt><dd>Every link is also a QR code, in the dashboard and in the terminal, for the phone apps to scan.</dd></div>
     <div><dt>A dashboard on your computer</dt><dd>Not on the server, because a page from the server could take your key.</dd></div>
     <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
+  </dl>
+</section>
+
+<section id="signin" class="band">
+  <div class="head"><h2>People sign in, and you still decide</h2><p class="lede"><b>A new device can show you whose it is.</b> Its owner signs in with a passkey at a Pocket ID that you run, or at another sign-in service. Your own computer checks the answer. The server only carries it.</p></div>
+  <div class="signin">
+    <figure class="fits-draw">
+      <svg class="fig net fits-fig" viewBox="0 0 560 290" role="img" aria-labelledby="signin-t"><title id="signin-t">A new device signs in at Pocket ID with a passkey. The statement it gets goes through the server to your computer, and your computer checks it with keys it gets from Pocket ID itself.</title><path class="uplink" d="M479 142H440V52H301"/><text class="dim" x="372" y="44" text-anchor="middle">fetches its keys</text><g class="allow"><path class="line" pathLength="1" d="M81 142H150V52H251"/><path class="flow" d="M81 142H150V52H251"/><polygon class="tip" points="259,52 251,47.500 251,56.500"/><text x="200" y="44" text-anchor="middle">signs in</text></g><g class="allow"><path class="line" pathLength="1" d="M81 158H150V214H251"/><path class="flow" d="M81 158H150V214H251"/><polygon class="tip" points="259,214 251,209.500 251,218.500"/><text x="201" y="206" text-anchor="middle">statement</text></g><g class="allow"><path class="line" pathLength="1" d="M301 214H440V158H471"/><path class="flow" d="M301 214H440V158H471"/><polygon class="tip" points="479,158 471,153.500 471,162.500"/><text x="371" y="206" text-anchor="middle">passed on</text></g><g class="host"><rect class="plate" x="41" y="131" width="38" height="38" rx="9"/><use href="#i-laptop" x="49" y="139" width="22" height="22"/><text x="60" y="183" text-anchor="middle">a new device</text></g><g class="host"><rect class="plate" x="261" y="33" width="38" height="38" rx="9"/><use href="#i-key" x="269" y="41" width="22" height="22"/><text x="280" y="25" text-anchor="middle">Pocket ID</text><text class="dim" x="280" y="85" text-anchor="middle">yours, with passkeys</text></g><g class="host srv"><rect class="plate" x="261" y="195" width="38" height="38" rx="9"/><use href="#i-server" x="269" y="203" width="22" height="22"/><text x="280" y="247" text-anchor="middle">the server</text><text class="dim" x="280" y="263" text-anchor="middle">cannot change it</text></g><g class="host"><rect class="plate" x="481" y="131" width="38" height="38" rx="9"/><use href="#i-computer" x="489" y="139" width="22" height="22"/><text x="500" y="183" text-anchor="middle">your computer</text><text class="dim" x="500" y="199" text-anchor="middle">checks it</text></g></svg>
+      <figcaption>The statement names this one device. Copied to another device, it does not match, and your computer refuses it. The server does see what it carries: the email address and the groups.</figcaption>
+    </figure>
+    <div class="signin-side">
+      <div class="knock" id="knock">
+        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-door"/></svg>ana-laptop is knocking</h3>
+        <p><b>ana@example.com</b> signed in for it with id.example.com</p>
+        <p>id.example.com has them in:</p>
+        <div class="knock-chips"><button type="button" class="chip" aria-pressed="false">@family</button><button type="button" class="chip" aria-pressed="false">@staff</button><button type="button" class="chip" aria-pressed="false">@it</button></div>
+        <small>Click the ones this device should join. It joins none by itself.</small>
+        <p class="knock-says" role="status">It joins no groups.</p>
+        <button type="button" class="button main">Let it in</button>
+      </div>
+      <p class="note">A piece of the dashboard, with a made-up person. Press a group, then let the device in.</p>
+      <div>
+        <h3>Who can sign people in</h3>
+        <ul class="runs">
+          <li class="now"><b>Pocket ID</b><span>tested with the real one on every change</span></li>
+          <li class="now"><b>Google, Microsoft, others</b><span>any OpenID Connect provider; tested with a stand-in</span></li>
+        </ul>
+        <p class="note">The phone apps do not sign in yet. A phone is let in by its code.</p>
+      </div>
+    </div>
+  </div>
+  <dl class="schedule">
+    <div><dt>Signing in lets nobody in</dt><dd>You approve each device. At a public sign-in service anyone can sign in, and only you know who belongs.</dd></div>
+    <div><dt>Groups are an offer</dt><dd>You see the groups the sign-in service has the person in. They put a device in nothing until you press them.</dd></div>
+    <div><dt>No browser on the device</dt><dd>A server can show a short code to type on your phone instead. That is off until you allow it, and you are told why first: whoever types the code signs in for the device that shows it.</dd></div>
+    <div><dt>Nobody outside is asked</dt><dd>Pocket ID runs on a machine of yours, like the server. Who a person is stays between your own machines.</dd></div>
   </dl>
 </section>
 
@@ -337,11 +376,13 @@
         <li><h3>On each device</h3><p>Open knock there, choose Connect this computer and paste the link. It shows a code: type that into your dashboard to let the device in. In a terminal:</p><code>sudo knock join knock://…</code><code>sudo knock up</code></li>
         <li><h3>Open the first door</h3><p>In the dashboard, or as a line of text.</p><code>allow laptop -&gt; nas: tcp/22, tcp/443</code></li>
       </ol>
+      <p class="more">Signing in, several servers, exits, relays and the rest are in <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/guide.md">the guide</a>, one step at a time.</p>
     </div>
     <div class="term" id="term">
       <div class="term-tabs" role="tablist" aria-label="Commands">
         <button type="button" role="tab" data-run="create" aria-selected="true">create</button>
         <button type="button" role="tab" data-run="rules" aria-selected="false">rules</button>
+        <button type="button" role="tab" data-run="signin" aria-selected="false">sign in</button>
         <button type="button" role="tab" data-run="share" aria-selected="false">share</button>
         <button type="button" role="tab" data-run="doctor" aria-selected="false">doctor</button>
       </div>
@@ -361,7 +402,7 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
   <div class="state">
     <div class="ok"><h3>Works today</h3><ul>
       <li>It runs on Linux and macOS. The server runs on Linux. Windows and Android apps are built and still being tested. An iPhone app is built too, and has not connected from a real phone yet.</li>
-      <li>It is tested with real programs in containers on every change: joining, rules, names, routers, a router that stops, exits, lost servers and several kinds of home router.</li>
+      <li>It is tested with real programs in containers on every change: joining, rules, names, routers, a router that stops, exits, lost servers, several kinds of home router, a relay of your own, and signing in at a real Pocket ID.</li>
       <li>The source code is public, at <a href="https://github.com/HenryCooper86/knock-knock">github.com/HenryCooper86/knock-knock</a>, under the MIT license, with the design and its limits written out.</li>
     </ul></div>
     <div class="warn"><h3>Not yet</h3><ul>

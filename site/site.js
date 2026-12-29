@@ -195,6 +195,28 @@ if (flow) {
   watch(flow.querySelector(".scene"), (on) => { shown = on; cycle(); }, 0.5);
 }
 
+// Signing in: one waiting device, as the dashboard shows it. The groups of
+// the sign-in service are an offer, and the device joins the ones pressed.
+const knock = document.getElementById("knock");
+if (knock) {
+  const chips = [...knock.querySelectorAll(".chip")], says = knock.querySelector(".knock-says"), go = knock.querySelector(".button");
+  const list = (g) => (g.length > 1 ? g.slice(0, -1).join(", ") + " and " + g.at(-1) : g[0]);
+  const tell = () => {
+    const g = chips.filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.textContent);
+    if (!knock.dataset.in) says.textContent = g.length ? `It joins ${list(g)}.` : "It joins no groups.";
+    else says.textContent = `ana-laptop is in, and is ana@example.com's. It joined ${g.length ? list(g) : "no groups"}: what you signed, not what id.example.com said.`;
+  };
+  chips.forEach((c) => c.addEventListener("click", () => { c.setAttribute("aria-pressed", String(c.getAttribute("aria-pressed") !== "true")); tell(); }));
+  go.addEventListener("click", () => {
+    const done = !knock.dataset.in;
+    if (done) knock.dataset.in = "1"; else { delete knock.dataset.in; chips.forEach((c) => c.setAttribute("aria-pressed", "false")); }
+    chips.forEach((c) => { c.disabled = done; });
+    go.textContent = done ? "Show it again" : "Let it in";
+    go.classList.toggle("main", !done);
+    tell();
+  });
+}
+
 // The terminal: commands as they are typed, and what knock really prints.
 const sessions = {
   create: [["$", "knock create -"], ["", "Created network \"home\" (100.80.0.0/16).\n\nYour admin key is in ~/.config/knock-knock/admin.json\n\nYour recovery kit is in ~/.config/knock-knock/recovery-kit.txt\nIt holds a second owner key, for the day this computer is lost or stolen.\nPrint it or move it to a USB stick, keep that somewhere safe, and delete the\nfile from this computer. Anyone who has it controls the network."],
@@ -202,6 +224,10 @@ const sessions = {
   rules: [["$", "knock policy template office"], ["hint", "# An office with guests. Put each device in a group:\n#   staff     people's laptops and phones\n#   it        the laptops of the people who look after the rest\n#   servers   file and web servers\n#   printers\n#   guests    a visitor's or contractor's device"],
     ["", "allow @staff -> @servers: tcp/80, tcp/443, tcp/445, icmp   # web apps and files\nallow @staff, @guests -> @printers: tcp/631, tcp/9100      # printing\nallow @it -> @staff, @servers, @printers: tcp/22, tcp/3389, icmp   # administration\n"],
     ["hint", "# What must stay true, whatever is changed later."], ["good", "check not @guests -> @servers\ncheck not @guests -> @staff\ncheck not @printers -> @servers"]],
+  signin: [["$", "knock sign-in set https://id.example.com 7c1e…"], ["", "People can now sign in with https://id.example.com when they add a device with 'knock link'.\nYou still approve each device. The email address you see is verified by this computer, not by the server.\n"],
+    ["$", "knock pending"], ["", "NAME         CODE                  SIGNED IN AS      THEIR GROUPS THERE\nana-laptop   ZBHY-KJ3B-SSN6-UBNT   ana@example.com   family,staff,it\n"],
+    ["hint", "The provider's groups put a device in nothing. To use them, name them yourself: knock approve <code> --groups <groups>\n"],
+    ["$", "knock approve ZBHY-KJ3B-SSN6-UBNT --groups family"], ["good", "Approved ana-laptop (100.80.0.4)."]],
   share: [["$", "knock share nas tcp/22 --for 7d"], ["", "Send this link to the person you are sharing nas with. It is a secret and works once, until 28 Dec 20:15:\n"], ["hint", "knock://vpn.example.com:8443/invite/GorOsWOfB…\n"],
     ["", "On their device they run 'sudo knock join <link>' and 'sudo knock up'.\nIt can open tcp/22 on nas until 3 Jan 2027 20:15 and nothing else. Nothing here can open anything on it.\nIt does see the names and addresses of the devices in this network."]],
   doctor: [["$", "knock doctor nas"], ["", "laptop (100.80.0.2) on home\n"], ["good", "ok       Connected to the server vpn.example.com:8443."],
