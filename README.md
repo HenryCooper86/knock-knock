@@ -16,12 +16,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-overview-light.webp">
-  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: a card for each group with its devices, a labelled line between groups that have an open door between them, the server apart because it holds no key, and a list of things worth a look.">
+  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: a card for each group with its devices, a labelled line between groups with an allowed connection between them, the server apart because it holds no key, and a list of what needs attention.">
 </picture>
 
 Nothing is open until a signed rule opens it, every device proves who it is with a key, and each
 device enforces the rules itself. Admins sign every change and each device checks the signatures,
-so a server that has been taken over cannot add a device, open a door or redirect an address.
+so a server that has been taken over cannot add a device, change a rule or redirect an address.
 
 ## Contents
 

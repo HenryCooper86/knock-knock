@@ -89,7 +89,7 @@ export function makeWorkflows(t) {
   const EXAMPLES = [
     ["devices", "Tell me when a device joins", "Every device an admin lets in, or that comes with an invite.", { name: "new-devices", on: { event: "device_added" }, do: [{ kind: "tell" }] }],
     ["always", "Renew before it expires", "A week ahead: a message, and a renewal ready for you to sign.", { name: "renew-in-time", on: { event: "expires_soon", days: 7 }, do: [{ kind: "tell" }, { kind: "prepare", change: "renew", days: 90 }] }],
-    ["lock", "Quarantine what knocks where it may not", "A device tries a door no rule opens: hear of it, with its quarantine ready to sign.", { name: "quarantine", on: { event: "refused" }, every: 10, do: [{ kind: "tell" }, { kind: "prepare", change: "add_group", group: "quarantine" }] }],
+    ["lock", "Quarantine a device that tries what it may not", "A device tries a connection no rule allows: hear of it, with its quarantine ready to sign.", { name: "quarantine", on: { event: "refused" }, every: 10, do: [{ kind: "tell" }, { kind: "prepare", change: "add_group", group: "quarantine" }] }],
     ["bell", "Alarm when a server misbehaves", "This computer was shown another history than a peer, or is kept behind.", { name: "server-alarm", on: { event: "alarm" }, do: [{ kind: "tell" }] }],
     ["rules", "Tell me when access changes", "Rules, groups, or a network behind a device.", { name: "access-changes", on: { event: "access_changed" }, do: [{ kind: "tell" }] }],
   ];

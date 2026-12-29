@@ -96,9 +96,10 @@ struct Action: View {
             Text(text).font(.body.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 15)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(main ? p.onFill : p.ink)
-        .background(main ? p.fill : p.raised, in: RoundedRectangle(cornerRadius: 14))
-        .opacity(enabled ? 1 : 0.45)
+        // Not amber until it can be used: a faded amber is a muddy brown.
+        // The system dims the words of a disabled button further by itself.
+        .foregroundStyle(main && enabled ? p.onFill : p.ink)
+        .background(main && enabled ? p.fill : p.raised, in: RoundedRectangle(cornerRadius: 14))
         .disabled(!enabled)
     }
 }

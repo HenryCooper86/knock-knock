@@ -38,7 +38,7 @@ Here the server only passes messages on:
   new one only if the signature is right and the admin's role allows it.
 - **The enforcement** is done by every device too, with the rules it verified itself.
 
-So a server that has been taken over cannot add a device, open a door, swap a DNS server, rewrite
+So a server that has been taken over cannot add a device, change a rule, swap a DNS server, rewrite
 history or read traffic. What it still can do is listed in full under
 [What a compromised server can do](design.md#what-a-compromised-server-can-do). The same thinking
 is behind three more choices:
@@ -70,7 +70,7 @@ Each step has the command; the dashboard and the canvas do the same with buttons
 `knock canvas` lets you draw all of it before anything exists.
 
 1. **Start with nothing open.** This is how every network starts. Do not write
-   `allow * -> *: any` to get going; open single doors instead.
+   `allow * -> *: any` to get going; allow single connections instead.
 
 2. **Know every device, and whose it is.** Let people sign in when they add a device, and approve
    each one yourself. A name proves nothing; the code on the device's own screen does.
@@ -84,7 +84,7 @@ Each step has the command; the dashboard and the canvas do the same with buttons
        knock group nas servers
        knock group kim-laptop staff
 
-4. **Open one door at a time:** one service, in one direction.
+4. **Allow one thing at a time:** one service, in one direction.
 
        allow @staff -> @servers: tcp/443
        allow workstation -> nas: tcp/22

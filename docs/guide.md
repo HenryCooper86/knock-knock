@@ -33,8 +33,8 @@ Build the programs. You need Go.
 
 **New to this? Draw it first.** `./bin/knock canvas` opens a drawing board in your browser, also
 before any network exists. Start from a blueprint (a family at home, a small office, a few servers)
-or from nothing: put your devices on it, sort them into groups, and draw a door from who may open
-something to what they may open. Nothing is open unless a door opens it. The list beside the drawing
+or from nothing: put your devices on it, sort them into groups, and draw a rule from who may open
+something to what they may open. Nothing is open unless a rule allows it. The list beside the drawing
 then builds it with you, one step at a time, with the command for each step. The steps below are
 what it walks you through.
 
@@ -116,7 +116,7 @@ Then, on your computer:
     ./bin/knock policy apply access.txt     # shows what changes and asks first
     ./bin/knock explain laptop nas tcp/22   # says which rule allows it
 
-To allow everything, use `allow * -> *: any`. To shut a door for a while and keep its rule, write
+To allow everything, use `allow * -> *: any`. To turn a rule off for a while and keep it, write
 `off` in front of the line, or press Turn off in the dashboard.
 
 ## 5. Use names
@@ -165,10 +165,10 @@ It walks you through adding a device, a network, an exit or an admin, and you ca
 choosing who may open what instead of typing it. Press Ctrl K (⌘K on a Mac) to find anything.
 A click on the logo, or Ctrl B (⌘B), makes the menu small: icons only, and more room for the page.
 Its **Canvas** page is the drawing board from above, now showing the real network: drag a device
-into a group, draw a door, add what you plan next. Anything that changes the network is shown
+into a group, draw a rule, add what you plan next. Anything that changes the network is shown
 first and signed with your key; a plan is only a drawing until then.
 On the Access page, **Rewind** replays every signed change and shows who could open what after
-each, also for doors that have been shut since. When someone leaves, removing one of their devices
+each, also for connections that have been blocked since. When someone leaves, removing one of their devices
 offers to remove every device they signed in with.
 
 ## 8. Let people sign in
@@ -384,7 +384,7 @@ When two devices do not talk, run `knock doctor <name>` on one of them. It says 
 reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
 off, or traffic the rules refused.
 
-A door that is shut says so at once. When a program on a device tries to open something the rules do
+A blocked connection says so at once. When a program on a device tries to open something the rules do
 not allow, the device answers it there and then ("connection refused", or "prohibited" for anything
 that is not TCP), so nobody waits for a timeout to learn that there is no rule. Nothing is sent to
 anyone for this: every device has the rules.

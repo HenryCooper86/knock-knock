@@ -12,12 +12,12 @@ in the open-source server; they are compared here all the same.
 
 | | NetBird | knock-knock |
 |---|---|---|
-| Who decides membership and rules | The management server. Whoever controls it controls the network. | Admin signatures that every device checks. A compromised server cannot add a device, move an address or open a door. |
+| Who decides membership and rules | The management server. Whoever controls it controls the network. | Admin signatures that every device checks. A compromised server cannot add a device, move an address or change a rule. |
 | Audit trail | A list of events kept in the server's database | The signed, hash-chained log itself. The dashboard rebuilds Activity from signatures it checked, so a line cannot be added, altered or dropped unnoticed. |
 | Dashboard | Served by the server | Runs on the admin's computer, because a page from the server could steal the admin key |
 | Rule changes | Applied when saved. A draft mode (beta) collects changes and shows the requests it will send, not who gains or loses access | Previewed first: who gains and who loses what. Only exactly what was previewed can be applied. |
 | "Why can A reach B?" | A graph of who reaches what through which policy, and an assistant in the hosted product | `knock explain`, the Why button, and Test a connection name the rule, from the same computation the devices enforce |
-| "Who could reach B last month?" | The event list says what was changed | Rewind replays the signed log on the admin's computer and draws who could open what after any change, also for doors shut since |
+| "Who could reach B last month?" | The event list says what was changed | Rewind replays the signed log on the admin's computer and draws who could open what after any change, also for connections blocked since |
 | Secrets while setting up | Setup keys and tokens are shown and pasted in the browser | A claim link, a recovery key or a passphrase is typed into a window of the operating system and never reaches the page |
 | Default | A new account starts with a policy that allows everything | Nothing is allowed until a signed rule allows it |
 | A server that hides a change | Not detectable | Devices compare signed log positions and warn |
@@ -32,10 +32,10 @@ in the open-source server; they are compared here all the same.
 
 | NetBird has | knock-knock |
 |---|---|
-| Peers list with search and filters | Devices, with search, online filter and a detail panel: keys, announced addresses, doors in and out, history |
+| Peers list with search and filters | Devices, with search, online filter and a detail panel: keys, announced addresses, connections in and out, history |
 | Policies table: sources, direction, destinations, ports and a switch | Rules as a table: who, an arrow, where, what and a switch. A switch changes the draft only; the change is previewed with who gains and loses what, then signed. A rule that is off is kept in the signed rules |
 | A card for a peer: status, user, MFA, what it can reach, how it is connected | A card for a device on the map and in the rules: status, owner, groups, what it can open, what opens it, and the path from this computer. No MFA line: signing in proves an address, see "Signing in" in the design |
-| – | The map is a network diagram: a frame for each group, the server apart in its cloud, an arrow for each open door |
+| – | The map is a network diagram: a frame for each group, the server apart in its cloud, an arrow for each allowed connection |
 | Groups page | Groups: members, the rules that use each group, groups that open nothing |
 | Access control editor | Rules built as a sentence (who can open what on where, until when) or typed as text, with a preview of every change |
 | Network map (Control Center) | Access map and grid, both from the same computation the devices enforce |
@@ -49,7 +49,7 @@ in the open-source server; they are compared here all the same.
 | An on/off switch on each policy | Turn off and Turn on beside each rule, previewed and signed like any change |
 | Everything is done in the browser | So is everything here: networks, servers, admins, sign-in, the key's passphrase, the service on this computer. The commands remain |
 | – | Overview that lists what needs attention; Find anything (Ctrl K); Test a connection; Rewind |
-| – | Canvas: draw devices, groups and doors before a network exists, start from a blueprint, then build it step by step. A plan is a local drawing; whatever becomes real is previewed and signed like any other change |
+| – | Canvas: draw devices, groups and rules before a network exists, start from a blueprint, then build it step by step. A plan is a local drawing; whatever becomes real is previewed and signed like any other change |
 
 ### NetBird's front page
 
@@ -94,7 +94,7 @@ without trusting the server.
 | 19 | **People, not only devices:** approving users, removing a person's devices when they leave the directory, signing in again after a set time, a second factor, notifications by email | We have owners by sign-in and expiry, and **one action that removes every device a person signed in with**. Missing: doing that automatically (12), and notifications (30). |
 | 20 | **More DNS:** own records and zones, extra names for a device, names for things behind a router | Signed records in the log. Small next to what exists. |
 | 21 | **Exits chosen in the app,** and applied to a group automatically | Choosing without a restart is listed under 1. Automatic use contradicts "the user consents", so offer it as a default the user can see and refuse. |
-| 22 | **Draft mode:** try a policy change on the map before it is live | **Done on the canvas:** doors that are drawn and not signed are shown as such, next to the ones in effect, and the canvas says what each device could then open. The table preview still comes before signing. |
+| 22 | **Draft mode:** try a policy change on the map before it is live | **Done on the canvas:** rules that are drawn and not signed are shown as such, next to the ones in effect, and the canvas says what each device could then open. The table preview still comes before signing. |
 | 23 | ~~Disable a rule without deleting it~~ **Done:** `off allow …` in the rules text, and Turn off beside each rule. | A rule that is off is in the signed policy and opens nothing. A device from before 0.2 stops at such a policy, so the preview names the devices that would. |
 | 24 | **Device list details:** operating system, client version, last seen, where it connects from, sorting and paging | **Done, except paging.** System, its version and the knock version are in the signed announcement and on the Devices page, and every column sorts. |
 | 25 | **Runs on routers and NAS boxes** (OpenWrt, pfSense, OPNsense, MikroTik, Synology, TrueNAS, Unraid), in Docker, on TV boxes | Packaging. A static Linux binary covers several already; none is tested. |
@@ -151,7 +151,7 @@ Ideas worth taking, in order. "Server" says whether the idea works without trust
 | g | **A device list people can query:** owner, groups, expiry, version, last seen; typed filters; filters kept in the address | Tailscale | Search, an online filter, system and knock version, and sorting by any column. No saved filters. | Status is self-reported |
 | h | **`knock doctor`:** one command that says why two devices cannot talk: rule, route, relay, clock, DNS | Cloudflare, Tailscale | **Done** for the server, expiry, rules, direction, offline peers, relay and refused traffic. It does not test the clock or DNS, and looks from one device only. | Not trusted |
 | i | **Share one device with someone outside,** inbound only, ending by itself | Tailscale | **Done.** `knock share`: a guest under no rule, with one device and some services, that always expires. The guest still sees the other devices' names. | Not trusted |
-| j | **Ask for access:** a person requests a door, an admin signs a rule that ends in hours | Netmaker | Rules that end exist. No request. | Not trusted |
+| j | **Ask for access:** a person requests access, an admin signs a rule that ends in hours | Netmaker | Rules that end exist. No request. | Not trusted |
 | k | **Events sent out by a device that checked them,** to a webhook or a log collector | Tailscale, NetBird | **Done.** `knock logs add`, or This computer in the dashboard: Datadog, Elasticsearch, Wazuh, syslog, an HTTP endpoint with a signature, or a file. Each change carries its hash and the name of the device that verified it. Also alarms that neither of them has: a peer with a contradicting history, a server that holds changes back. | Not trusted, while that device is online |
 | l | **Signed updates** with a release key apart from the server, and a signed minimum version | Tailscale, NetBird | Missing (also E). | Not trusted |
 | m | **Posture as a claim:** system version, disk encryption, in the announcement | Most of them | System, its version and the knock version, required by a line in the rules. No disk encryption. A changed client can lie, and we say so. | Partly |
@@ -181,7 +181,7 @@ members, the groups and the rules, every device checks it, and nothing has to be
 
 | Idea | Seen in | Here |
 |---|---|---|
-| **A shut door answers at once** instead of leaving the program to time out | Nebula (`reject`, off by default, sent by the receiving host) | **Done, and by the sender's own device,** which has the same rules: nothing goes over the network for it, and a device that may not connect learns nothing new by trying. On by default. |
+| **A blocked connection answers at once** instead of leaving the program to time out | Nebula (`reject`, off by default, sent by the receiving host) | **Done, and by the sender's own device,** which has the same rules: nothing goes over the network for it, and a device that may not connect learns nothing new by trying. On by default. |
 | **Ask who is behind an address** | Nebula (a local socket that names the host of an overlay address); innernet warns that an address alone is weak proof of who is asking | **Done:** `knock whois`, for people and with `--json` for programs: device, owner, groups, key, expiry, and what it may open here. |
 | **An address is never given to a second device** | innernet (devices are disabled, never deleted) | **Done** while any unused address is left. Rules never went by addresses here; this is for the firewalls and logs around knock that do. |
 | **Refuse packets that claim a network address but came from elsewhere** | innernet (advice: strict reverse path filter, bind to the interface) | **Half done.** `knock doctor` says when a Linux computer does not check this, and how to make it. Not done: knock dropping such packets itself, and the same on macOS and Windows. |

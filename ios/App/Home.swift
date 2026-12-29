@@ -36,7 +36,7 @@ struct Home: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Toggle("Connection", isOn: Binding(get: { on }, set: { $0 ? model.connect() : model.disconnect() }))
                         .labelsHidden()
-                        .tint(p.fill)
+                        .tint(p.ok)
                         .disabled(model.phase == .stopping)
                         .accessibilityIdentifier("connection")
                 }
@@ -112,7 +112,7 @@ struct Home: View {
     @ViewBuilder
     private func connected(_ status: Status) -> some View {
         if !status.policy {
-            Warning("No rules have been signed yet, so nothing is open. An admin opens doors in the dashboard.", p.warn)
+            Warning("No rules have been signed yet, so nothing is open. An admin adds rules in the dashboard.", p.warn)
         }
         if !status.unmet.isEmpty {
             Warning("This phone does not meet what the rules require, so the others let it open nothing. It must run: " + status.unmet.joined(separator: "; ") + ".", p.warn)
@@ -142,7 +142,7 @@ struct Home: View {
             ForEach(status.routes) { RouteRow(route: $0) }
         }
         if shut > 0 {
-            Small("\(shut) more \(shut == 1 ? "device is" : "devices are") on the network with no door between \(shut == 1 ? "it" : "them") and this phone.", p.faint)
+            Small("\(shut) more \(shut == 1 ? "device is" : "devices are") on the network with no rule between \(shut == 1 ? "it" : "them") and this phone.", p.faint)
                 .padding(.top, 18)
         }
         if status.blocked > 0 {
@@ -168,8 +168,8 @@ private struct PeerRow: View {
         let (text, tone): (String, Color) = {
             if !peer.connected { return ("not reachable", p.faint) }
             if peer.path == "direct" { return (peer.rttMillis > 0 ? String(format: "direct, %.0f ms", peer.rttMillis) : "direct", p.ok) }
-            if peer.path == "through", !peer.through.isEmpty { return ("through \(peer.through)", p.accent) }
-            if peer.path == "relay" { return ("through a server", p.accent) }
+            if peer.path == "through", !peer.through.isEmpty { return ("through \(peer.through)", p.sel) }
+            if peer.path == "relay" { return ("through a server", p.sel) }
             return ("connected", p.ok)
         }()
         let opens = !peer.unmet.isEmpty ? "must first run: " + peer.unmet.joined(separator: "; ")
