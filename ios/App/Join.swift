@@ -5,6 +5,8 @@ import UIKit
 /// What a link is, read before it is used.
 private struct LinkInfo {
     let approval: Bool
+    /// The person can sign in while they wait for that approval.
+    let signIn: Bool
     let servers: [String]
 }
 
@@ -16,7 +18,7 @@ private func inspect(_ text: String) -> Result<LinkInfo, NSError>? {
     guard let data = out.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
         return .failure(Shared.failure("this link cannot be read"))
     }
-    return .success(LinkInfo(approval: o["kind"] as? String != "invite", servers: o["servers"] as? [String] ?? []))
+    return .success(LinkInfo(approval: o["kind"] as? String != "invite", signIn: o["sign_in"] as? Bool ?? false, servers: o["servers"] as? [String] ?? []))
 }
 
 struct Join: View {
@@ -64,7 +66,9 @@ struct Join: View {
                 case .success(let it):
                     Note(icon: "server", tone: p.soft,
                          text: "Leads to " + it.servers.joined(separator: " or ") + ". "
-                            + (it.approval ? "An admin has to let this phone in: you will get a code to give them." : "It lets this phone in at once."))
+                            + (!it.approval ? "It lets this phone in at once."
+                                : it.signIn ? "An admin has to let this phone in: you can sign in to show them who you are, or give them a code."
+                                : "An admin has to let this phone in: you will get a code to give them."))
                         .padding(.top, 14)
                 case .failure(let error):
                     Note(icon: "bad", tone: p.bad, text: Shared.sentence(error.localizedDescription)).padding(.top, 14)
@@ -117,6 +121,7 @@ struct Waiting: View {
     @EnvironmentObject private var model: Model
     @Environment(\.palette) private var p
     let code: String
+    let signIn: Model.SignIn?
     @State private var copied = false
 
     var body: some View {
@@ -126,8 +131,29 @@ struct Waiting: View {
                 Spacer().frame(height: 22)
                 Title("Waiting to be let in")
                 Spacer().frame(height: 8)
-                Words("Give this code to your admin. They type it into their dashboard and this phone joins by itself.")
-                Spacer().frame(height: 26)
+                if let signIn, signIn.done {
+                    Words("Your admin now sees who is asking, and decides. This phone joins by itself when they let it in.")
+                    Note(icon: "ok", tone: p.ok, text: signIn.email.isEmpty ? "You are signed in." : "Signed in as \(signIn.email).")
+                        .padding(.top, 16)
+                        .accessibilityIdentifier("signed-in")
+                    Spacer().frame(height: 22)
+                    FieldLabel("They can also use this code")
+                } else if let signIn {
+                    Words("Sign in, and your admin sees who is asking. Or give them the code below. Either way they decide, and this phone joins by itself.")
+                    Spacer().frame(height: 20)
+                    Action(text: signIn.busy ? "Signing in…" : "Sign in at \(signIn.provider)", enabled: !signIn.busy) { model.startSignIn() }
+                        .accessibilityIdentifier("sign-in")
+                    Spacer().frame(height: 10)
+                    Small("It opens this phone's browser. This app sees nothing of what you type there.", p.faint)
+                    if let problem = signIn.problem {
+                        Note(icon: "bad", tone: p.bad, text: problem + " The code below still works.").padding(.top, 14)
+                    }
+                    Spacer().frame(height: 22)
+                    FieldLabel("Or the code")
+                } else {
+                    Words("Give this code to your admin. They type it into their dashboard and this phone joins by itself.")
+                    Spacer().frame(height: 26)
+                }
                 Button {
                     UIPasteboard.general.string = code
                     copied = true

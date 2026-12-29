@@ -324,7 +324,17 @@ dashboard never says that someone signed in *on* a device: it says they signed i
   device" after the person typed the code; nothing wrong is accepted. Try it with one device.
 - While both ways are open, one that fails says so at once and the other stays open. A provider
   that is away for a moment, or a proxy in front of it that answers in its place, is asked again.
-- The phone apps do not sign in at all yet, by either way.
+- The phone apps sign in on the device, the first way, and not by a code: a phone has a browser.
+  The app does not show the page itself. It hands the address to the phone's browser (a tab of the
+  default browser on Android, the system's sign-in sheet on an iPhone), so the app never sees what
+  is typed and the person's passkeys are there. The answer returns as on a computer, to a port
+  that the device listens on, on the phone only; the device then tells the app to close the
+  browser. Nothing opens until the person asks: the app offers a button next to the code, and the
+  code works all the while. Closing the browser leaves the offer standing, and an answer that has
+  arrived still counts if the browser is closed a moment later. A phone cuts a wait off when the
+  app is put aside; the wait carries on with the statement the person gave, kept in memory while
+  the app runs and never written down. Tried in an emulator and a simulator with a stand-in
+  provider, and not yet with Pocket ID or on a real phone.
 
 ### Pocket ID
 
@@ -1210,8 +1220,8 @@ iPhone comes after.
   dashboard draws the code wherever it shows a link, and `knock invite --qr` and `knock link --qr`
   draw it in a terminal; the squares are made on the admin's computer by knock itself. The app reads
   the camera's pictures on the phone and keeps none, and it asks for the camera only when Scan a code
-  is chosen. The app shows where the link leads before it is used. Without an invite the phone shows its code and waits for an admin. Nobody
-  signs in on a phone yet, so the owner column stays empty for it.
+  is chosen. The app shows where the link leads before it is used. Without an invite the phone shows its code and waits for an admin. Where the
+  network has people sign in, the person can do that meanwhile, and the admin then sees who asks.
 - **Leaving** deletes the keys on the phone. The network still lists the device until an admin
   removes it, since only an admin's signature can.
 - A phone is not a router or an exit and does not use an exit. Networks behind a device are IPv4.

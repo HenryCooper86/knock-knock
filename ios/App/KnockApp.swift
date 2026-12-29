@@ -28,7 +28,7 @@ struct Root: View {
             if let device = model.device {
                 Home(device: device)
             } else if let code = model.code {
-                Waiting(code: code)
+                Waiting(code: code, signIn: model.signIn)
             } else {
                 Join()
             }

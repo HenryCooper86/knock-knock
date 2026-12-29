@@ -358,7 +358,7 @@ func TestDashboardSignIn(t *testing.T) {
 	}
 	stolen := make(chan string, 1)
 	join("tablet", func(ctx context.Context, s trust.SignIn, nonce string) (string, error) {
-		token, err := oidc.SignIn(ctx, s, nonce, 0, func(u string) { go http.Get(u) })
+		token, _, err := oidc.SignIn(ctx, s, nonce, oidc.Browser{Open: func(u string) { go http.Get(u) }})
 		stolen <- token
 		return token, err
 	})

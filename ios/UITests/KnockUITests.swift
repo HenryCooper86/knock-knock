@@ -146,4 +146,56 @@ final class KnockUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Join a network"].waitForExistence(timeout: 10))
         }
     }
+
+    /// With a link to a network where people sign in: the phone offers that
+    /// next to the code, shows the provider's page in the phone's own sheet,
+    /// and says who signed in once the answer is back. The sheet is closed
+    /// once first, which must leave the offer standing. A provider that
+    /// wants a button pressed is told which in KNOCK_TEST_SIGN_IN_PRESS; one
+    /// that wants more than that cannot be used here.
+    func testSigningInWhileWaiting() throws {
+        open(try link("KNOCK_TEST_SIGN_IN"))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'you can sign in to show them who you are'")).firstMatch.waitForExistence(timeout: 10))
+        rename()
+        app.buttons["Join"].tap()
+        let signIn = app.buttons["sign-in"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["code"].exists)
+        picture("waiting-sign-in")
+
+        // The phone asks whether the app may use the provider to sign in.
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
+        let press = ProcessInfo.processInfo.environment["KNOCK_TEST_SIGN_IN_PRESS"]
+        if let press {
+            signIn.tap()
+            XCTAssertTrue(ask.waitForExistence(timeout: 10))
+            ask.tap()
+            XCTAssertTrue(app.webViews.links[press].waitForExistence(timeout: 20))
+            picture("sign-in-page")
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(signIn.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["code"].exists)
+            let again = NSPredicate(format: "isEnabled == true")
+            wait(for: [expectation(for: again, evaluatedWith: signIn)], timeout: 10)
+        }
+
+        signIn.tap()
+        XCTAssertTrue(ask.waitForExistence(timeout: 10))
+        ask.tap()
+        if let press {
+            let button = app.webViews.links[press]
+            XCTAssertTrue(button.waitForExistence(timeout: 20))
+            button.tap()
+        }
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Signed in as '")).firstMatch.waitForExistence(timeout: 30))
+        XCTAssertFalse(signIn.exists)
+        XCTAssertTrue(app.staticTexts["code"].exists)
+        picture("signed-in")
+        if ProcessInfo.processInfo.environment["KNOCK_TEST_APPROVED"] != nil {
+            XCTAssertTrue(app.staticTexts["Not connected"].waitForExistence(timeout: 120))
+        } else {
+            app.buttons["Stop waiting"].tap()
+            XCTAssertTrue(app.staticTexts["Join a network"].waitForExistence(timeout: 10))
+        }
+    }
 }

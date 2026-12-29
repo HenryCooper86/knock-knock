@@ -87,7 +87,7 @@ on macOS.
 **On Android** (new; it has run in an emulator and on no real phone yet) there is an app in
 [android/](../android/). Scan the link as a QR code (the dashboard shows one next to every link, and
 `knock invite --qr` draws one in the terminal), tap a `knock://` link on the phone, or paste it
-into the app, and turn the switch on. Without an invite the app shows a code for the admin to enter. A phone is a device like
+into the app, and turn the switch on. Without an invite the app shows a code for the admin to enter, and where the network has people sign in, a button to do that. A phone is a device like
 any other: it checks the signed changes and enforces the rules itself, with the same code as a
 computer. Other devices' names work, also short ones such as `nas`. A phone is not a router or an
 exit, does not use an exit, and nobody signs in on it yet. Build it with `android/build-core.sh`
@@ -231,8 +231,14 @@ in for the device that shows it, wherever that device is. Someone who holds a jo
 member to type a code for them, and their device then shows that member's email address to you. So
 let in only a device you expect from that person, and tell people to type a code only for a device
 of their own. It needs knock 0.5.0 or newer on every server and device, and the command and the
-dashboard say all of this before anything is signed. The phone apps do not sign in yet; they are
-let in by their code.
+dashboard say all of this before anything is signed.
+
+**On a phone** the app offers **Sign in at** your provider while it waits to be let in, next to its
+code. It opens the phone's own browser, where the person's passkeys are, and returns by itself;
+you then see their email address next to the device, as for a computer. It uses the same client and
+the same callback URL, so there is nothing more to set up. A phone does not sign in by a code: it
+has a browser. This has run in an Android emulator and an iPhone simulator with a stand-in
+provider, and with no real Pocket ID or real phone yet.
 
 ## 9. Survive the loss of a server
 

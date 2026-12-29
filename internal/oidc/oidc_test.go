@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,21 +166,27 @@ func TestSignIn(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		return r.StatusCode, string(b)
 	}
-	token, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) {
+	// The program that asked hears that the browser is done with, once, and
+	// only from the provider's own answer.
+	var back atomic.Int64
+	token, who, err := oidc.SignIn(t.Context(), p.Config, "nonce", oidc.Browser{Back: func() { back.Add(1) }, Open: func(u string) {
 		go func() {
 			a, _ := url.Parse(u)
-			back := a.Query().Get("redirect_uri")
+			to := a.Query().Get("redirect_uri")
 			// Another page or program cannot answer for the person.
-			if code, _ := get(back + "?code=stolen&state=guess"); code != 404 {
+			if code, _ := get(to + "?code=stolen&state=guess"); code != 404 || back.Load() != 0 {
 				t.Errorf("accepted an answer with the wrong state: %d", code)
 			}
-			if code, body := get(u); code != 200 || !strings.Contains(body, "You are signed in") {
+			if code, body := get(u); code != 200 || !strings.Contains(body, "You are signed in. Close this page and return to the terminal.") {
 				t.Errorf("%d %s", code, body)
 			}
 		}()
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if who.Email != p.Email || back.Load() != 1 {
+		t.Errorf("signed in as %+v, and the browser was said to be done with %d times", who, back.Load())
 	}
 	if who, err := oidc.NewVerifier(p.Config).Verify(t.Context(), token, "nonce"); err != nil || who.Email != p.Email || who.Groups != nil {
 		t.Errorf("%+v %v", who, err)
@@ -190,9 +197,17 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("asked a provider without groups for %q", asked)
 	}
 
+	// A refusal comes back too, and the page says where to read about it:
+	// in an app, that is not a terminal.
 	p.Refuse.Store(true)
-	if _, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go get(u) }); err == nil || !strings.Contains(err.Error(), "access_denied") {
+	said := make(chan string, 1)
+	if _, _, err := oidc.SignIn(t.Context(), p.Config, "nonce", oidc.Browser{Return: "the knock app", Back: func() { back.Add(1) }, Open: func(u string) {
+		go func() { _, body := get(u); said <- body }()
+	}}); err == nil || !strings.Contains(err.Error(), "access_denied") {
 		t.Errorf("refusal: %v", err)
+	}
+	if body := <-said; !strings.Contains(body, "Signing in did not work. See the knock app.") || back.Load() != 2 {
+		t.Errorf("after a refusal the page said %q, and the browser was said to be done with %d times", body, back.Load())
 	}
 	wrong := p.Config
 	wrong.Issuer += "/"
@@ -206,7 +221,7 @@ func TestSignIn(t *testing.T) {
 func TestSignInBringsTheProvidersGroups(t *testing.T) {
 	p := oidctest.New(t)
 	p.Groups = []string{"staff", "night_shift"}
-	token, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) })
+	token, _, err := oidc.SignIn(t.Context(), p.Config, "nonce", oidc.Browser{Open: func(u string) { go http.Get(u) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +241,7 @@ func TestSignInAsksAgainWithoutGroups(t *testing.T) {
 	p := oidctest.New(t)
 	p.Groups = []string{"staff"}
 	p.RefuseGroups.Store(true)
-	token, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) })
+	token, _, err := oidc.SignIn(t.Context(), p.Config, "nonce", oidc.Browser{Open: func(u string) { go http.Get(u) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +253,7 @@ func TestSignInAsksAgainWithoutGroups(t *testing.T) {
 	}
 	// Another refusal is not asked about twice.
 	p.Refuse.Store(true)
-	if _, err := oidc.SignIn(t.Context(), p.Config, "nonce", 0, func(u string) { go http.Get(u) }); err == nil || !strings.Contains(err.Error(), "access_denied") {
+	if _, _, err := oidc.SignIn(t.Context(), p.Config, "nonce", oidc.Browser{Open: func(u string) { go http.Get(u) }}); err == nil || !strings.Contains(err.Error(), "access_denied") {
 		t.Errorf("refusal: %v", err)
 	}
 }
