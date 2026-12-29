@@ -233,13 +233,23 @@ The website draws the network as a network diagram: device icons on plates, plac
 frames, the internet as a cloud with the server in it, and an amber arrow from one device straight to
 another for what a rule allows. Its device icons are Lucide's too.
 
-On a wide screen the website's front page also shows a filmed woodpecker on a log beside that diagram,
+The website's front page also shows a filmed woodpecker on a log beside that diagram,
 knocking on its frame. It is a free stock clip by Hamza Ansari from [Vecteezy](https://www.vecteezy.com)
 with its green screen removed; `site/assets/woodpecker/CREDITS.txt` names the clip and its licence, which
 asks for a credit and is meant for non-commercial projects. The body is a short transparent film and the
 log with the feet a still picture, so `site/bird.js` can tip the body forward to knock while the feet stay
-put. The files ship with the site, so the page still loads nothing from anywhere else, and phones and
-narrow windows do not load them.
+put. The files ship with the site, so the page still loads nothing from anywhere else.
+
+Where there is no room beside the diagram, the bird stands on the diagram's corner and knocks on the
+edge of the window. A second, smaller one follows the page once the first screen has scrolled away:
+in the corner of the window, and on a phone in the bar at the top beside the Menu button, where it
+covers nothing that is being read. Touch screens get the film as an animated picture, because several
+of them draw a transparent film with a box round it.
+
+The page is laid out for a phone on its own terms and not only narrowed. A table of the made-up
+dashboard becomes a few chips for each line, the six pictures of what you get lie side by side to be
+swiped through, the list under them starts with eight lines and a button for the rest, and a
+screenshot of a whole page opens by itself when it is touched, since nobody can read one at that size.
 
 ## Signing in
 

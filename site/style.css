@@ -133,9 +133,24 @@ svg text { font: 10.5px var(--mono); fill: var(--soft); }
   .pecker.on { --w: clamp(12rem, 15vw, 16rem); --u: calc(var(--w) / 780); display: block; position: absolute; left: calc(100% + var(--gap) - 877 * var(--u)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
   .pecker.tight { visibility: hidden; }
 }
+/* Where there is no room beside the plan the bird stands on the plan's corner,
+   and the wall it knocks on is the edge of the window. The buttons keep clear of it. */
+@media (max-width: 1120px) {
+  .pitch { position: relative; --w: clamp(4.6rem, 21vw, 6.5rem); --u: calc(var(--w) / 780); }
+  .pitch .links { padding-right: calc(var(--w) + 97 * var(--u) - var(--pad)); }
+  .pecker.on:not(.follow) { display: block; position: absolute; right: calc(97 * var(--u) - var(--pad)); bottom: -2.5rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
+  .pecker:not(.follow) .ring { display: none; }
+}
 /* A second bird follows the page once the first screen has scrolled away: it
    sits in the corner of the window, whose own edge is the wall it knocks on. */
 .pecker.follow:not(.here) { display: none; }
+/* On a phone the corner is where the words are, so it sits in the bar at the
+   top, on the bar's lower edge, and the Menu button is its wall. The bar's own
+   gaps are taken back, so that it fits beside the name on a narrow phone. */
+@media (max-width: 760px) {
+  .pecker.follow.up.on.here { --w: 2.9rem; --u: calc(var(--w) / 780); display: block; position: relative; flex: none; align-self: flex-end; width: var(--w); aspect-ratio: 780 / 940; margin: 0 calc(97 * var(--u) - 2rem) 0 -2rem; cursor: pointer; }
+  .pecker.follow .ring { display: none; }
+}
 @media (min-width: 761px) {
   .pecker.follow.on.here { --w: clamp(5.5rem, 7vw, 8.5rem); --u: calc(var(--w) / 780); display: block; position: fixed; z-index: 4; left: auto; right: calc(97 * var(--u)); bottom: .25rem; width: var(--w); aspect-ratio: 780 / 940; cursor: pointer; }
   .pecker.follow .ring { display: none; }
@@ -886,4 +901,53 @@ h2 { letter-spacing: -.018em; }
 .asks p { max-width: 34rem; padding: 0 2.2rem 1.3rem 0; color: var(--soft); }
 @media (max-width: 960px) {
   .asks { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* On a phone. A table becomes a row of chips for each line, since seven
+   columns do not fit and a table that scrolls sideways looks cut off. */
+.shots .large { display: block; position: relative; cursor: zoom-in; }
+.shots .large span { display: none; }
+.schedule + .all { display: none; }
+@media (max-width: 960px) {
+  /* The tabs run off the right edge; they fade there until the last one is in view. */
+  .use-tabs:not(.end) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 3.5rem), transparent); }
+}
+@media (max-width: 760px) {
+  /* A picture of a whole page is too small to read here, so it opens by itself. */
+  .shots .large span { display: inline-flex; align-items: center; gap: .4rem; position: absolute; right: .6rem; bottom: .6rem; padding: .5rem .75rem; border-radius: var(--r3); font: 500 .82rem/1.2 var(--sans); color: var(--bright); background: color-mix(in srgb, var(--ground) 90%, transparent); box-shadow: inset 0 0 0 1px var(--line2); }
+  .shots .large .ic { width: .95rem; height: .95rem; }
+  .shots figcaption { padding: .85rem 1rem 1rem; }
+  /* The six pictures of what you get lie side by side, to be swiped through. */
+  .figures { display: flex; gap: .75rem; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-inline: calc(-1 * var(--gut)); padding-inline: var(--gut); scroll-padding-inline: var(--gut); }
+  .figures::-webkit-scrollbar { display: none; }
+  .figures article:nth-child(n) { flex: 0 0 86%; scroll-snap-align: start; }
+  /* And the long list under them starts short. */
+  .js .schedule.short > div:nth-child(n+9) { display: none; }
+  .js .schedule + .all { display: flex; width: 100%; justify-content: center; margin-top: 1.25rem; }
+  .schedule.short { margin-top: 2rem; }
+}
+@media (max-width: 560px) {
+  .pt-box { overflow-x: visible; }
+  .pt, .pt tbody { display: block; min-width: 0; }
+  .pt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pt tr { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; padding: .7rem .8rem; border-bottom: 1px solid var(--line); }
+  .pt tr:last-child { border-bottom: 0; }
+  .pt td, .pt td:has(> .dir), .pt td:has(> .switch) { display: block; width: auto; padding: 0; border: 0; }
+  .pt td:empty { display: none; }
+  .pt td:first-child { flex: 1 1 100%; }
+  .pt tr:has(.switch) td:first-child { flex-basis: calc(100% - 4.5rem); }
+  .pt td:has(> .switch) { order: -1; margin-left: auto; }
+  .pt td:first-child { order: -2; }
+  .pt td[data-th]:not(:first-child)::before { content: attr(data-th); margin-right: .45rem; font: .72rem/1 var(--mono); color: var(--soft); }
+  /* A rule reads by itself: who, an arrow, where, what. */
+  .pt td:is([data-th="Who"], [data-th="Where"], [data-th="What"]):not(:first-child)::before { content: none; }
+  .pt td > b { white-space: normal; }
+  /* The two wide diagrams are drawn smallest here, so their words are set larger. */
+  .fits-fig text { font-size: 16.5px; }
+  .fits-fig { padding-inline: .5rem; }
+}
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+  .knock .chip { min-height: 2.5rem; padding-inline: .95rem; }
+  .term-tabs button { min-height: 2.75rem; }
 }
