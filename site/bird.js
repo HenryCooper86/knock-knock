@@ -10,9 +10,11 @@
 // looks like one.
 // A second, smaller bird follows the page: once the first screen has scrolled
 // away it sits in the corner of the window and knocks on the window's edge
-// when another section arrives. The first is shown on a wide screen only, the
-// second on anything wider than a phone, and nothing here is needed for the
-// page to work.
+// when another section arrives. Nothing here is needed for the page to work.
+// On a screen too narrow for the bird to stand beside the diagram, it stands
+// on the diagram's corner and knocks on the edge of the window. On a phone
+// the second bird would cover what is being read, so it sits in the bar at
+// the top and knocks on the Menu button.
 
 const home = document.getElementById("pecker");
 const wide = matchMedia("(min-width: 1121px)"), roomy = matchMedia("(min-width: 761px)");
@@ -61,6 +63,14 @@ function picture(name, kind) {
   img.decoding = "async";
   img.src = BASE + name;
   return img;
+}
+
+// The first screen has scrolled away once it is behind the bar at the top,
+// which stays where it is: a link to a section stops right there.
+function under() {
+  const bar = document.querySelector(".top");
+  const tall = bar && getComputedStyle(bar).position === "sticky" ? Math.ceil(bar.getBoundingClientRect().height) + 4 : 0;
+  return { rootMargin: `-${tall}px 0px 0px 0px` };
 }
 
 // perchIn puts a bird in box. follows says that it is the second bird, which
@@ -118,7 +128,7 @@ function perchIn(box, follows) {
   }
 
   let tight = false, seen = true, busy = false, timer = 0, away = false;
-  const shown = () => (follows ? roomy.matches && away : wide.matches && !tight);
+  const shown = () => (follows ? away : !tight);
   const live = () => shown() && seen && !document.hidden;
 
   // What the pointer does to the bird: lean is how far the body is turned
@@ -194,8 +204,9 @@ function perchIn(box, follows) {
   document.documentElement.addEventListener("pointerleave", () => { pointer = null; soon(); });
   addEventListener("scroll", soon, { passive: true });
   function fit() {
-    if (follows || !wide.matches) return roll();
-    tight = !room();
+    if (follows) return roll();
+    // Only beside the diagram can the words be in the bird's way.
+    tight = wide.matches && !room();
     box.classList.toggle("tight", tight);
     roll();
   }
@@ -262,7 +273,7 @@ function perchIn(box, follows) {
       box.classList.toggle("here", away);
       roll();
       if (shown() && !calm.matches) box.animate([{ opacity: 0, transform: "translateY(1.5rem)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,.3,1)" });
-    }).observe(home.closest(".hero"));
+    }, under()).observe(home.closest(".hero"));
     // site.js says when another section has arrived.
     document.addEventListener("knock-knock", () => { if (knock(true)) later(8000); });
   } else {
@@ -302,11 +313,10 @@ function perchIn(box, follows) {
 if (home && home.animate) {
   let first = false, second = false;
   const one = () => {
-    if (first || !wide.matches) return;
+    if (first) return;
     first = true;
     perchIn(home, false);
   };
-  wide.addEventListener("change", one);
   if (document.readyState === "complete") setTimeout(one, 200);
   else addEventListener("load", () => setTimeout(one, 200), { once: true });
 
@@ -314,14 +324,23 @@ if (home && home.animate) {
   const hero = home.closest(".hero");
   if (hero) {
     new IntersectionObserver(([e], watcher) => {
-      if (e.isIntersecting || second || !roomy.matches) return;
+      if (e.isIntersecting || second) return;
       second = true;
       watcher.disconnect();
       const box = document.createElement("div");
       box.className = "pecker follow";
       box.setAttribute("aria-hidden", "true");
-      document.body.append(box);
+      // In the corner of the window, or on a phone in the bar at the top, before its Menu button.
+      const bar = document.querySelector(".top"), menu = bar && bar.querySelector(".menu");
+      const place = () => {
+        const up = !roomy.matches && menu;
+        box.classList.toggle("up", !!up);
+        if (up) menu.before(box);
+        else document.body.append(box);
+      };
+      place();
+      roomy.addEventListener("change", place);
       perchIn(box, true);
-    }).observe(hero);
+    }, under()).observe(hero);
   }
 }

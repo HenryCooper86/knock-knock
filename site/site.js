@@ -126,6 +126,18 @@ if (uses) {
       e.preventDefault(); pick(to, true); tabs[(to + tabs.length) % tabs.length].focus();
     });
   });
+  // On a phone the tabs run off the edge and a table is laid out line by
+  // line: the tabs say when the last one is in view, and each cell is told
+  // its column's name, which stands before it there.
+  const strip = uses.querySelector(".use-tabs");
+  const ended = () => strip.classList.toggle("end", strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 8);
+  strip.addEventListener("scroll", ended, { passive: true });
+  addEventListener("resize", ended, { passive: true });
+  ended();
+  for (const table of uses.querySelectorAll("table")) {
+    const heads = [...table.querySelectorAll("thead th")].map((h) => h.textContent.trim());
+    for (const row of table.querySelectorAll("tbody tr")) [...row.children].forEach((cell, i) => { if (heads[i] && !cell.querySelector(".switch, .dir")) cell.dataset.th = heads[i]; });
+  }
   for (const s of uses.querySelectorAll(".switch")) s.addEventListener("click", () => {
     const on = s.getAttribute("aria-checked") !== "true";
     s.setAttribute("aria-checked", String(on));
@@ -232,6 +244,27 @@ if (shots) {
     });
   });
   show(0);
+}
+
+// What you get: on a phone the list under the pictures starts with its first
+// eight lines, and a button shows the rest.
+const list = document.querySelector("#features .schedule");
+if (list && list.children.length > 10) {
+  const all = document.createElement("button");
+  all.type = "button";
+  all.className = "button all";
+  const set = (short) => {
+    list.classList.toggle("short", short);
+    all.textContent = short ? `Show all ${list.children.length}` : "Show fewer";
+    all.setAttribute("aria-expanded", String(!short));
+  };
+  all.addEventListener("click", () => {
+    const short = !list.classList.contains("short");
+    set(short);
+    if (short) list.scrollIntoView({ block: "start", behavior: still.matches ? "auto" : "smooth" });
+  });
+  set(true);
+  list.after(all);
 }
 
 // The terminal: commands as they are typed, and what knock really prints.
