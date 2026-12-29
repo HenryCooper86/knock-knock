@@ -16,7 +16,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-overview-light.webp">
-  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: eleven devices in their groups, an arrow for every door a rule opens, the server in a cloud that holds no key, and a list of things worth a look.">
+  <img src="docs/images/dashboard-overview-dark.webp" alt="The dashboard's first page: a card for each group with its devices, a labelled line between groups that have an open door between them, the server apart because it holds no key, and a list of things worth a look.">
 </picture>
 
 Nothing is open until a signed rule opens it, every device proves who it is with a key, and each
