@@ -217,6 +217,23 @@ if (knock) {
   });
 }
 
+// The dashboard, page by page: one picture at a time. Without this script
+// they are all there, one below the other.
+const shots = document.querySelector(".shots");
+if (shots) {
+  const tabs = [...shots.querySelectorAll("[role=tab]")], figs = [...shots.querySelectorAll("figure")];
+  const show = (i) => { tabs.forEach((t, n) => { t.setAttribute("aria-selected", String(n === i)); t.tabIndex = n === i ? 0 : -1; }); figs.forEach((f, n) => { f.hidden = n !== i; }); };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => show(i));
+    t.addEventListener("keydown", (e) => {
+      const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : -1;
+      if (to < 0 || to >= tabs.length) return;
+      e.preventDefault(); show(to); tabs[to].focus();
+    });
+  });
+  show(0);
+}
+
 // The terminal: commands as they are typed, and what knock really prints.
 const sessions = {
   create: [["$", "knock create -"], ["", "Created network \"home\" (100.80.0.0/16).\n\nYour admin key is in ~/.config/knock-knock/admin.json\n\nYour recovery kit is in ~/.config/knock-knock/recovery-kit.txt\nIt holds a second owner key, for the day this computer is lost or stolen.\nPrint it or move it to a USB stick, keep that somewhere safe, and delete the\nfile from this computer. Anyone who has it controls the network."],

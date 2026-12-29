@@ -32,13 +32,13 @@
   <button type="button" class="menu" aria-expanded="false" aria-controls="nav">Menu</button>
   <nav id="nav" aria-label="Sections">
     <a href="#tour">See it work</a>
-    <a href="#year">One year</a>
     <a href="#how">How it works</a>
     <a href="#zero">Zero trust</a>
     <a href="#server">Limits</a>
     <a href="#features">What you get</a>
     <a href="#signin">Signing in</a>
-    <a href="#status">Status</a>
+    <a href="#compare">Compare</a>
+    <a href="#questions">Questions</a>
     <a class="button" href="#setup">Draw your network</a>
   </nav>
 </header>
@@ -46,6 +46,7 @@
 <main id="main">
 <section class="hero">
   <div class="pitch">
+    <p class="new"><a href="#signin"><b>New in 0.5</b>Sign in with a passkey, at a Pocket ID of your own</a></p>
     <h1>A private network whose server cannot let anyone in.</h1>
     <p class="lead"><b>A zero trust network over WireGuard for your laptops, phones and servers.</b> You run the server and you do not have to trust it: an admin signs every change, and every device checks.</p>
     <p class="links"><a class="button main" href="#setup">Set it up</a><a class="button" href="#tour">Watch it work</a></p>
@@ -122,6 +123,20 @@
       <video muted playsinline controls preload="none" src="/assets/tour/start-wide.mp4" poster="/assets/tour/start-wide.webp" width="1440" height="900" aria-label="A recording of the dashboard"></video>
       <button type="button" class="play" aria-label="Play the recording"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 21H2" /><path d="M10 3H7a2 2 0 0 0-2 2v16" /><path d="M14 12h.01" /><path d="M19 21V5a2 2 0 0 0-1.675-1.974l-6.163-1.013A1 1 0 0 0 10 3v18a1 1 0 0 0 1.124.992z" /><path d="M22 21h-3" /></svg><span>Play</span></button>
     </figure>
+  </div>
+</section>
+
+<section id="pages" class="band">
+  <div class="head"><h2>The dashboard, page by page</h2><p class="lede"><b>Pictures of the real pages,</b> taken on a made-up network of eleven devices.</p></div>
+  <div class="shots">
+    <div class="shots-tabs" role="tablist" aria-label="Pages of the dashboard"><button type="button" role="tab" aria-selected="true" aria-controls="shot-overview" id="shottab-overview">Overview</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-devices" id="shottab-devices">Devices</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-rules" id="shottab-rules">Rules</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-preview" id="shottab-preview">Before you sign</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-rewind" id="shottab-rewind">Rewind</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-networks" id="shottab-networks">Networks</button><button type="button" role="tab" aria-selected="false" aria-controls="shot-canvas" id="shottab-canvas">Canvas</button></div>
+    <figure id="shot-overview" role="tabpanel" aria-labelledby="shottab-overview"><img src="/assets/screens/overview.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="The dashboard's first page: eleven devices in their groups, an arrow for every door a rule opens, and the server in a cloud that holds no key."><figcaption><b>Overview.</b> Every device in its group, and an arrow for every door a rule opens.</figcaption></figure>
+    <figure id="shot-devices" role="tabpanel" aria-labelledby="shottab-devices"><img src="/assets/screens/devices.webp" width="2080" height="1300" loading="lazy" decoding="async" alt="The Devices page: each device with its address, groups, system, version of knock and state."><figcaption><b>Devices.</b> What each one runs, whose it is, and whether it has the latest change.</figcaption></figure>
+    <figure id="shot-rules" role="tabpanel" aria-labelledby="shottab-rules"><img src="/assets/screens/rules.webp" width="2080" height="1300" loading="lazy" decoding="async" alt="The Rules page: a rule is built from three choices, and each rule in the list has a switch."><figcaption><b>Rules.</b> Build one by choosing who may open what, and turn one off without losing it.</figcaption></figure>
+    <figure id="shot-preview" role="tabpanel" aria-labelledby="shottab-preview"><img src="/assets/screens/preview.webp" width="2080" height="1300" loading="lazy" decoding="async" alt="What would change: one device loses one port on the database, and three checks still hold."><figcaption><b>Before you sign.</b> Who gains and who loses what, and whether your checks still hold.</figcaption></figure>
+    <figure id="shot-rewind" role="tabpanel" aria-labelledby="shottab-rewind"><img src="/assets/screens/rewind.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="Rewind: a slider over every signed change, with the network diagram as it was after the chosen one."><figcaption><b>Rewind.</b> Who could open what after any change ever signed.</figcaption></figure>
+    <figure id="shot-networks" role="tabpanel" aria-labelledby="shottab-networks"><img src="/assets/screens/networks.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="The Networks page: two networks behind a device, each through two devices, one exit and one relay."><figcaption><b>Networks.</b> Things that cannot run knock, exits, relays and DNS servers.</figcaption></figure>
+    <figure id="shot-canvas" role="tabpanel" aria-labelledby="shottab-canvas"><img src="/assets/screens/canvas.webp" width="2560" height="1600" loading="lazy" decoding="async" alt="The canvas with the blueprint of an office with guests, and beside it the steps that turn the drawing into a network."><figcaption><b>Canvas.</b> Draw the network first, from a blueprint or from nothing. The list beside it builds it with you.</figcaption></figure>
   </div>
 </section>
 
@@ -364,6 +379,21 @@
   </div>
 </section>
 <!-- /fits -->
+<section id="compare" class="band">
+  <div class="head"><h2>Next to the others</h2><p class="lede"><b>The difference is what the server may decide.</b> Three well-known mesh networks, by their own documentation as read in December 2026, and what each does better than we do.</p></div>
+  <table class="versus">
+    <thead><tr><td></td><th scope="col" class="us">knock-knock</th><th scope="col">Tailscale <small>with Tailnet Lock turned on</small></th><th scope="col">NetBird</th><th scope="col">Nebula</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Who can add a device</th><td class="us" data-who="knock-knock">An admin's signature, which every device checks.</td><td data-who="Tailscale, with Tailnet Lock">A signature from a device you trust, which every device checks.</td><td data-who="NetBird">The management server.</td><td data-who="Nebula">Whoever holds the key of the certificate authority.</td></tr>
+      <tr><th scope="row">Who decides what a device may open</th><td class="us" data-who="knock-knock">Signed rules. Each device checks them and enforces them itself.</td><td data-who="Tailscale, with Tailnet Lock">The control server. It reads the policy and gives each device its filters.</td><td data-who="NetBird">The management server. It sends each device its part of the policy.</td><td data-who="Nebula">A file on each host. A rule changes when files are pushed to the hosts.</td></tr>
+      <tr><th scope="row">If the server is taken over</th><td class="us" data-who="knock-knock">It can hide changes, see who talks to whom, and stop. It cannot let anyone in or open a door. <a href="#server">The whole list</a></td><td data-who="Tailscale, with Tailnet Lock">It cannot add a device. The rules still come from it.</td><td data-who="NetBird">It decides who is in the network and what they may open.</td><td data-who="Nebula">There is no such server. The authority's key is what has to be kept safe.</td></tr>
+      <tr><th scope="row">Where the dashboard is</th><td class="us" data-who="knock-knock">On your own computer.</td><td data-who="Tailscale, with Tailnet Lock">On Tailscale's website.</td><td data-who="NetBird">On the server, theirs or yours.</td><td data-who="Nebula">The open-source project has none.</td></tr>
+      <tr><th scope="row">What it does better</th><td class="us" data-who="knock-knock">The server decides nothing. But it runs on Linux and macOS only so far, and has had no independent review.</td><td data-who="Tailscale, with Tailnet Lock">Apps for every system, many years of use, and nothing to run yourself.</td><td data-who="NetBird">Apps for every system, sign-in built in, and hosted for you or by you.</td><td data-who="Nebula">Years of use on very large networks, and no server that decides anything.</td></tr>
+    </tbody>
+  </table>
+  <p class="versus-note">Read from <a href="https://tailscale.com/docs/concepts/tailnet-lock-whitepaper">Tailscale's paper on Tailnet Lock</a>, <a href="https://docs.netbird.io/manage/access-control">NetBird's documentation</a> and <a href="https://nebula.defined.net/docs/">Nebula's documentation</a>. Products change. If a line here is no longer right, <a href="https://github.com/HenryCooper86/knock-knock/issues">say so</a> and it will be corrected. The longer study, with a dozen more projects, is <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/comparison.md">in the repository</a>.</p>
+</section>
+
 <section id="setup" class="band">
   <div class="head"><h2>Set it up</h2><p class="lede"><b>Build it once, and run one command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
   <div class="setup">
@@ -397,6 +427,19 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
   </div>
 </section>
 
+<section id="questions" class="band">
+  <div class="head"><h2>Questions people ask first</h2></div>
+  <div class="asks">
+    <details><summary>Do I need a server?</summary><p>Yes, one: a small Linux machine that every device can reach on port 8443, such as the cheapest machine a cloud offers. It helps devices find each other and passes signed changes on. It holds no key and decides nothing. Run three if one must be able to fail.</p></details>
+    <details><summary>Can whoever runs the server get in?</summary><p>No. A device is added by an admin's signature, and the server has no admin key. It cannot open a door in the rules or read what devices send each other either. What it can still do is <a href="#server">listed in full</a>.</p></details>
+    <details><summary>What if I lose my admin computer?</summary><p>Creating a network also makes a recovery kit: a second key, to keep on paper or a USB stick. With it you take over from another computer and remove the lost key, so that it signs nothing from then on. Without the kit and without a second admin, nobody can change the network again. The devices keep working with the rules they have.</p></details>
+    <details><summary>Do people need an account?</summary><p>No. A new device shows a code on its own screen, and an admin types it in. Signing in is an extra: with it the device also shows whose it is. <a href="#signin">How signing in works</a></p></details>
+    <details><summary>Does it work behind a home router?</summary><p>Behind most, two devices connect straight to each other. When they cannot, a device of yours that you made a relay carries the packets, or else the server does. Neither can read them.</p></details>
+    <details><summary>Is this WireGuard?</summary><p>Yes, between every two devices. knock-knock adds who is in the network and who may open what, as a signed list that each device checks.</p></details>
+    <details><summary>What does it cost?</summary><p>Nothing. The source is public under the MIT license and you run all of it yourself. There is no hosted service and no paid plan.</p></details>
+    <details><summary>Can I rely on it today?</summary><p>Not for anything that matters. It works and is tested on every change, but it has had no independent security review, and there are no installers yet. <a href="#status">Where it stands</a></p></details>
+  </div>
+</section>
 <section id="status" class="band">
   <div class="head"><h2>Status</h2><p class="lede"><b>knock-knock works, and it is not ready to protect anything that matters yet.</b></p></div>
   <div class="state">
@@ -415,7 +458,7 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
 
 <footer>
   <a class="brand" href="/"><img src="/assets/mark.svg" width="36" height="36" alt=""><span>knock-knock</span></a>
-  <p>WireGuard is a registered trademark of Jason A. Donenfeld. Icons are from <a href="/assets/lucide-license.txt">Lucide</a>. The woodpecker is from a <a href="/assets/woodpecker/CREDITS.txt">free video by Hamza Ansari on Vecteezy</a>. This page loads nothing from other sites and sets no cookies. The source is on <a href="https://github.com/HenryCooper86/knock-knock">GitHub</a>.</p>
+  <p>WireGuard is a registered trademark of Jason A. Donenfeld. Icons are from <a href="/assets/lucide-license.txt">Lucide</a>. The woodpecker is from a <a href="/assets/woodpecker/CREDITS.txt">free video by Hamza Ansari on Vecteezy</a>. This page loads nothing from other sites and sets no cookies. The source is on <a href="https://github.com/HenryCooper86/knock-knock">GitHub</a>. Tailscale, NetBird and Nebula are the names of other people's products, and none of them has anything to do with this one.</p>
 </footer>
 </body>
 </html>
