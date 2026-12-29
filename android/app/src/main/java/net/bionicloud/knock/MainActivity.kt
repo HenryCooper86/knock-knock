@@ -1,10 +1,12 @@
 package net.bionicloud.knock
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -37,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -86,6 +90,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        Knock.screen = WeakReference(this)
         Knock.load(this)
         if (savedInstanceState == null) take(intent)
         setContent {
@@ -103,6 +108,51 @@ class MainActivity : ComponentActivity() {
     private fun take(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let { opened = it }
     }
+
+    override fun onDestroy() {
+        if (Knock.screen.get() === this) Knock.screen = WeakReference(null)
+        super.onDestroy()
+    }
+
+    /**
+     * Shows a page for signing in, as a tab of the phone's own browser on top
+     * of this screen: that is where the person's passkeys and sign-ins are,
+     * and this app sees nothing of what is typed there. The answer returns to
+     * the device, which listens on this phone only.
+     */
+    fun browse(url: String) {
+        val page = Uri.parse(url)
+        // Only a web page is opened, whatever a provider names.
+        if (page.scheme != "https" && page.scheme != "http") return Knock.noBrowser()
+        val tab = Intent(Intent.ACTION_VIEW, page)
+        // This extra is what asks a browser for a tab in place of a window of its own.
+        tab.putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        try {
+            startActivity(tab)
+            Knock.browsing = true
+        } catch (_: ActivityNotFoundException) {
+            Knock.noBrowser()
+        }
+    }
+
+    /**
+     * The answer has arrived, so the tab is closed and this screen is in front
+     * again. A browser that opened a window of its own stays where it is: its
+     * page then says to return here.
+     */
+    fun comeBack() {
+        if (Knock.browsing) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from the browser, by itself or because the person closed it.
+        // The device knows which: an answer that has arrived still counts.
+        if (Knock.browsing) {
+            Knock.browsing = false
+            Mobile.browserClosed()
+        }
+    }
 }
 
 @Composable
@@ -115,7 +165,7 @@ private fun App(opened: String?, taken: () -> Unit) {
         val device = state.device
         when {
             device != null -> Home(device, state, opened, taken)
-            state.code != null -> Waiting(state.code!!)
+            state.code != null -> Waiting(state.code!!, state.signIn)
             else -> {
                 Join(state, opened ?: scanned, taken = { taken(); scanned = null }, scan = { scanning = true })
                 // Over the join screen, which keeps what was typed in it.
@@ -128,14 +178,14 @@ private fun App(opened: String?, taken: () -> Unit) {
 // Joining
 
 /** What a link is, read before it is used. */
-private data class LinkInfo(val approval: Boolean, val servers: List<String>)
+private data class LinkInfo(val approval: Boolean, val signIn: Boolean, val servers: List<String>)
 
 private fun inspect(text: String): Result<LinkInfo>? {
     if (text.isBlank()) return null
     return try {
         val o = JSONObject(Mobile.linkInfo(text))
         val servers = o.optJSONArray("servers")
-        Result.success(LinkInfo(o.optString("kind") != "invite", (0 until (servers?.length() ?: 0)).map { servers!!.getString(it) }))
+        Result.success(LinkInfo(o.optString("kind") != "invite", o.optBoolean("sign_in"), (0 until (servers?.length() ?: 0)).map { servers!!.getString(it) }))
     } catch (e: Exception) {
         Result.failure(e)
     }
@@ -179,7 +229,9 @@ private fun Join(state: Knock.State, opened: String?, taken: () -> Unit, scan: (
             Note(
                 Icons.Server, p.soft,
                 "Leads to " + it.servers.joinToString(" or ") + ". " +
-                    if (it.approval) "An admin has to let this phone in: you will get a code to give them." else "It lets this phone in at once.",
+                    if (!it.approval) "It lets this phone in at once."
+                    else if (it.signIn) "An admin has to let this phone in: you can sign in to show them who you are, or give them a code."
+                    else "An admin has to let this phone in: you will get a code to give them.",
             )
         }?.onFailure {
             Spacer(Modifier.height(14.dp))
@@ -206,7 +258,7 @@ private fun Join(state: Knock.State, opened: String?, taken: () -> Unit, scan: (
 }
 
 @Composable
-private fun Waiting(code: String) {
+private fun Waiting(code: String, signIn: Knock.SignIn?) {
     val p = LocalPalette.current
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
@@ -221,15 +273,41 @@ private fun Waiting(code: String) {
         Spacer(Modifier.height(28.dp))
         Title("Waiting to be let in")
         Spacer(Modifier.height(10.dp))
-        Body("Give this code to your admin. They type it into their dashboard and this phone joins by itself.")
-        Spacer(Modifier.height(28.dp))
+        when {
+            signIn == null -> Body("Give this code to your admin. They type it into their dashboard and this phone joins by itself.")
+            signIn.done -> {
+                Body("Your admin now sees who is asking, and decides. This phone joins by itself when they let it in.")
+                Spacer(Modifier.height(18.dp))
+                Note(Icons.Ok, p.ok, if (signIn.email.isEmpty()) "You are signed in." else "Signed in as ${signIn.email}.")
+                Spacer(Modifier.height(24.dp))
+                Label("They can also use this code")
+            }
+            else -> {
+                Body("Sign in, and your admin sees who is asking. Or give them the code below. Either way they decide, and this phone joins by itself.")
+                Spacer(Modifier.height(22.dp))
+                Action(if (signIn.busy) "Signing in…" else "Sign in at ${signIn.provider}", enabled = !signIn.busy) { Knock.signIn() }
+                Spacer(Modifier.height(10.dp))
+                Small("It opens this phone's browser. This app sees nothing of what you type there.", p.faint)
+                signIn.problem?.let {
+                    Spacer(Modifier.height(14.dp))
+                    Note(Icons.Bad, p.bad, "$it The code below still works.")
+                }
+                Spacer(Modifier.height(24.dp))
+                Label("Or the code")
+            }
+        }
+        if (signIn == null) Spacer(Modifier.height(28.dp))
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.panel).border(1.dp, p.line, RoundedCornerShape(16.dp))
                 .clickable(onClickLabel = "Copy the code") { copy(context, "Code", code); copied = true }
                 .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(code, color = p.accent, fontFamily = FontFamily.Monospace, fontSize = 30.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, textAlign = TextAlign.Center)
+            // On one line, as large as fits: a code that breaks in the middle of a group is hard to read out.
+            Text(
+                code, color = p.accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, textAlign = TextAlign.Center,
+                maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 30.sp, stepSize = 1.sp),
+            )
             Spacer(Modifier.height(10.dp))
             Small(if (copied) "Copied" else "Tap to copy", p.faint)
         }

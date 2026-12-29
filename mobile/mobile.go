@@ -16,17 +16,20 @@ import (
 	"io/fs"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.zx2c4.com/wireguard/tun"
 
 	"knock-knock/internal/link"
 	"knock-knock/internal/node"
+	"knock-knock/internal/oidc"
 	"knock-knock/internal/phone"
 	"knock-knock/internal/trust"
 	"knock-knock/internal/version"
@@ -44,9 +47,26 @@ type Host interface {
 	Establish(config string) (int, error)
 }
 
-// Asker is told the code that an admin has to enter to let this device in.
+// Asker is told what the person at this device can do while an admin has to
+// let it in. Its methods are called from threads of their own.
 type Asker interface {
+	// Code is the code that an admin enters to let this device in.
 	Code(code string)
+	// Offer says that the person can sign in as well, and at which provider,
+	// so that the admin sees who is asking. SignIn starts it. The code works
+	// whether they do or not.
+	Offer(provider string)
+	// Open is given the page to show in a browser on this device, after
+	// SignIn was called. The answer returns to this device by itself.
+	Open(url string)
+	// Close says that the browser is no longer needed.
+	Close()
+	// SignedIn says who signed in. The admin now sees that next to the
+	// device, and still decides.
+	SignedIn(email string)
+	// NotSignedIn says why signing in did not work, or nothing if the person
+	// closed the browser. It can be tried again.
+	NotSignedIn(why string)
 }
 
 // Version is the version of knock in this app.
@@ -107,7 +127,8 @@ func Enrolled(dir string) string {
 
 // LinkInfo says what a link is before it is used, as JSON: its kind
 // ("invite" lets this device in at once, "join" needs an admin's approval),
-// and the servers it leads to. A link that is none, or that is for something
+// the servers it leads to, and as sign_in whether the person can sign in
+// while they wait for that approval. A link that is none, or that is for something
 // a phone does not do, is an error that says so.
 func LinkInfo(text string) (string, error) {
 	l, err := link.Parse(strings.TrimSpace(text))
@@ -120,7 +141,7 @@ func LinkInfo(text string) (string, error) {
 	}
 	switch l.Kind {
 	case link.Invite, link.Join:
-		return toJSON(map[string]any{"kind": l.Kind, "servers": servers}), nil
+		return toJSON(map[string]any{"kind": l.Kind, "servers": servers, "sign_in": l.Kind == link.Join && l.SignIn != (trust.Hash{})}), nil
 	case link.Claim:
 		return "", errors.New("this link creates a network, which is done on a computer; ask for a link to join one")
 	}
@@ -130,12 +151,129 @@ func LinkInfo(text string) (string, error) {
 var joining struct {
 	sync.Mutex
 	cancel context.CancelFunc
+	press  chan struct{} // SignIn was called
+	closed func()        // what BrowserClosed does, while a browser is open
+}
+
+// signed is the last sign-in, for as long as the app runs. A phone cuts a
+// wait off when the app is put aside, and a join that carries on needs the
+// same statement again: the person has given it already.
+var signed struct {
+	sync.Mutex
+	nonce, token, email string
+}
+
+// errClosed means that the person closed the browser without signing in.
+var errClosed = errors.New("the browser was closed")
+
+// SignIn starts signing in, after Asker.Offer said that it can be done. At
+// any other time it does nothing.
+func SignIn() {
+	joining.Lock()
+	defer joining.Unlock()
+	if joining.press != nil {
+		select {
+		case joining.press <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// BrowserClosed says that the person closed the browser that Asker.Open had
+// the app show. If the provider's answer has arrived by then, it still counts.
+func BrowserClosed() {
+	joining.Lock()
+	f := joining.closed
+	joining.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// signInWith is how a person signs in on a phone: when they ask for it, in a
+// browser the app shows, as often as it takes.
+func signInWith(asker Asker, press <-chan struct{}) node.SignInFunc {
+	once := func(ctx context.Context, s trust.SignIn, nonce string) (string, string, error) {
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		// Once the answer is back the browser has done its part, and closing
+		// it must not undo a sign-in that is being finished.
+		var back, gone atomic.Bool
+		set := func(f func()) {
+			joining.Lock()
+			joining.closed = f
+			joining.Unlock()
+		}
+		set(func() {
+			if !back.Load() {
+				gone.Store(true)
+				stop()
+			}
+		})
+		defer set(nil)
+		token, who, err := oidc.SignIn(ctx, s, nonce, oidc.Browser{Open: asker.Open, Return: "the knock app", Back: func() {
+			back.Store(true)
+			asker.Close()
+		}})
+		if err != nil && gone.Load() {
+			err = errClosed
+		}
+		return token, who.Email, err
+	}
+	return func(ctx context.Context, s trust.SignIn, nonce string) (string, error) {
+		signed.Lock()
+		token, email := "", ""
+		if signed.nonce == nonce {
+			token, email = signed.token, signed.email
+		}
+		signed.Unlock()
+		if token != "" {
+			asker.SignedIn(email)
+			return token, nil
+		}
+		at, err := url.Parse(s.Issuer)
+		if err != nil || at.Host == "" {
+			return "", errors.New("the network names no provider to sign in at")
+		}
+		asker.Offer(at.Host)
+		for {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-press:
+			}
+			token, email, err := once(ctx, s, nonce)
+			// A second press during that try does not start another by itself.
+			select {
+			case <-press:
+			default:
+			}
+			if err == nil {
+				signed.Lock()
+				signed.nonce, signed.token, signed.email = nonce, token, email
+				signed.Unlock()
+				asker.SignedIn(email)
+				return token, nil
+			}
+			// The browser is not left open over a wait that has ended.
+			asker.Close()
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if errors.Is(err, errClosed) {
+				asker.NotSignedIn("")
+			} else {
+				asker.NotSignedIn(err.Error())
+			}
+		}
+	}
 }
 
 // Join enrolls this device with a link from an admin and returns what
 // Enrolled returns. It waits until an admin lets the device in, if the link
-// needs that: asker is then told the code to give the admin. CancelJoin ends
-// the wait; joining again later with the same link carries on.
+// needs that: asker is then told the code to give the admin, and whether the
+// person can sign in meanwhile. CancelJoin ends the wait; joining again later
+// with the same link carries on.
 func Join(dir, text, name string, asker Asker) (string, error) {
 	if _, err := LinkInfo(text); err != nil {
 		return "", err
@@ -154,11 +292,12 @@ func Join(dir, text, name string, asker Asker) (string, error) {
 		joining.Unlock()
 		return "", errors.New("this device is already joining a network")
 	}
-	joining.cancel = cancel
+	press := make(chan struct{}, 1)
+	joining.cancel, joining.press = cancel, press
 	joining.Unlock()
 	defer func() {
 		joining.Lock()
-		joining.cancel = nil
+		joining.cancel, joining.press, joining.closed = nil, nil, nil
 		joining.Unlock()
 	}()
 	// A join that was given up leaves that network's keys behind, and on a
@@ -171,8 +310,12 @@ func Join(dir, text, name string, asker Asker) (string, error) {
 			}
 		}
 	}
-	// Nobody signs in here yet, so an admin approves by the code.
-	d, err := node.Join(ctx, node.Dir(dir), l, name, -1, nil, func(code string) {
+	// Nobody has to sign in: an admin can approve by the code all the while.
+	var signIn node.SignInFunc
+	if asker != nil {
+		signIn = signInWith(asker, press)
+	}
+	d, err := node.Join(ctx, node.Dir(dir), l, name, -1, signIn, func(code string) {
 		if asker != nil {
 			asker.Code(code)
 		}

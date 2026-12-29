@@ -137,27 +137,46 @@ func Check(ctx context.Context, c trust.SignIn) error {
 	return err
 }
 
+// Browser is where a person signs in, on the device that asks.
+type Browser struct {
+	// Port is where the answer returns to on this device. 0 is any free one.
+	Port int
+	// Open is given the address to visit.
+	Open func(url string)
+	// Back, if set, is called once the browser has brought the provider's
+	// answer, before that is checked. The browser is not needed after it.
+	Back func()
+	// Return is where the person goes on from the page that ends the
+	// sign-in: "the terminal" if it is empty.
+	Return string
+}
+
 // SignIn has a person sign in and returns the provider's signed statement
-// about them, which includes nonce. open is given the address to visit. The
-// answer comes back to a port on this computer, so a link sent to someone else
-// is useless to the sender.
-func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open func(string)) (string, error) {
+// about them, which includes nonce, and who it names. The answer comes back
+// to a port on this device, so a link sent to someone else is useless to the
+// sender.
+func SignIn(ctx context.Context, c trust.SignIn, nonce string, b Browser) (string, Person, error) {
+	none := Person{}
+	if b.Return == "" {
+		b.Return = "the terminal"
+	}
 	ctx, cancel := context.WithTimeout(ctx, signInTime)
 	defer cancel()
 	m, err := discover(ctx, c.Issuer)
 	if err != nil {
-		return "", err
+		return "", none, err
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", b.Port))
 	if err != nil {
-		return "", err
+		return "", none, err
 	}
 	redirect := "http://" + ln.Addr().String() + "/callback"
 	state, verifier := rand.Text(), rand.Text()+rand.Text()
 	challenge := sha256.Sum256([]byte(verifier))
 	u, err := url.Parse(m.Auth)
 	if err != nil {
-		return "", err
+		ln.Close()
+		return "", none, err
 	}
 	q := u.Query()
 	for k, v := range map[string]string{
@@ -179,6 +198,7 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 		err  error
 	}
 	got := make(chan answer, 1)
+	var back sync.Once
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
 		if r.URL.Path != "/callback" || subtle.ConstantTimeCompare([]byte(v.Get("state")), []byte(state)) != 1 {
@@ -192,17 +212,20 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 			return
 		}
 		a := answer{code: v.Get("code")}
-		text := "You are signed in. Close this page and return to the terminal."
+		text := "You are signed in. Close this page and return to " + b.Return + "."
 		if a.code == "" {
 			a.err = fmt.Errorf("the provider refused: %q", v.Get("error"))
-			text = "Signing in did not work. See the terminal."
+			text = "Signing in did not work. See " + b.Return + "."
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'")
-		fmt.Fprintf(w, "<!doctype html><title>knock-knock</title><p>%s</p>", html.EscapeString(text))
+		fmt.Fprintf(w, "<!doctype html><meta name=viewport content=\"width=device-width\"><title>knock-knock</title><p>%s</p>", html.EscapeString(text))
 		select {
 		case got <- a:
 		default:
+		}
+		if b.Back != nil {
+			back.Do(b.Back)
 		}
 	})}
 	go srv.Serve(ln)
@@ -212,15 +235,15 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 		defer cancel()
 		srv.Shutdown(ctx)
 	}()
-	open(first)
+	b.Open(first)
 	var a answer
 	select {
 	case a = <-got:
 	case <-ctx.Done():
-		return "", errors.New("nobody signed in")
+		return "", none, errors.New("nobody signed in")
 	}
 	if a.err != nil {
-		return "", a.err
+		return "", none, a.err
 	}
 
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {a.code}, "redirect_uri": {redirect}, "client_id": {c.ClientID}, "code_verifier": {verifier}}
@@ -229,20 +252,21 @@ func SignIn(ctx context.Context, c trust.SignIn, nonce string, port int, open fu
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", m.Token, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return "", none, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var t struct {
 		ID string `json:"id_token"`
 	}
 	if err := fetch(req, &t); err != nil {
-		return "", fmt.Errorf("finishing sign-in: %w", err)
+		return "", none, fmt.Errorf("finishing sign-in: %w", err)
 	}
 	// Notice problems here, where someone can act on them.
-	if _, err := NewVerifier(c).Verify(ctx, t.ID, nonce); err != nil {
-		return "", err
+	who, err := NewVerifier(c).Verify(ctx, t.ID, nonce)
+	if err != nil {
+		return "", none, err
 	}
-	return t.ID, nil
+	return t.ID, who, nil
 }
 
 // Code is what a person needs to sign in on another device.

@@ -15,11 +15,25 @@ final class Model: ObservableObject {
 
     enum Phase { case off, starting, on, stopping }
 
+    /// Signing in while the phone waits to be let in, at a network that offers it.
+    struct SignIn: Equatable {
+        /// Where people of this network sign in, as the name of the site.
+        var provider: String
+        /// The browser is open, or its answer is being checked.
+        var busy = false
+        var done = false
+        /// Who signed in. Empty if that could not be read.
+        var email = ""
+        var problem: String?
+    }
+
     /// Nil until the phone has joined a network.
     @Published private(set) var device: Device?
     @Published private(set) var joining = false
     /// The code an admin has to enter, while the phone waits to be let in.
     @Published private(set) var code: String?
+    /// Nil if nobody can sign in: the network does not offer it, or the phone has not heard yet.
+    @Published private(set) var signIn: SignIn?
     @Published private(set) var joinError: String?
     @Published private(set) var phase = Phase.off
     /// Why the connection ended or did not start, if it was not the person's doing.
@@ -36,6 +50,7 @@ final class Model: ObservableObject {
     private var visible = true
     /// Joining waits for an admin, so it has a queue of its own.
     private let joiner = DispatchQueue(label: "knock.join")
+    private let browser = Browser()
     private var stopped = false
     /// When the try that is running began, and how many before it failed at once.
     private var began = Date()
@@ -131,17 +146,47 @@ final class Model: ObservableObject {
         stopped = false
         quick = 0
         code = nil
+        signIn = nil
         joinError = nil
         attempt(link, name)
     }
 
+    /// The person asked to sign in. The device answers with a page to open.
+    func startSignIn() {
+        guard signIn != nil else { return }
+        signIn?.busy = true
+        signIn?.problem = nil
+        MobileSignIn()
+    }
+
+    /// What the device says while it waits to be let in.
+    fileprivate func heard(_ said: Asker.Said) {
+        guard joining else { return }
+        switch said {
+        case .code(let code):
+            self.code = code
+        case .offer(let provider):
+            signIn = SignIn(provider: provider)
+        case .open(let url):
+            if !browser.open(url) {
+                MobileBrowserClosed()
+                signIn?.busy = false
+                signIn?.problem = "The page for signing in cannot be shown."
+            }
+        case .close:
+            browser.close()
+        case .signedIn(let email):
+            signIn = SignIn(provider: signIn?.provider ?? "", done: true, email: email)
+        case .notSignedIn(let why):
+            signIn?.busy = false
+            signIn?.problem = why.isEmpty ? nil : Shared.sentence(why)
+        }
+    }
+
     private func attempt(_ link: String, _ name: String) {
         let dir = Self.joiningDir.path
-        let asker = Asker { [weak self] code in
-            Task { @MainActor in
-                guard let self, self.joining else { return }
-                self.code = code
-            }
+        let asker = Asker { [weak self] said in
+            Task { @MainActor in self?.heard(said) }
         }
         began = Date()
         joiner.async {
@@ -166,9 +211,15 @@ final class Model: ObservableObject {
     }
 
     private func joined(_ failed: String?, _ link: String, _ name: String) {
+        // A sheet for signing in is not left open over a wait that has ended.
+        browser.close()
+        if signIn?.busy == true {
+            signIn?.busy = false
+        }
         guard let failed else {
             joining = false
             code = nil
+            signIn = nil
             problem = nil
             device = Self.read(MobileEnrolled(Shared.dir.path))
             if device == nil {
@@ -179,6 +230,7 @@ final class Model: ObservableObject {
         if stopped || failed == "stopped waiting" {
             joining = false
             code = nil
+            signIn = nil
             return
         }
         // A phone puts an app to sleep when another is opened, as when the
@@ -194,6 +246,7 @@ final class Model: ObservableObject {
                     // Stop waiting was chosen between two tries.
                     self.joining = false
                     self.code = nil
+                    self.signIn = nil
                     return
                 }
                 self.attempt(link, name)
@@ -202,6 +255,7 @@ final class Model: ObservableObject {
         }
         joining = false
         code = nil
+        signIn = nil
         joinError = Shared.sentence(failed)
     }
 
@@ -350,15 +404,41 @@ final class Model: ObservableObject {
     }
 }
 
-/// Is told the code that an admin has to enter to let this phone in.
+/// Is told what the person can do while an admin has to let this phone in:
+/// the code to give them, and signing in. The device speaks from threads of
+/// its own.
 private final class Asker: NSObject, MobileAskerProtocol, @unchecked Sendable {
-    private let tell: (String) -> Void
+    enum Said: Sendable {
+        case code(String), offer(String), open(String), close, signedIn(String), notSignedIn(String)
+    }
 
-    init(_ tell: @escaping (String) -> Void) {
+    private let tell: @Sendable (Said) -> Void
+
+    init(_ tell: @escaping @Sendable (Said) -> Void) {
         self.tell = tell
     }
 
     func code(_ code: String?) {
-        if let code { tell(code) }
+        if let code { tell(.code(code)) }
+    }
+
+    func offer(_ provider: String?) {
+        tell(.offer(provider ?? ""))
+    }
+
+    func open(_ url: String?) {
+        tell(.open(url ?? ""))
+    }
+
+    func close() {
+        tell(.close)
+    }
+
+    func signed(in email: String?) {
+        tell(.signedIn(email ?? ""))
+    }
+
+    func notSigned(in why: String?) {
+        tell(.notSignedIn(why ?? ""))
     }
 }

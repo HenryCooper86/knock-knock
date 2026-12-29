@@ -109,7 +109,7 @@ func signInWith(port int, say func(format string, a ...any)) node.SignInFunc {
 		said, once := make(chan struct{}), sync.Once{}
 		here := func() (string, error) {
 			defer once.Do(func() { close(said) })
-			return oidc.SignIn(ctx, s, nonce, port, func(url string) {
+			token, _, err := oidc.SignIn(ctx, s, nonce, oidc.Browser{Port: port, Open: func(url string) {
 				say("Or show the admin who you are: sign in at %s, in a browser on this device:\n\n  %s\n\n", s.Issuer, url)
 				// Never run a browser as root.
 				if uid, err := strconv.Atoi(os.Getenv("SUDO_UID")); err == nil && uid > 0 {
@@ -118,7 +118,8 @@ func signInWith(port int, say func(format string, a ...any)) node.SignInFunc {
 					}
 				}
 				once.Do(func() { close(said) })
-			})
+			}})
+			return token, err
 		}
 		if !s.ByCode {
 			defer func() { remove() }()
