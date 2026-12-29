@@ -188,7 +188,7 @@ members, the groups and the rules, every device checks it, and nothing has to be
 | **Turn a device off without removing it** | innernet | Already there: set its expiry to now, renew it later. It keeps its name, address and key. A switch for it in the Devices table would be a small addition. |
 | **Reconnect with no server** | Nebula (fixed addresses per host), innernet 1.7 (state kept for a start without the server) | Already there: devices keep each other's signed addresses and reconnect while the server is down. `--endpoint` names a fixed address. |
 | **Several routers for one network,** with failover and a share of the traffic each | Nebula (a list of gateways with weights) | **Built, without the shares.** One signed route names up to four devices in an order; each device asks them every two seconds whether they forward and uses the first that does. A share of the traffic each is not taken: hosts see the router's address, so one connection must stay with one router. |
-| **Any device may relay,** chosen by the operator | Nebula (`am_relay`) | **Not built.** Only servers relay today. A device that an admin signs as a relay would fit: the packets are encrypted end to end already, and a relay near the devices is faster than a server far away. |
+| **Any device may relay,** chosen by the operator | Nebula (`am_relay`) | **Built.** An admin signs which devices are relays, so no server can add one, and the device agrees by how it is started (`knock up --relay`). A path through one is proven and given up like a direct path, a direct path always replaces it, and the servers' relay stays as the fallback. A relay that is shut down says so, and nothing is lost. Not taken: relays in a chain, and choosing the nearest. |
 | **The authority's key in hardware** | Nebula (PKCS#11, and a key file locked with a passphrase) | Passphrase: done. Hardware: not built (idea c). |
 | **A range of addresses for each group,** so that other firewalls can go by it | innernet (its whole model) | **Not built.** A group could have a signed range that its new devices get their addresses from. |
 | **Say which addresses a device offers and accepts** for direct paths: not the ones of containers, only these networks, these first | Nebula (`local_allow_list`, `remote_allow_list`, `preferred_ranges`) | **Not built.** Small. Tunnels are left out by name on phones only. |
@@ -199,8 +199,8 @@ members, the groups and the rules, every device checks it, and nothing has to be
 | **The server's interface reachable only through the tunnel** | innernet | **Not taken.** A device must reach the server before it has a tunnel, and our server is not trusted anyway: what it could do with its interface is listed in the design document. |
 | **Rules in a file on each host** | Nebula | **Not taken.** It is what makes a rule change mean pushing files. |
 
-What to build from this next, in order: ~~several routers for one network with failover~~ (done); a device
-as a relay; knock itself dropping packets that claim a network address from outside the tunnel;
+What to build from this next, in order: ~~several routers for one network with failover~~ (done); ~~a device
+as a relay~~ (done); knock itself dropping packets that claim a network address from outside the tunnel;
 then the small ones (a switch to pause a device, which addresses a device offers, a rule for
 several groups at once, numbers for monitoring).
 
@@ -234,8 +234,8 @@ several groups at once, numbers for monitoring).
 7. ~~Policy tests (a), the recovery kit (b), `knock doctor` (h), sharing one device (i), rule templates (o).~~ Done.
 8. Version in the announcement, then the device list details (24, g).
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
-10. ~~Route failover and the choice among routers (items 7 and 31)~~ Done. Then exit failover (1). Then a
-    device as a relay; see "Nebula and innernet, looked at closely".
+10. ~~Route failover and the choice among routers (items 7 and 31)~~ Done. Then exit failover (1). ~~A device as a
+    relay~~ Done; see "Nebula and innernet, looked at closely".
 11. A read-only role (29). ~~Notifications (30), as workflows that tell and prepare.~~ ~~Events to a log system (11, k).~~ Done.
 12. Windows client, then mobile (item 3).
 

@@ -110,6 +110,7 @@ type change struct {
 	SetAdmin     *Admin     `json:"set_admin,omitempty"`
 	RemoveAdmin  *Key       `json:"remove_admin,omitempty"`
 	TwoPerson    *TwoPerson `json:"two_person,omitempty"`
+	SetRelay     *SetRelay  `json:"set_relay,omitempty"`
 }
 
 func count(set ...bool) (n int) {
@@ -122,7 +123,7 @@ func count(set ...bool) (n int) {
 }
 
 func (c *change) count() int {
-	return count(c.RevokeDevice != nil, c.SetGroups != nil, c.Policy != nil, c.SetRoute != nil, c.RemoveRoute != nil, c.SetDNS != nil, c.RemoveDNS != nil, c.SetExpiry != nil, c.SetAdmin != nil, c.RemoveAdmin != nil, c.TwoPerson != nil)
+	return count(c.RevokeDevice != nil, c.SetGroups != nil, c.Policy != nil, c.SetRoute != nil, c.RemoveRoute != nil, c.SetDNS != nil, c.RemoveDNS != nil, c.SetExpiry != nil, c.SetAdmin != nil, c.RemoveAdmin != nil, c.TwoPerson != nil, c.SetRelay != nil)
 }
 
 // payload is the signed content of an entry. Exactly one body must be set.
@@ -205,6 +206,7 @@ type Log struct {
 	invites      map[Key]*InviteState
 	devices      map[Key]Device
 	routes       map[string]Route
+	relays       map[Key]bool // devices that may carry packets between others
 	dns          map[string]DNS
 	signIn       SignIn
 	signInEntry  Signed
@@ -223,7 +225,7 @@ type Log struct {
 
 // Load replays entries and checks that they belong to the network id.
 func Load(id Hash, entries []Signed) (*Log, error) {
-	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, dns: map[string]DNS{}, seen: map[Key]bool{}, everIP: map[netip.Addr]bool{}, wasServer: map[Key]string{}, admins: map[Key]Admin{}, wasAdmin: map[Key]bool{}, pending: map[Hash]Proposal{}}
+	l := &Log{id: id, invites: map[Key]*InviteState{}, devices: map[Key]Device{}, routes: map[string]Route{}, relays: map[Key]bool{}, dns: map[string]DNS{}, seen: map[Key]bool{}, everIP: map[netip.Addr]bool{}, wasServer: map[Key]string{}, admins: map[Key]Admin{}, wasAdmin: map[Key]bool{}, pending: map[Hash]Proposal{}}
 	if len(entries) == 0 {
 		return nil, errors.New("log is empty")
 	}
@@ -472,6 +474,7 @@ func (l *Log) apply(c *change, now int64) error {
 			return errors.New("no such device")
 		}
 		delete(l.devices, *c.RevokeDevice)
+		delete(l.relays, *c.RevokeDevice)
 		// A network goes with the last device that leads to it. While
 		// another does, that one moves up.
 		for name, r := range l.routes {
@@ -548,6 +551,15 @@ func (l *Log) apply(c *change, now int64) error {
 		return l.removeAdmin(*c.RemoveAdmin)
 	case c.TwoPerson != nil:
 		return l.setTwoPerson(c.TwoPerson.Kinds)
+	case c.SetRelay != nil:
+		if err := l.checkRelay(*c.SetRelay); err != nil {
+			return err
+		}
+		if c.SetRelay.On {
+			l.relays[c.SetRelay.Device] = true
+		} else {
+			delete(l.relays, c.SetRelay.Device)
+		}
 	}
 	return nil
 }

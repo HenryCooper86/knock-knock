@@ -87,6 +87,13 @@ Networks behind a device, such as an office or a printer:
   knock route remove <name>
   knock route list
 
+A device as a relay, for devices that cannot reach each other directly:
+  knock relay add <device> [--yes]           let the others send through it, in place of a server;
+                                             it cannot read what it carries, and carries only once
+                                             it is started with --relay
+  knock relay remove <device> [--yes]
+  knock relay list
+
 Internet through a device, and DNS servers that no server can swap:
   knock exit add <name> <device> [--yes]     let devices that a rule allows leave through it
   knock exit remove <name>
@@ -98,13 +105,16 @@ Internet through a device, and DNS servers that no server can swap:
 Device commands:
   sudo knock join <link> [--name laptop] [--no-sign-in]
                                              enroll this device; use "-" to paste a secret link
-  sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--exit-node] [--use-exit NAME] [--no-names] [--no-dns]
+  sudo knock up [--port N] [--endpoint IP:PORT] [--router] [--exit-node] [--use-exit NAME] [--relay]
+               [--no-names] [--no-dns]
                                              --router lets this device forward for routes (Linux)
                                              --exit-node lets it be an exit for others (Linux)
                                              --use-exit sends this device's internet traffic through an exit (Linux)
+                                             --relay lets it carry for devices that cannot reach each other,
+                                             if an admin makes it a relay
                                              --no-names leaves /etc/hosts alone
                                              --no-dns ignores the DNS servers the admins signed
-  sudo knock service install [--router] [--exit-node] [--use-exit NAME]
+  sudo knock service install [--router] [--exit-node] [--use-exit NAME] [--relay]
                                              keep this device connected: start knock with the computer,
                                              and again if it stops; 'sudo knock service remove' undoes it
   knock status [--json]
@@ -150,7 +160,7 @@ var commands = map[string]command{
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke}, "expire": {2, expire},
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
 	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }

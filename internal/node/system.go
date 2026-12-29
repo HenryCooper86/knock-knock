@@ -552,7 +552,7 @@ func (a *Agent) setRouting(r routing) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for id, p := range a.peers {
-		if p.linked && p.signed.Payload != nil {
+		if (p.linked || p.hop) && p.signed.Payload != nil {
 			a.bind.SetCandidates(id, p.announced.ProbeKey, p.announced.Endpoints)
 		}
 	}

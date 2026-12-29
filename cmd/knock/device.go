@@ -87,6 +87,7 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	router := fs.Bool("router", false, "forward for routes that an admin assigns to this device (Linux only)")
 	exitNode := fs.Bool("exit-node", false, "let devices that the rules allow reach the internet through this one, if an admin makes it an exit (Linux only)")
 	useExit := fs.String("use-exit", "", "send this device's internet traffic through the exit with this `name` (Linux only)")
+	relay := fs.Bool("relay", false, "carry packets between devices that cannot reach each other directly, if an admin makes this device a relay")
 	noDNS := fs.Bool("no-dns", false, "do not use the DNS servers that the admins signed")
 	noNames := fs.Bool("no-names", false, "do not add other devices' names to "+netif.HostsFile)
 	var extra []netip.AddrPort
@@ -105,7 +106,7 @@ func up(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if (*router || *exitNode) && !netif.CanForward {
 			return errors.New("only Linux devices can use --router and --exit-node")
 		}
-		opt := node.Options{Port: *port, Endpoints: extra, Router: *router, ExitNode: *exitNode, Exit: *useExit, Names: !*noNames, DNS: !*noDNS}
+		opt := node.Options{Port: *port, Endpoints: extra, Router: *router, ExitNode: *exitNode, Exit: *useExit, Relay: *relay, Names: !*noNames, DNS: !*noDNS}
 		if *useExit != "" {
 			if !netif.CanForward {
 				return errors.New("only Linux devices can use --use-exit so far")
@@ -273,6 +274,10 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			route := p.Path
 			if p.Path == "direct" {
 				route = fmt.Sprintf("direct %s (%.1f ms)", p.Endpoint, p.RTTMillis)
+			} else if p.Path == "through" {
+				route = fmt.Sprintf("through %s (%.1f ms)", p.Through, p.RTTMillis)
+			} else if p.Path == "relay" && p.Connected {
+				route = "through a server"
 			} else if !p.Connected {
 				route = "-"
 			}
@@ -292,6 +297,26 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		w.Flush()
 		if hidden > 0 && s.Policy {
 			fmt.Printf("\nDevices with no access to or from this one: %d\n", hidden)
+		}
+		if r := s.Relay; r != nil {
+			fmt.Println()
+			switch {
+			case r.Signed && r.On:
+				fmt.Printf("This device is a relay: it carries packets between devices that cannot reach each other directly.\nIn the last half minute for %d of them; %d packets since it started.\n", r.Devices, r.Packets)
+			case r.Signed:
+				fmt.Printf("An admin made this device a relay, and it was not started to be one, so it carries nothing.\nStart it with '%sknock up --relay', or tick it under This computer in the dashboard.\n", sudo)
+			}
+			if len(r.Others) > 0 {
+				var names []string
+				for _, o := range r.Others {
+					if o.Reached {
+						names = append(names, fmt.Sprintf("%s (reached, %.1f ms)", o.Name, o.RTTMillis))
+					} else {
+						names = append(names, o.Name+" (not reached)")
+					}
+				}
+				fmt.Printf("Relays it can send through when a device cannot be reached directly: %s\n", strings.Join(names, ", "))
+			}
 		}
 		if len(s.Routes) > 0 {
 			fmt.Println("\nNetworks behind devices:")

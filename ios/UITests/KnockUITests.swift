@@ -71,7 +71,7 @@ final class KnockUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The server at vpn.example.com:8443 is reachable."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["3 of 4 reachable"].exists)
         XCTAssertTrue(app.staticTexts["direct, 12 ms"].exists)
-        XCTAssertTrue(app.staticTexts["through the relay"].exists)
+        XCTAssertTrue(app.staticTexts["through a server"].exists)
         XCTAssertTrue(app.staticTexts["you can open everything"].exists)
         XCTAssertTrue(app.staticTexts["must first run: knock 0.2.0 or newer"].exists)
         XCTAssertTrue(app.staticTexts["through nas; you can open everything"].exists)

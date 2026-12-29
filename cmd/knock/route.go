@@ -88,19 +88,8 @@ func routerNotes(l *trust.Log, r trust.Route, said map[trust.Key]trust.Report) (
 	if !slices.ContainsFunc(l.Routes(), func(x trust.Route) bool { return len(x.Also) > 0 }) {
 		notes = append(notes, fmt.Sprintf("Several devices for one network, and other devices for a network that exists, need knock %s or newer on every server and device. Update the servers first: an older one refuses this change.", trust.SeveralRoutersSince))
 	}
-	var old []string
-	for _, d := range l.Devices() {
-		// One that is heard from and names no version is older still.
-		if rep, ok := said[d.Identity]; ok && !trust.AtLeast(rep.Knock, trust.SeveralRoutersSince) {
-			old = append(old, d.Name)
-		}
-	}
-	if len(old) > 0 {
-		runs := "run"
-		if len(old) == 1 {
-			runs = "runs"
-		}
-		notes = append(notes, fmt.Sprintf("%s %s an older knock. Until it is updated it will not take this change or any after it, and keeps the rules and networks it has now. A device that has not been heard from is not listed: nobody knows what it runs.", strings.Join(old, ", "), runs))
+	if note := olderNote(l, said, trust.SeveralRoutersSince); note != "" {
+		notes = append(notes, note)
 	}
 	return
 }

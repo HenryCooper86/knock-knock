@@ -476,6 +476,8 @@ table.rows td:nth-child(2), table.rows th:nth-child(2) { width: 9rem; }
 
 /* Guests, and plain statements with an icon. */
 .chip.guest { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--line2)); }
+/* What a device does for the others, beside the groups it is in. */
+.chip.role { color: var(--net); border-color: color-mix(in srgb, var(--net) 45%, var(--line2)); margin-left: 0; }
 .fact { display: flex; gap: .6rem; align-items: flex-start; color: var(--soft); max-width: 78ch; }
 .fact .icon { margin-top: .22rem; color: var(--faint); }
 .fact.yes .icon { color: var(--accent); }

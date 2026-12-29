@@ -68,6 +68,9 @@ func PublicProbeKey(k *ecdh.PrivateKey) trust.Key { return trust.Key(k.PublicKey
 type sealer struct {
 	self       trust.Key
 	send, recv cipher.AEAD
+	// pass and take seal what a relay carries, to and from this peer. They
+	// are other keys than the probes', so neither can be taken for the other.
+	pass, take cipher.AEAD
 }
 
 // newSealer returns a sealer for the peer announcing probe key peer. identity
@@ -82,18 +85,20 @@ func newSealer(identity trust.Key, priv *ecdh.PrivateKey, peer trust.Key) (*seal
 		return nil, err
 	}
 	own := PublicProbeKey(priv)
-	direction := func(from, to trust.Key) (cipher.AEAD, error) {
-		k, err := hkdf.Key(sha256.New, shared, nil, "knock-knock/probe/v1"+string(from[:])+string(to[:]), 32)
+	direction := func(use string, from, to trust.Key) (cipher.AEAD, error) {
+		k, err := hkdf.Key(sha256.New, shared, nil, "knock-knock/"+use+"/v1"+string(from[:])+string(to[:]), 32)
 		if err != nil {
 			return nil, err
 		}
 		return chacha20poly1305.NewX(k)
 	}
 	s := &sealer{self: identity}
-	var e1, e2 error
-	s.send, e1 = direction(own, peer)
-	s.recv, e2 = direction(peer, own)
-	return s, errors.Join(e1, e2)
+	var e1, e2, e3, e4 error
+	s.send, e1 = direction("probe", own, peer)
+	s.recv, e2 = direction("probe", peer, own)
+	s.pass, e3 = direction("carry", own, peer)
+	s.take, e4 = direction("carry", peer, own)
+	return s, errors.Join(e1, e2, e3, e4)
 }
 
 func (s *sealer) seal(typ byte, id txID, r receipt) []byte {

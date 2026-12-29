@@ -25,6 +25,7 @@ type upOptions struct {
 	Router   bool   `json:"router"`
 	ExitNode bool   `json:"exit_node"`
 	UseExit  string `json:"use_exit"`
+	Relay    bool   `json:"relay"`
 	Port     int    `json:"port"`
 }
 
@@ -38,6 +39,9 @@ func (o upOptions) args() []string {
 	}
 	if o.UseExit != "" {
 		args = append(args, "--use-exit", o.UseExit)
+	}
+	if o.Relay {
+		args = append(args, "--relay")
 	}
 	if o.Port != 0 {
 		args = append(args, "--port", strconv.Itoa(o.Port))
@@ -70,6 +74,7 @@ func serviceCommand(ctx context.Context, fset *flag.FlagSet) func([]string) erro
 	fset.BoolVar(&o.Router, "router", false, "forward for routes that an admin assigns to this device (Linux only)")
 	fset.BoolVar(&o.ExitNode, "exit-node", false, "let devices that the rules allow reach the internet through this one (Linux only)")
 	fset.StringVar(&o.UseExit, "use-exit", "", "send this device's internet traffic through the exit with this `name` (Linux only)")
+	fset.BoolVar(&o.Relay, "relay", false, "carry packets between devices that cannot reach each other directly, if an admin makes this device a relay")
 	fset.IntVar(&o.Port, "port", 0, "UDP port for WireGuard")
 	joinFile := fset.String("join-file", "", "first enroll this device with the link in this `file`, and delete the file")
 	name := fset.String("name", defaultName(), "name for this device, when it is enrolled here")
@@ -77,7 +82,7 @@ func serviceCommand(ctx context.Context, fset *flag.FlagSet) func([]string) erro
 	note := fset.String("progress", "", "write to this `file` what an enrollment waits for")
 	return func(args []string) error {
 		if len(args) != 1 || (args[0] != "install" && args[0] != "remove") {
-			return errors.New("use '" + sudo + "knock service install [--router] [--exit-node] [--use-exit NAME]' or '" + sudo + "knock service remove'")
+			return errors.New("use '" + sudo + "knock service install [--router] [--exit-node] [--use-exit NAME] [--relay]' or '" + sudo + "knock service remove'")
 		}
 		if err := needRoot("service " + args[0]); err != nil {
 			return err

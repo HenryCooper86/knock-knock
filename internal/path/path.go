@@ -1,6 +1,7 @@
 // Package path finds and maintains the best route to each peer: direct UDP
-// when a NAT allows it, the encrypted relay when not. WireGuard sees one fixed
-// endpoint per peer, so changing route never interrupts a session.
+// when a NAT allows it, through a device that an admin made a relay when both
+// reach one, and the servers' encrypted relay when not. WireGuard sees one
+// fixed endpoint per peer, so changing route never interrupts a session.
 package path
 
 import (
@@ -26,28 +27,29 @@ import (
 )
 
 const (
-	activeFor     = 30 * time.Second // traffic within this makes a peer active
-	pingActive    = time.Second
-	pingIdle      = 20 * time.Second        // also keeps the NAT mapping open
-	doubtAfter    = 2500 * time.Millisecond // no pong for this long: also send via relay
-	deadAfter     = 6 * time.Second         // a ping unanswered this long: abandon the path
-	recheckActive = time.Minute             // look for something better than a working path
-	maxRoundGap   = 2 * time.Minute
-	tickEvery     = 500 * time.Millisecond
-	stunEvery     = 20 * time.Second
-	stunLife      = 70 * time.Second
-	maxLearned    = 8
-	maxSources    = 4096             // addresses tracked for receipts
-	proofWait     = 3 * time.Second  // data unconfirmed this long: also send via relay
-	proofFail     = 6 * time.Second  // and this long: stop using the path
-	proofAnswers  = 4                // if it answered this many pings meanwhile
-	askEvery      = 2 * time.Second  // how often a watched peer is asked whether it forwards, while that matters
-	askIdle       = 20 * time.Second // and how often while nothing is sent through any of them
-	silentAfter   = 7 * time.Second  // no answer for this long: it cannot be reached
-	byeLife       = 30 * time.Second // a bye older than this says nothing any more
-	banFirst      = time.Minute
-	banMax        = 32 * time.Minute
-	maxCallGap    = 30 * time.Second
+	activeFor      = 30 * time.Second // traffic within this makes a peer active
+	pingActive     = time.Second
+	pingIdle       = 20 * time.Second        // also keeps the NAT mapping open
+	doubtAfter     = 2500 * time.Millisecond // no pong for this long: also send via relay
+	deadAfter      = 6 * time.Second         // a ping unanswered this long: abandon the path
+	recheckActive  = time.Minute             // look for something better than a working path
+	recheckCarried = 20 * time.Second        // and for a direct one, while a relay carries
+	maxRoundGap    = 2 * time.Minute
+	tickEvery      = 500 * time.Millisecond
+	stunEvery      = 20 * time.Second
+	stunLife       = 70 * time.Second
+	maxLearned     = 8
+	maxSources     = 4096             // addresses tracked for receipts
+	proofWait      = 3 * time.Second  // data unconfirmed this long: also send via relay
+	proofFail      = 6 * time.Second  // and this long: stop using the path
+	proofAnswers   = 4                // if it answered this many pings meanwhile
+	askEvery       = 2 * time.Second  // how often a watched peer is asked whether it forwards, while that matters
+	askIdle        = 20 * time.Second // and how often while nothing is sent through any of them
+	silentAfter    = 7 * time.Second  // no answer for this long: it cannot be reached
+	byeLife        = 30 * time.Second // a bye older than this says nothing any more
+	banFirst       = time.Minute
+	banMax         = 32 * time.Minute
+	maxCallGap     = 30 * time.Second
 
 	// Limits on probing an IP that has never answered, so that false addresses
 	// cannot turn devices into a flood against someone else.
@@ -72,14 +74,17 @@ type Config struct {
 type Status struct {
 	Direct netip.AddrPort // invalid when relayed or unreachable
 	RTT    time.Duration
-	Relay  bool
+	// Through is the device that carries the packets, when one does.
+	Through trust.Key
+	Relay   bool // the servers' relay can be used
 	// Testing means a direct path was found but has not yet been shown to
 	// carry WireGuard. It needs traffic to be tested with.
 	Testing bool
 }
 
 type candidate struct {
-	addr     netip.AddrPort
+	addr     netip.AddrPort // not valid for a path through a relay
+	via      *peer          // the relay that carries on this path, or nil
 	ep       conn.Endpoint
 	learned  bool // from a probe rather than an announcement
 	lastPing time.Time
@@ -95,6 +100,9 @@ type candidate struct {
 type route struct {
 	direct *candidate
 	relay  bool
+	// also is the path through a relay that carried before direct was
+	// found. Packets go both ways until direct has shown that it carries them.
+	also *candidate
 }
 
 type peer struct {
@@ -102,18 +110,29 @@ type peer struct {
 	ip     netip.Addr
 	route  atomic.Pointer[route]
 	active atomic.Int64 // Unix nanoseconds of the last real traffic sent
+	// carry seals what is carried to or from this peer: as a relay, for it;
+	// as a device, through it. These are read for every carried packet, so
+	// without the lock.
+	carry   atomic.Pointer[sealer]
+	proved  atomic.Pointer[[]netip.AddrPort] // where it has answered a ping
+	relay   atomic.Bool                      // an admin made it a relay
+	carries atomic.Int64                     // Unix nanoseconds of the last packet carried for it
+	used    atomic.Int64                     // and of the last sent through it
 
 	// Guarded by Bind.mu.
 	probeKey  trust.Key
 	seal      *sealer
 	cands     []*candidate
 	best      *candidate
+	fallback  *candidate // through a relay, until best has shown that it carries traffic
 	attempt   int
 	nextRound time.Time
 	lastRound time.Time
 	lastCall  uint64    // newest call accepted, Unix milliseconds
 	callAt    time.Time // when we last answered one
 	callGap   time.Duration
+	bare      bool // WireGuard has no session with it: it is here for its path alone
+	passive   bool // and only to be carried for: it comes to this device
 
 	watched  bool      // asked whether it forwards
 	watching time.Time // since when
@@ -167,6 +186,8 @@ type Bind struct {
 
 	noUDP    atomic.Bool
 	forwards atomic.Bool // what this device answers when asked
+	relaying atomic.Bool // this device carries packets between others
+	carriedN atomic.Uint64
 
 	openMu  sync.Mutex
 	closed  chan struct{} // nil when not open
@@ -178,13 +199,16 @@ type Bind struct {
 	mapped  [2]mapping // IPv4, IPv6
 	stunOK  bool       // the last request was answered
 	cold    map[netip.Addr]*bucket
+	relays  map[trust.Key]bool // devices that may carry for this one
+	// index is the peers as they were last changed, for carried packets.
+	index atomic.Pointer[map[trust.Key]*peer]
 
 	busy  bool // traffic went to a watched peer lately
 	eager bool // tests: ask as if traffic always did
 	mute  bool // tests: answer no question, as a knock from before them
 
 	recvMu sync.RWMutex
-	recv   map[netip.AddrPort]*received // sources that sent an authentic ping
+	recv   map[source]*received // sources that sent an authentic ping
 
 	stunNow chan struct{}
 }
@@ -199,9 +223,10 @@ func New(cfg Config) *Bind {
 	b := &Bind{
 		cfg: cfg, udp: conn.NewStdNetBind(), probe: ProbeKey(cfg.Identity), relayed: make(chan relay.Frame, 256),
 		peers: map[trust.Key]*peer{}, pending: map[txID]pending{},
-		cold: map[netip.Addr]*bucket{}, recv: map[netip.AddrPort]*received{}, stunNow: make(chan struct{}, 1),
+		cold: map[netip.Addr]*bucket{}, relays: map[trust.Key]bool{}, recv: map[source]*received{}, stunNow: make(chan struct{}, 1),
 	}
 	b.relay = relay.NewClient(cfg.Servers, cfg.Identity, b.fromRelay, func() { b.wake(); cfg.OnPath() })
+	b.reindex()
 	return b
 }
 
@@ -240,7 +265,7 @@ func (b *Bind) Leave() bool {
 		}
 		pkt := p.seal.seal(bye, id, receipt{})
 		if r := p.route.Load(); r.direct != nil {
-			b.sendUDP(pkt, r.direct.ep)
+			b.out(p, r.direct, pkt)
 		}
 		b.relay.Send(p.id, pkt)
 	}
@@ -285,7 +310,9 @@ func (b *Bind) AddPeer(id trust.Key, ip netip.Addr) string {
 	if b.peers[id] == nil {
 		p := &peer{id: id, ip: ip}
 		p.route.Store(&route{relay: true})
+		p.relay.Store(b.relays[id])
 		b.peers[id] = p
+		b.reindex()
 	}
 	return id.String()
 }
@@ -297,10 +324,15 @@ func (b *Bind) RemovePeer(id trust.Key) {
 	if p := b.peers[id]; p != nil {
 		p.route.Store(&route{})
 		delete(b.peers, id)
+		b.reindex()
 		for t, x := range b.pending {
-			if x.p == p {
+			if x.p == p || x.c.via == p {
 				delete(b.pending, t)
 			}
+		}
+		// Nothing goes through a device that is gone.
+		for _, o := range b.peers {
+			b.prune(o)
 		}
 	}
 }
@@ -320,6 +352,7 @@ func (b *Bind) SetCandidates(id, probeKey trust.Key, addrs []netip.AddrPort) {
 			return
 		}
 		p.probeKey, p.seal = probeKey, s
+		p.carry.Store(s)
 	}
 	keep := p.cands[:0:0]
 	changed := false
@@ -339,10 +372,14 @@ func (b *Bind) SetCandidates(id, probeKey trust.Key, addrs []netip.AddrPort) {
 		keep = append(keep, c)
 	}
 	for _, c := range p.cands {
+		if c.via != nil {
+			keep = append(keep, c) // nobody announces a path through a relay
+			continue
+		}
 		if !b.cfg.Allowed(c.addr) {
 			// A new route leads this address into the tunnel itself.
 			if c == p.best {
-				p.best, p.attempt, p.nextRound = nil, 0, time.Time{}
+				p.best, p.fallback, p.attempt, p.nextRound = nil, nil, 0, time.Time{}
 				p.route.Store(&route{relay: true})
 			}
 			continue
@@ -354,14 +391,16 @@ func (b *Bind) SetCandidates(id, probeKey trust.Key, addrs []netip.AddrPort) {
 		}
 	}
 	p.cands = keep
+	p.prove()
 	if changed {
 		p.attempt, p.nextRound, p.callGap = 0, time.Time{}, 0
 	}
 }
 
+// find returns the candidate at an address.
 func find(cs []*candidate, a netip.AddrPort) *candidate {
 	for _, c := range cs {
-		if c.addr == a {
+		if c.via == nil && c.addr == a {
 			return c
 		}
 	}
@@ -450,6 +489,10 @@ func (b *Bind) Status(id trust.Key) (s Status) {
 	if p := b.peers[id]; p != nil {
 		if p.best != nil {
 			ok, _, _ := p.best.sent.state(time.Now())
+			ok = ok || p.bare // nothing of WireGuard's goes to it that could show more
+			if ok && p.best.via != nil {
+				return Status{Through: p.best.via.id, RTT: p.best.rtt, Relay: b.relay.Connected()}
+			}
 			if ok {
 				return Status{Direct: p.best.addr, RTT: p.best.rtt}
 			}
@@ -515,7 +558,9 @@ func (b *Bind) tick(p *peer, now time.Time) {
 	if p.seal == nil {
 		return
 	}
-	active := now.UnixNano()-p.active.Load() < int64(activeFor)
+	// What goes through a relay, or is carried for a device, keeps the path
+	// to it as busy as traffic of its own would.
+	active := now.UnixNano()-max(p.active.Load(), p.used.Load(), p.carries.Load()) < int64(activeFor)
 	if p.watched {
 		// While traffic goes to the network, while an answer is due, and
 		// for the first while, when devices are still being set up, a gap
@@ -529,23 +574,45 @@ func (b *Bind) tick(p *peer, now time.Time) {
 			b.ask(p, now)
 		}
 	}
+	// A path through a relay is no better than the path to the relay. No
+	// ping goes out on it then, so its silence would never be noticed.
+	if c := p.best; c != nil && c.via != nil && !b.usable(c.via) {
+		slog.Info(c.kind()+" lost: the relay cannot be reached", "peer", p.ip, "addr", c.where())
+		b.giveUp(p, now)
+	}
 	if c := p.best; c != nil && !c.silent.IsZero() && now.Sub(c.silent) > deadAfter {
-		slog.Info("direct path lost", "peer", p.ip, "addr", c.addr)
-		p.best, p.attempt, p.nextRound = nil, 0, time.Time{}
+		slog.Info(c.kind()+" lost", "peer", p.ip, "addr", c.where())
+		b.giveUp(p, now)
 	}
 	if c := p.best; c != nil {
 		if _, _, failed := c.sent.state(now); failed {
 			// It answers probes but WireGuard does not get through.
 			ban := min(banFirst<<min(c.bans, 10), banMax)
-			slog.Warn("direct path drops traffic; not using it", "peer", p.ip, "addr", c.addr, "for", ban)
+			slog.Warn(c.kind()+" drops traffic; not using it", "peer", p.ip, "addr", c.where(), "for", ban)
 			c.banned = now.Add(ban)
 			c.bans++
 			c.sent.reset()
-			p.best, p.attempt, p.nextRound = nil, 0, time.Time{}
+			b.giveUp(p, now)
 		}
 	}
 	if c := p.best; c != nil {
 		ok, waiting, _ := c.sent.state(now)
+		if p.bare {
+			// No WireGuard goes to it that could prove the path. What goes
+			// through it is proven from end to end instead.
+			ok, waiting = true, false
+		}
+		if f := p.fallback; f != nil {
+			often := pingIdle
+			if active {
+				often = pingActive
+			}
+			if ok || !b.holds(p, f, now) {
+				p.fallback = nil
+			} else if now.Sub(f.lastPing) >= often-tickEvery/2 {
+				b.ping(p, f, now)
+			}
+		}
 		every := pingIdle
 		if active || !ok || waiting {
 			every = pingActive
@@ -554,9 +621,15 @@ func (b *Bind) tick(p *peer, now time.Time) {
 			b.ping(p, c, now)
 		}
 		backup := !ok || now.Sub(c.lastPong) > doubtAfter
-		p.route.Store(&route{direct: c, relay: backup})
+		p.route.Store(&route{direct: c, relay: backup, also: p.fallback})
 		if active && backup {
 			b.relay.Check()
+		}
+		// A path through a relay works, and a direct one would be better:
+		// both sides have to look for it at the same moment.
+		if c.via != nil && active && now.Sub(p.lastRound) > recheckCarried {
+			b.call(p, now)
+			b.round(p, now)
 		}
 		if active && now.Sub(p.lastRound) > recheckActive {
 			b.round(p, now)
@@ -567,14 +640,10 @@ func (b *Bind) tick(p *peer, now time.Time) {
 		b.relay.Check()
 	}
 	p.route.Store(&route{relay: true})
-	if now.Before(p.nextRound) {
+	if p.passive || now.Before(p.nextRound) {
 		return
 	}
-	// Ask the peer to probe at the same moment, so each side's outgoing probe
-	// opens its own NAT for the other's.
-	var id txID
-	binary.BigEndian.PutUint64(id[:], uint64(now.UnixMilli()))
-	b.relay.Send(p.id, p.seal.seal(call, id, receipt{}))
+	b.call(p, now)
 	b.round(p, now)
 	gap := min(time.Second<<min(p.attempt, 10), maxRoundGap)
 	if active {
@@ -582,6 +651,36 @@ func (b *Bind) tick(p *peer, now time.Time) {
 	}
 	p.attempt++
 	p.nextRound = now.Add(gap)
+}
+
+// holds reports whether a path through a relay that carried before can
+// still be sent through. Callers hold b.mu.
+func (b *Bind) holds(p *peer, f *candidate, now time.Time) bool {
+	return f.via != nil && slices.Contains(p.cands, f) && b.usable(f.via) && (f.silent.IsZero() || now.Sub(f.silent) <= deadAfter)
+}
+
+// giveUp stops using p's path. The relay that carried before it, if it still
+// can, carries again from this moment. Callers hold b.mu.
+func (b *Bind) giveUp(p *peer, now time.Time) {
+	f := p.fallback
+	p.best, p.fallback, p.attempt, p.nextRound = nil, nil, 0, time.Time{}
+	if f != nil && b.holds(p, f, now) {
+		slog.Info(f.kind()+" again", "peer", p.ip, "addr", f.where())
+		p.best = f
+		f.sent.reset()
+	}
+}
+
+// call asks the peer to probe at the same moment, so each side's outgoing
+// probe opens its own NAT for the other's. Callers hold b.mu.
+func (b *Bind) call(p *peer, now time.Time) {
+	var id txID
+	binary.BigEndian.PutUint64(id[:], uint64(now.UnixMilli()))
+	pkt := p.seal.seal(call, id, receipt{})
+	b.relay.Send(p.id, pkt)
+	if c := p.best; c != nil && c.via != nil {
+		b.out(p, c, pkt) // the servers may be away
+	}
 }
 
 // ask sends a watched peer the question, by every way its traffic would go.
@@ -598,7 +697,7 @@ func (b *Bind) ask(p *peer, now time.Time) {
 	pkt := p.seal.seal(ask, id, receipt{})
 	r := p.route.Load()
 	if r.direct != nil {
-		b.sendUDP(pkt, r.direct.ep)
+		b.out(p, r.direct, pkt)
 	}
 	// Through the relay where there is no direct path, and as well once a
 	// question on the direct path went unanswered.
@@ -610,13 +709,18 @@ func (b *Bind) ask(p *peer, now time.Time) {
 // round probes every candidate. Callers hold b.mu.
 func (b *Bind) round(p *peer, now time.Time) {
 	p.lastRound = now
+	b.through(p)
 	for _, c := range p.cands {
 		b.ping(p, c, now)
 	}
 }
 
 func (b *Bind) ping(p *peer, c *candidate, now time.Time) {
-	if c.lastPong.IsZero() && !b.allowCold(c.addr.Addr(), now) {
+	if c.via != nil {
+		if !b.usable(c.via) {
+			return // the relay cannot be reached itself
+		}
+	} else if c.lastPong.IsZero() && !b.allowCold(c.addr.Addr(), now) {
 		return
 	}
 	var id txID
@@ -627,7 +731,22 @@ func (b *Bind) ping(p *peer, c *candidate, now time.Time) {
 	if c.silent.IsZero() {
 		c.silent = now
 	}
-	b.sendUDP(p.seal.seal(ping, id, receipt{digest{0: s[0], 1: s[1], 2: s[2], 3: s[3]}}), c.ep)
+	b.out(p, c, p.seal.seal(ping, id, receipt{digest{0: s[0], 1: s[1], 2: s[2], 3: s[3]}}))
+}
+
+// kind and where name a path for the log.
+func (c *candidate) kind() string {
+	if c.via != nil {
+		return "path through a relay"
+	}
+	return "direct path"
+}
+
+func (c *candidate) where() string {
+	if c.via != nil {
+		return c.via.ip.String()
+	}
+	return c.addr.String()
 }
 
 func (b *Bind) allowCold(ip netip.Addr, now time.Time) bool {
@@ -652,8 +771,9 @@ func (b *Bind) sendUDP(pkt []byte, ep conn.Endpoint) error {
 	return b.udp.Send([][]byte{pkt}, ep)
 }
 
-// onProbe handles a probe. from is invalid if it came through the relay.
-func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort) {
+// onProbe handles a probe. from is invalid if it came through a relay, and
+// via is the device that carried it, if one did.
+func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort, via *peer) {
 	now := time.Now()
 	b.mu.Lock()
 	p := b.peers[sender]
@@ -678,7 +798,7 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort) {
 		if since > 2*maxCallGap {
 			p.callGap = 0
 		}
-		if p.best == nil && since >= p.callGap && now.Sub(p.lastRound) > tickEvery {
+		if (p.best == nil || p.best.via != nil) && since >= p.callGap && now.Sub(p.lastRound) > tickEvery {
 			p.callAt, p.callGap = now, min(max(2*p.callGap, tickEvery), maxCallGap)
 			b.round(p, now)
 		}
@@ -693,22 +813,45 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort) {
 		pkt := p.seal.seal(answer, id, receipt{})
 		if c := find(p.cands, from); from.IsValid() && c != nil && b.cfg.Allowed(from) {
 			b.sendUDP(pkt, c.ep)
+		} else if via != nil {
+			b.forward(via, p.id, pkt)
 		} else {
 			b.relay.Send(p.id, pkt)
 		}
 	case typ == bye:
 		// Its time keeps a recorded one from being used again, or much later.
 		at := binary.BigEndian.Uint64(id[:])
-		if !p.watched || at <= p.lastBye || at > uint64(now.Add(trust.MaxClockSkew).UnixMilli()) || at < uint64(now.Add(-byeLife).UnixMilli()) {
+		if !p.watched && !b.relays[p.id] || at <= p.lastBye || at > uint64(now.Add(trust.MaxClockSkew).UnixMilli()) || at < uint64(now.Add(-byeLife).UnixMilli()) {
 			break
 		}
-		// Answers still on their way were given before it left.
-		p.lastBye, p.asks, p.waiting, p.answered, p.forwards, p.left = at, [4]txID{}, time.Time{}, now, false, true
+		p.lastBye = at
+		if p.watched {
+			// Answers still on their way were given before it left.
+			p.asks, p.waiting, p.answered, p.forwards, p.left = [4]txID{}, time.Time{}, now, false, true
+		}
+		if b.relays[p.id] {
+			b.gone(p)
+		}
 	case typ == ready || typ == idle:
 		// Only an answer to a question of ours counts, so nothing that was
 		// recorded makes a device that is gone look as if it were there.
 		if p.watched && id != (txID{}) && slices.Contains(p.asks[:], id) {
 			p.answered, p.waiting, p.forwards, p.left = now, time.Time{}, typ == ready, false
+		}
+	case typ == ping && via != nil:
+		// The peer reaches this device through a relay. The answer goes back
+		// the same way, and so does a probe of our own.
+		c := findVia(p.cands, via)
+		if c == nil {
+			if p.passive {
+				break
+			}
+			c = &candidate{via: via}
+			p.cands = append(p.cands, c)
+		}
+		b.out(p, c, p.seal.seal(pong, id, b.receipts(source{via: via.id, peer: p.id}, session(got[0][:]), now)))
+		if p.best == nil && now.Sub(c.lastPing) > tickEvery {
+			b.ping(p, c, now)
 		}
 	case typ == ping && from.IsValid() && b.cfg.Allowed(from):
 		c := find(p.cands, from)
@@ -721,40 +864,67 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort) {
 			if !p.learn(c, now) {
 				break
 			}
+			p.prove()
 		}
-		b.sendUDP(p.seal.seal(pong, id, b.receipts(from, session(got[0][:]), now)), c.ep)
+		b.sendUDP(p.seal.seal(pong, id, b.receipts(source{addr: from}, session(got[0][:]), now)), c.ep)
 		if p.best != nil && c != p.best {
 			b.recheck(p, now)
 		}
-		if p.best == nil && now.Sub(c.lastPing) > tickEvery {
+		// A device may send from one of its addresses and be answered at
+		// another. What is carried is taken only from where its sender has
+		// answered, so each address is asked once.
+		carries := b.relaying.Load() || b.relays[p.id]
+		if (p.best == nil || carries && c.lastPong.IsZero()) && now.Sub(c.lastPing) > tickEvery {
 			b.ping(p, c, now)
 		}
-	case typ == pong && from.IsValid():
+	case typ == pong && (from.IsValid() || via != nil):
 		x, ok := b.pending[id]
-		if !ok || x.p != p || x.c.addr != from {
+		if !ok || x.p != p || x.c.addr != from || x.c.via != via {
 			break
 		}
 		delete(b.pending, id)
 		c := x.c
+		first := c.lastPong.IsZero()
 		c.lastPong, c.silent, c.rtt = now, time.Time{}, now.Sub(x.sent)
 		c.sent.confirm(got)
-		if find(p.cands, c.addr) != c {
+		if first {
+			p.prove()
+		}
+		if !slices.Contains(p.cands, c) {
 			break // replaced while the ping was in flight
 		}
-		// Without a relay, a path that once failed is still worth trying.
-		if now.Before(c.banned) && b.relay.Connected() {
+		// With nothing else to send by, a path that once failed is still
+		// worth trying.
+		failed := now.Before(c.banned)
+		if failed && (b.relay.Connected() || p.best != nil && p.best != c) {
 			break
 		}
-		// Move only for a clear gain, or similar paths would alternate.
-		if p.best == nil || (c != p.best && c.rtt+2*time.Millisecond < p.best.rtt*8/10) {
-			found = p.best == nil
-			slog.Info("direct path", "peer", p.ip, "addr", c.addr, "rtt", c.rtt.Round(100*time.Microsecond))
-			p.best = c
+		// Anything is better than a path that was found to drop traffic, and
+		// a direct path is better than one through a relay, whatever each
+		// measures. Between two of a kind, move only for a clear gain, or
+		// similar paths would alternate.
+		old := p.best
+		if old == nil || c != old && (now.Before(old.banned) && !failed || old.via != nil && c.via == nil ||
+			(old.via == nil) == (c.via == nil) && c.rtt+2*time.Millisecond < old.rtt*8/10) {
+			found = old == nil
+			slog.Info(c.kind(), "peer", p.ip, "addr", c.where(), "rtt", c.rtt.Round(100*time.Microsecond))
+			p.best, p.fallback = c, nil
 			c.sent.reset()
+			// Answering probes is not carrying traffic. The relay that
+			// carried goes on doing so until the direct path has shown it.
+			if old != nil && old.via != nil && c.via == nil {
+				p.fallback = old
+			}
 		}
 		if c == p.best {
 			proven, _, _ := c.sent.state(now)
-			p.route.Store(&route{direct: c, relay: !proven})
+			if proven || p.bare {
+				p.fallback = nil
+			}
+			p.route.Store(&route{direct: c, relay: !proven && !p.bare, also: p.fallback})
+		}
+		if found && c.via == nil && b.relays[p.id] {
+			b.offer(p, now)
 		}
 	}
 	b.mu.Unlock()
@@ -772,7 +942,7 @@ func (b *Bind) recheck(p *peer, now time.Time) {
 }
 
 // receipts returns what has arrived from an address that just sent a ping.
-func (b *Bind) receipts(from netip.AddrPort, s session, now time.Time) receipt {
+func (b *Bind) receipts(from source, s session, now time.Time) receipt {
 	b.recvMu.Lock()
 	defer b.recvMu.Unlock()
 	r := b.recv[from]
@@ -889,7 +1059,7 @@ func (b *Bind) onSTUN(pkt []byte) {
 
 func (b *Bind) fromRelay(f relay.Frame) {
 	if sender, ok := probeSender(f.Packet); ok {
-		b.onProbe(f.Packet, sender, netip.AddrPort{})
+		b.onProbe(f.Packet, sender, netip.AddrPort{}, nil)
 		return
 	}
 	select {
@@ -941,16 +1111,24 @@ func (b *Bind) filter(fn conn.ReceiveFunc) conn.ReceiveFunc {
 				sizes[i] = 0
 			} else if sender, ok := probeSender(pkt); ok {
 				if ep, ok := eps[i].(*conn.StdNetEndpoint); ok {
-					b.onProbe(pkt, sender, netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port()))
+					b.onProbe(pkt, sender, netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port()), nil)
 				}
 				sizes[i] = 0 // WireGuard skips empty packets
+			} else if sender, ok := carrySender(pkt); ok {
+				sizes[i] = 0
+				if ep, ok := eps[i].(*conn.StdNetEndpoint); ok {
+					// What a relay passed on for WireGuard takes the place of what carried it.
+					if inner, p := b.carried(pkt, sender, netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port())); p != nil {
+						sizes[i], eps[i] = copy(bufs[i], inner), endpoint{p}
+					}
+				}
 			} else if stun.Is(pkt) {
 				b.onSTUN(pkt)
 				sizes[i] = 0
 			} else if isData(pkt) {
 				if ep, ok := eps[i].(*conn.StdNetEndpoint); ok {
 					b.recvMu.RLock()
-					r := b.recv[netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port())]
+					r := b.recv[source{addr: netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port())}]
 					b.recvMu.RUnlock()
 					if r != nil {
 						r.note(pkt, time.Now())
@@ -1013,8 +1191,21 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	}
 	useRelay := r.relay
 	if r.direct != nil && !b.noUDP.Load() {
-		if err := b.udp.Send(bufs, r.direct.ep); err != nil {
+		if v := r.direct.via; v != nil {
+			v.used.Store(now.UnixNano())
+			for _, m := range bufs {
+				if !b.forward(v, e.p.id, m) {
+					useRelay = true // the relay cannot be reached itself
+				}
+			}
+		} else if err := b.udp.Send(bufs, r.direct.ep); err != nil {
 			useRelay = true // for example, the network just went away
+		}
+	}
+	if a := r.also; a != nil && !b.noUDP.Load() {
+		a.via.used.Store(now.UnixNano())
+		for _, m := range bufs {
+			b.forward(a.via, e.p.id, m)
 		}
 	}
 	if useRelay {

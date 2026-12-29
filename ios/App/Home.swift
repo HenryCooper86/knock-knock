@@ -168,7 +168,8 @@ private struct PeerRow: View {
         let (text, tone): (String, Color) = {
             if !peer.connected { return ("not reachable", p.faint) }
             if peer.path == "direct" { return (peer.rttMillis > 0 ? String(format: "direct, %.0f ms", peer.rttMillis) : "direct", p.ok) }
-            if peer.path == "relay" { return ("through the relay", p.accent) }
+            if peer.path == "through", !peer.through.isEmpty { return ("through \(peer.through)", p.accent) }
+            if peer.path == "relay" { return ("through a server", p.accent) }
             return ("connected", p.ok)
         }()
         let opens = !peer.unmet.isEmpty ? "must first run: " + peer.unmet.joined(separator: "; ")

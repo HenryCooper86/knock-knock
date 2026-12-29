@@ -352,8 +352,8 @@ This means a TLS-terminating proxy cannot sit in front of the control port.
 WireGuard sees one fixed endpoint per peer. Below it, `internal/path` chooses how packets
 travel, so changing path never interrupts a session:
 
-1. **Relay first.** Packets start through the relay at once, so there is no wait for NAT
-   traversal. The relay shares the server's TLS port and works where UDP is blocked.
+1. **Relay first.** Packets start through a server's relay at once, so there is no wait for NAT
+   traversal. That relay shares the server's TLS port and works where UDP is blocked.
 2. **Direct when possible.** Both devices probe each other's addresses at the same moment, which
    opens most NATs. Addresses come from local interfaces, `--endpoint`, STUN (UDP, same port
    number as the server) and probes that arrive from unexpected addresses.
@@ -366,7 +366,8 @@ travel, so changing path never interrupts a session:
    seconds without an answer packets also go through the relay; after 6 the path is dropped.
    A network change or waking from sleep triggers all of this immediately.
 
-If both devices are behind NATs that pick a random port per destination, they stay on the relay.
+If both devices are behind NATs that pick a random port per destination, they stay on the relay:
+a server's, or a device that an admin made one (below).
 
 Probes are encrypted with XChaCha20-Poly1305, using keys derived from an X25519 exchange. Each
 device's probe key is in its signed announcement and is separate from its WireGuard key. Each
@@ -383,6 +384,91 @@ It forwards packets that are already encrypted between devices. It can drop or d
 see who talks to whom, when and how much. It cannot read, alter or forge them. Only enrolled
 devices can use it, and revoking a device disconnects it. Senders take turns, so one busy device
 cannot crowd out the others.
+
+### A device as a relay
+
+A server's relay is the one that always works, and often the slow one: it is TCP, and the server
+may be far from both devices. A device of the network that the others can reach, one with a public
+address or a forwarded port, can carry for them instead, over UDP.
+
+    knock relay add box            # an admin signs it
+    sudo knock up --relay          # box agrees
+
+Both are needed, as for a device that leads to a network. The signature is an entry in the log
+(`set_relay`), so no server can add a relay, and it takes a manager, or two admins where changes to
+networks take two. The device's agreement is how it is started: a relay spends its owner's
+bandwidth on other people's traffic, and nobody else decides that. Up to eight devices can be
+relays. A guest cannot be one, and neither can a phone: the apps only connect.
+
+A path through a relay is a path like any other to `internal/path`: it is pinged, measured and
+proven with receipts, and given up when it fails, by the same rules as a direct one.
+
+- **Direct first, then a device, then a server.** A direct path replaces a relay as soon as one
+  answers, whatever each measures. While a relay carries, both ends look for a direct path every
+  20 seconds. A path through a relay is proven end to end, by receipts from the other device for
+  WireGuard packets that came through that relay; until then packets also go through a server.
+- **A direct path has to show it too.** One that answers probes may still drop traffic. So the
+  relay that carried goes on carrying, beside the new direct path, until receipts come back for
+  that one. If they do not, the direct path is set aside as in point 3 above, the relay carries
+  alone again, and nothing was lost, also with no server. A path that was set aside is not chosen
+  while anything else answers.
+- **When the relay cannot be reached.** A path through a relay is given up in the moment this
+  device loses its own path to that relay, and another relay is tried at once.
+- **When it stops.** A relay that is shut down says so, and the devices go back to a server in the
+  same moment: nothing is lost. One that is cut off says nothing; after 2.5 seconds packets also
+  go through a server, and after 6 the path is dropped. A relay that is back is found again at the
+  next look, within about half a minute while there is traffic. One that an admin takes away, or
+  whose device is removed or expires, is used no longer from the moment a device reads that.
+- **With no server.** Devices that have found a relay keep using it while every server is down.
+  The tests hold that for some seconds, not for the hours a server may be away.
+
+What goes over the wire, on the same UDP socket as WireGuard and the probes:
+
+    "KNK2" | sender[32] | nonce[24] | sealed( way[1] | other[32] | packet )
+
+To the relay, `other` is the device the packet is for; from the relay, the device it came from. The
+packet inside is WireGuard's, or a probe, and was sealed between the two devices already. Each hop
+seals it once more, with XChaCha20-Poly1305 under keys from the same X25519 exchange as the probes
+and a label of their own, one key for each direction. It adds 109 bytes; the tunnel's MTU of 1280
+leaves room for that in a packet of 1500.
+
+A relay carries a packet only if all of this holds, and drops it silently otherwise:
+
+- an admin made it a relay and it was started with `--relay`;
+- the packet opens with the key of an enrolled device that has not expired;
+- it came from an address at which that device has answered a fresh challenge from the relay, so
+  that what was recorded cannot be sent again from elsewhere;
+- it is for another enrolled device to which the relay has a direct path that answers.
+
+What leaves is exactly as long as what came in, so a relay amplifies nothing. A device takes a
+packet that was passed on only from a device that an admin made a relay, at an address where that
+relay has answered it. It then treats what is inside as it treats anything from the network:
+WireGuard's own keys decide whether a packet is its peer's, and a probe opens only under the key
+of the device it claims to be from. So a relay can do what a server's relay can do, and no more:
+drop, delay, and see who talks to whom, when and how much. It cannot read, alter or forge, and it
+cannot make one device pass for another.
+
+A relay is not a party to any rule. WireGuard knows only the devices that the rules connect this
+one to; a relay, and the devices a relay carries for, are known to `internal/path` alone, which
+keeps an address and a ping for them. `knock status` on a relay says for how many devices it
+carried in the last half minute; on any device it shows a path as `through box` and lists the
+relays it can reach. The dashboard has them under Networks.
+
+Limits: a path goes through one relay, never two. Nothing limits how much one device may send
+through a relay yet, and a relay does not ask the rules whom it carries between: any device of the
+network, a guest too, can have it send packets to any other. The other device drops what no rule
+allows, so nothing is opened by it, but the relay's bandwidth and the other device's are spent. A
+relay that passes probes and only some of the traffic can stay in use: receipts are samples, and
+it sees which packets are sampled. It is trusted to carry, not to keep secrets; take away one
+that misbehaves. Where several relays answer, a device keeps the one it found unless another
+is clearly quicker; it does not look for the nearest. A relay behind an ordinary NAT works while a
+server is there to arrange the first contact with each device, as for any two devices; one that
+must work with no server needs a public address, a forwarded port, or `--endpoint`. Relays need
+knock 0.4.0 on every server and device: an older one does not read the entry and stops taking
+changes there, and the command and the dashboard name the devices that said they run one before
+anything is signed. On Linux a relay is tested between real NAT routers in containers
+(`test/e2e/relay.sh`); on macOS and Windows the same code runs in the tests, and no relay has yet
+run there between real machines.
 
 ## Access policy
 
@@ -481,7 +567,7 @@ A policy can say what devices must run to open anything:
 - **A server can only make it worse for a device, not better.** It can hide a device's newest
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
-- A release sets the version of knock when it is built; a build from source says `0.3.0`.
+- A release sets the version of knock when it is built; a build from source says `0.4.0`.
   `knock status` and `knock doctor` say when a requirement is why a door stays shut, and
   `knock explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a
@@ -1136,8 +1222,9 @@ those packets itself yet.
 
 Built since, each with a section of its own above: checks and requirements, guests, several admins
 and the two-person rule, things that end by themselves, the canvas, events to a log system,
-workflows, Windows, the phone apps, and several devices for one network.
+workflows, Windows, the phone apps, several devices for one network, and a device as a relay.
 
 Also needed before production use: never signing two entries for one log position when a
 command gives up or is interrupted, restoring a server from the admin's copy of the log, hardware protection for the admin key, WireGuard key rotation,
-relay bandwidth limits per device, and an independent security review.
+relay bandwidth limits per device, a relay that carries only between devices a rule connects, and
+an independent security review.

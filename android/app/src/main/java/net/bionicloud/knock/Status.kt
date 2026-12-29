@@ -10,8 +10,10 @@ data class Peer(
     val connected: Boolean,
     /** False when no rule lets either device open anything on the other. */
     val linked: Boolean,
-    /** "direct", "relay", or empty when there is no way to it. */
+    /** "direct", "through" a device that is a relay, "relay" for a server's, or empty when there is no way to it. */
     val path: String,
+    /** The relay that carries, when the path is through one. */
+    val through: String,
     val rttMillis: Double,
     /** What this device may open there, and what that one may open here, in the words of the rules. */
     val out: String,
@@ -54,7 +56,7 @@ data class Status(
                 peers = objects(o.optJSONArray("peers")).map {
                     Peer(
                         name = it.optString("name"), ip = it.optString("ip"), connected = it.optBoolean("connected"),
-                        linked = it.optBoolean("linked"), path = it.optString("path"), rttMillis = it.optDouble("rtt_ms", 0.0),
+                        linked = it.optBoolean("linked"), path = it.optString("path"), through = it.optString("through"), rttMillis = it.optDouble("rtt_ms", 0.0),
                         out = it.optString("out"), into = it.optString("in"), unmet = strings(it.optJSONArray("unmet")),
                         ahead = it.optBoolean("ahead"), forked = it.optBoolean("forked"),
                     )

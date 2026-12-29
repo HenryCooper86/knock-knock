@@ -393,7 +393,8 @@ private fun PeerRow(peer: Peer, network: String) {
     val (text, tone) = when {
         !peer.connected -> "not reachable" to p.faint
         peer.path == "direct" -> (if (peer.rttMillis > 0) "direct, %.0f ms".format(peer.rttMillis) else "direct") to p.ok
-        peer.path == "relay" -> "through the relay" to p.accent
+        peer.path == "through" && peer.through.isNotEmpty() -> "through ${peer.through}" to p.accent
+        peer.path == "relay" -> "through a server" to p.accent
         else -> "connected" to p.ok
     }
     Row(

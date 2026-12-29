@@ -192,6 +192,12 @@ func (l *Log) describe(c *change) (kind, about, text string) {
 		return "set_route", c.SetRoute.Name, fmt.Sprintf("Added the network %s (%s) through %s", c.SetRoute.Name, c.SetRoute.Prefix, through)
 	case c.RemoveRoute != nil:
 		return "remove_route", *c.RemoveRoute, "Removed the network " + *c.RemoveRoute
+	case c.SetRelay != nil && c.SetRelay.On:
+		about = name(c.SetRelay.Device)
+		return "set_relay", about, fmt.Sprintf("Made %s a relay: devices that cannot reach each other directly can send through it", about)
+	case c.SetRelay != nil:
+		about = name(c.SetRelay.Device)
+		return "set_relay", about, fmt.Sprintf("%s is no longer a relay", about)
 	case c.SetAdmin != nil:
 		a := c.SetAdmin
 		role := article(a.Role) + " " + a.Role

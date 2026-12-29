@@ -171,7 +171,7 @@ func (d *dash) handler() http.Handler {
 		"approve": approveCode, "approve-person": d.approvePerson, "revoke": revokeDevice, "revoke-person": revokePerson, "groups": changeGroups, "expiry": changeExpiry,
 		"invite": newInvite, "revoke-invite": cancelInvite, "share": shareDevice, "qr": linkQR,
 		"workflows": d.workflowsHere, "workflows-save": d.saveWorkflows, "channel-add": d.addChannel, "workflow-do": d.workflowDo, "prepared-dismiss": dismissPrepared,
-		"route-add": routeAdd, "route-through": routeThrough, "route-remove": routeRemove, "dns-set": dnsSet, "dns-remove": dnsRemove,
+		"route-add": routeAdd, "route-through": routeThrough, "route-remove": routeRemove, "relay-set": relaySet, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
 		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
@@ -304,6 +304,8 @@ type (
 		// Expires is when the device stops being a member unless it is renewed.
 		Expires time.Time `json:"expires,omitzero"`
 		Expired bool      `json:"expired"`
+		// Relay means an admin made it a relay: the others may send through it.
+		Relay bool `json:"relay,omitempty"`
 		// Seen is when a device that is not online last signed an announcement.
 		// The server can hide one but not invent one.
 		Seen   time.Time `json:"seen,omitzero"`
@@ -452,6 +454,12 @@ func previewProposal(s *session, id string) (proposalPreview, trust.Proposal, er
 	}
 	if p.SetRoute != nil {
 		v.Notes = append(v.Notes, routerNotes(s.log, *p.SetRoute, s.said)...)
+	}
+	if p.SetRelay != nil {
+		if d, ok := s.log.Device(p.SetRelay.Device); ok {
+			v.Notes = append(v.Notes, relayMeans(d.Name, p.SetRelay.On)...)
+		}
+		v.Notes = append(v.Notes, relayNotes(s.log, s.said)...)
 	}
 	v.ID = digest(p.ID, s.log.Head(), v)
 	return v, p, nil
@@ -749,6 +757,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			w.Forked = s.log.Conflicts(a.Entries, a.Head)
 			w.System, w.Release, w.Knock = a.Report.System, a.Report.Release, a.Report.Knock
 		}
+		w.Relay = s.log.IsRelay(x.Identity)
 		w.Unmet = policy.Unmet(s.log.Policy(), x, seen[x.Identity].Report)
 		out.Devices = append(out.Devices, w)
 	}

@@ -106,11 +106,11 @@ func TestAskedWhetherItForwards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{})
+	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{}, nil)
 	binary.BigEndian.PutUint64(at[:], uint64(time.Now().Add(-time.Hour).UnixMilli()))
-	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{})
+	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{}, nil)
 	binary.BigEndian.PutUint64(at[:], uint64(time.Now().Add(time.Hour).UnixMilli()))
-	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{})
+	device.onProbe(leaving.seal(bye, at, receipt{}), routerID, netip.AddrPort{}, nil)
 	if got := device.Asked(routerID); got != Ready {
 		t.Fatalf("a recorded, old or future goodbye made a router that is there look %v", got)
 	}
@@ -130,8 +130,8 @@ func TestAskedWhetherItForwards(t *testing.T) {
 	p := device.peers[routerID]
 	p.asks, p.waiting = [4]txID{}, time.Now().Add(-silentAfter-time.Second) // a question went unanswered
 	device.mu.Unlock()
-	device.onProbe(recorded, routerID, netip.AddrPort{})
-	device.onProbe(from.seal(ready, txID{}, receipt{}), routerID, netip.AddrPort{})
+	device.onProbe(recorded, routerID, netip.AddrPort{}, nil)
+	device.onProbe(from.seal(ready, txID{}, receipt{}), routerID, netip.AddrPort{}, nil)
 	if got := device.Asked(routerID); got != Silent {
 		t.Fatalf("a recorded answer made a router that is gone look %v", got)
 	}
