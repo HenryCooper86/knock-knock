@@ -33,6 +33,8 @@ struct Root: View {
                 Join()
             }
         }
+        // What is scrolled up ends below the clock and does not run under it.
+        .safeAreaInset(edge: .top, spacing: 0) { p.bg.frame(height: 0).background(p.bg, ignoresSafeAreaEdges: .top) }
         .environment(\.palette, p)
         .tint(p.sel)
     }
