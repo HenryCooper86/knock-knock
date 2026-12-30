@@ -192,6 +192,9 @@ and keep their own terms:
   WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
 - **Icons** in the dashboard and on the website: from Lucide, under the
   [ISC license](cmd/knock/web/lucide-license.txt).
+- **The typeface** in the dashboard and on the website: Inter, by The Inter Project Authors, under the
+  [SIL Open Font License](cmd/knock/web/fonts/inter-license.txt). The file holds only the
+  characters the pages use.
 - **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
   on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.
   It is not under the MIT license; see its [credits](site/assets/woodpecker/CREDITS.txt) before

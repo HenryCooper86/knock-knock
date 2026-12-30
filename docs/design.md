@@ -221,6 +221,12 @@ The page's icons are from [Lucide](https://lucide.dev) (ISC license). They ship 
 plain shapes in `icons.js`, with the license next to them, so the page still loads nothing from
 anywhere else.
 
+The text is set in [Inter](https://rsms.me/inter/) (SIL Open Font License), which also ships inside
+the binary, cut down to the characters the pages use. Addresses, ports, keys and commands stay in
+the system's fixed-width face. Every text size comes from one short scale in the stylesheet,
+`--t-xs` to `--t-2xl` (seven sizes in the dashboard, eight on the website), so a new piece of the
+page picks a size from the scale instead of inventing one.
+
 The woodpecker in the logo is a public-domain (CC0) silhouette by Ferran Sayol, from
 [PhyloPic](https://www.phylopic.org); the wall it knocks on is a firewall, and the one amber brick
 is the knock.

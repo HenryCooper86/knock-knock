@@ -743,20 +743,17 @@ function start() {
 function overviewView() {
   const online = state.devices.filter((d) => d.online).length, todo = attention();
   const down = state.servers.filter((s) => !s.working).length;
-  const tile = (ic, look, n, text, sub, href, more) => h("a", { href, className: "tile " + look }, h("span", { className: "lab" }, h("span", { className: "ic" }, icon(ic)), text[0].toUpperCase() + text.slice(1)), h("strong", {}, String(n)), more, h("small", {}, sub));
-  // One bar for all devices: online, offline, expired.
-  const gone = state.devices.filter((d) => d.expired).length, all = state.devices.length || 1;
-  const part = (look, from, n) => n > 0 && svg("rect", { class: look, x: (from / all) * 100, y: 0, width: Math.max((n / all) * 100 - 1, 0.500), height: 4 });
-  const split = svg("svg", { class: "split", viewBox: "0 0 100 4", preserveAspectRatio: "none", "aria-hidden": "true" }, part("on", 0, online), part("off", online, all - online - gone), part("gone", all - gone, gone));
+  // One slim strip of what matters. What a number is made of is in its tooltip.
+  const stat = (ic, look, n, text, sub, href) => h("a", { href, className: "stat " + look, title: sub }, icon(ic), h("strong", {}, String(n)), h("span", {}, text));
   const offline = state.devices.length - online;
   return [head(state.network, `Your private network. Devices on it reach each other from anywhere, and only where a rule allows it.`),
     start(),
-    h("div", { className: "tiles" },
-      tile("devices", online ? "ok" : "", `${online}/${state.devices.length}`, state.devices.length === 1 ? "device online" : "devices online", offline ? `${offline} offline` : state.devices.length ? "all of them" : "none added yet", "#devices", state.devices.length ? split : null),
-      tile("access", "", state.access ? state.access.length : "–", state.access?.length === 1 ? "connection" : "connections", `allowed by ${plural(state.rules, "rule")}`, "#access"),
-      tile("bell", state.waiting.length ? "wait" : "", state.waiting.length, "pending approval", state.waiting.length ? "waiting for you" : "none waiting", "#devices"),
-      tile("servers", down ? "bad" : "ok", down ? `${down} down` : "OK", "servers", `${state.servers.length - down} of ${state.servers.length} answering`, "#servers"),
-      tile("activity", "", state.entries, "signed changes", events.list[0] ? ["last ", ago(events.list[0].time)] : "", "#activity")),
+    h("div", { className: "strip" },
+      stat("devices", online ? "ok" : "", `${online}/${state.devices.length}`, state.devices.length === 1 ? "device online" : "devices online", offline ? `${offline} offline` : state.devices.length ? "All of them" : "None added yet", "#devices"),
+      stat("access", "", state.access ? state.access.length : "–", state.access?.length === 1 ? "connection" : "connections", `Allowed by ${plural(state.rules, "rule")}`, "#access"),
+      stat("bell", state.waiting.length ? "wait" : "", state.waiting.length, "pending approval", state.waiting.length ? "Waiting for you" : "None waiting", "#devices"),
+      stat("servers", down ? "bad" : "ok", down ? `${down} down` : "OK", "servers", `${state.servers.length - down} of ${state.servers.length} answering`, "#servers"),
+      stat("activity", "", state.entries, state.entries === 1 ? "signed change" : "signed changes", "Every change, signed and kept", "#activity")),
     cols(
       panel("Access", h("a", { href: "#access", className: "small button" }, "Open the map"),
         !state.devices.length ? empty("devices", "No devices yet", "Add one and it appears here.", add("Add a device", addDevice))
@@ -898,7 +895,7 @@ function drawDevices() {
   const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))))
     .sort((a, b) => (SORTS[sortBy](a, b) || a.name.localeCompare(b.name)) * (sortUp ? 1 : -1));
   deviceList.replaceChildren(list.length ? table([by("name", "Device"), by("ip", "Address"), "Groups", by("system", "System"), by("knock", "knock"), by("state", "State"), by("expires", "Expires"), ""], list.map((d) => [
-    h("button", { className: "name", "data-name": d.name, onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : "devices")), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
+    h("button", { className: "name", "data-name": d.name, onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : pictureOf(d))), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
     h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : h("span", { className: "stack" }, chips(d.groups), d.relay && h("a", { className: "chip role", href: "#networks", title: "Devices that cannot reach each other directly may send through it" }, "relay")),
     runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
     h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
@@ -1310,7 +1307,6 @@ function rulesView() {
   const fresh = !state.rules && !readRules(text.value).length;
   return [head("Rules", "Rules decide who may open what. Anything no rule allows is refused, so an empty list means nothing is open."),
     fresh && panel("Start from a template", null, lede("Rules for a common setup, with checks that keep them true. You can change every line afterwards."), templates),
-    panel("Add a rule", null, lede("Read it as a sentence. Nothing changes until you have seen exactly who gains and loses what."), builder),
     cols([panel("Your rules", actions(h("button", { className: "main", onclick: (e) => check(e.target) }, "Preview changes"), discard), ruleList),
       panel(["Checks", h("span", { className: "n" }, String(readRules(text.value).filter((r) => r.check).length))], null,
         lede("A check is a promise the rules must keep. No change that breaks one can be signed: not new rules, not a group, not a shared device."), checkList,
@@ -1319,9 +1315,10 @@ function rulesView() {
         lede("What a device must run to open anything at all. One that does not keeps its place and opens nothing until it does. A device says these things about itself, so this stops an outdated or forgotten device, not one that lies."), needList,
         h("details", {}, h("summary", {}, "Add a requirement"), needer)),
       !fresh && h("section", { className: "card" }, h("details", {}, h("summary", {}, "Start again from a template"), templates)), previewed],
-      [h("section", { className: "card" }, h("details", { open: draft !== undefined && !readRules(draft).length }, h("summary", {}, "Edit as text"),
+      [Object.assign(panel("Add a rule", null, lede("Read it as a sentence. Nothing changes until you have seen who gains and loses what."), builder), { className: "card addrule" }),
+        h("section", { className: "card" }, h("details", { open: draft !== undefined && !readRules(draft).length }, h("summary", {}, "Edit as text"),
         lede("The same rules, one per line. Edit here if you prefer typing."), text,
-        h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"), h("dt", {}, "off"), h("dd", {}, h("code", {}, "off allow who -> where: what"), " keeps a rule and shuts its door"),
+        h("dl", { className: "facts" }, h("dt", {}, "Form"), h("dd", {}, h("code", {}, "allow who -> where: what")), h("dt", {}, "who, where"), h("dd", {}, "a device, @group, a network or exit, or * for every device"), h("dt", {}, "what"), h("dd", {}, "tcp/22, udp/8000-8999, icmp, or any"), h("dt", {}, "until"), h("dd", {}, "optional last day, such as until 2027-01-10"), h("dt", {}, "# text"), h("dd", {}, "a note, kept with the rule"), h("dt", {}, "off"), h("dd", {}, h("code", {}, "off allow who -> where: what"), " keeps a rule and turns it off"),
           h("dt", {}, "check"), h("dd", {}, h("code", {}, "check not who -> where"), " must stay impossible; ", h("code", {}, "check who -> where: what"), " must stay possible"),
           h("dt", {}, "require"), h("dd", {}, h("code", {}, "require who: knock 0.4+, system macos linux, macos 14+"), " is what those devices must run to open anything")))),
       help("How rules work", "A rule allows a connection in one direction. If the laptop may open the server, the server still cannot open the laptop.",
