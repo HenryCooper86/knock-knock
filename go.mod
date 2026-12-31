@@ -1,4 +1,4 @@
-module knock-knock
+module github.com/HenryCooper86/knock-knock
 
 go 1.27.5
 

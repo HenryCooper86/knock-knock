@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -17,13 +17,13 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/filter"
-	"knock-knock/internal/flow"
-	"knock-knock/internal/path"
-	"knock-knock/internal/policy"
-	"knock-knock/internal/stream"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/flow"
+	"github.com/HenryCooper86/knock-knock/internal/path"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const (
@@ -140,13 +140,13 @@ type Agent struct {
 func NewAgent(opt Options) (*Agent, error) {
 	id, err := opt.Dir.LoadIdentity()
 	if missing(err) {
-		return nil, errors.New("this device is not enrolled; run 'knock join <link>' first")
+		return nil, errors.New("this device is not enrolled; run 'knk join <link>' first")
 	} else if err != nil {
 		return nil, err
 	}
 	l, err := opt.Dir.LoadLog(id.Network)
 	if missing(err) {
-		return nil, errors.New("enrollment did not finish; run 'knock join <link>' again")
+		return nil, errors.New("enrollment did not finish; run 'knk join <link>' again")
 	} else if err != nil {
 		return nil, err
 	}

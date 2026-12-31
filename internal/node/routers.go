@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"knock-knock/internal/path"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/path"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // Several devices can lead to one network. An admin signs them in an order,

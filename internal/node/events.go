@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"knock-knock/internal/flow"
-	"knock-knock/internal/stream"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/flow"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // Changes gives the signed changes of the log this device verified, in

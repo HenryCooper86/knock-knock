@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"time"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/link"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/link"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // ErrEnrolled means that this device joined its network before.
-var ErrEnrolled = errors.New("this device is already enrolled; run 'knock up'")
+var ErrEnrolled = errors.New("this device is already enrolled; run 'knk up'")
 
 // SignInFunc has a person sign in and returns a statement that includes nonce.
 type SignInFunc func(ctx context.Context, s trust.SignIn, nonce string) (string, error)

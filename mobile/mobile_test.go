@@ -19,16 +19,16 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/link"
-	"knock-knock/internal/node"
-	"knock-knock/internal/oidc"
-	"knock-knock/internal/oidc/oidctest"
-	"knock-knock/internal/phone"
-	"knock-knock/internal/policy"
-	"knock-knock/internal/server"
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/link"
+	"github.com/HenryCooper86/knock-knock/internal/node"
+	"github.com/HenryCooper86/knock-knock/internal/oidc"
+	"github.com/HenryCooper86/knock-knock/internal/oidc/oidctest"
+	"github.com/HenryCooper86/knock-knock/internal/phone"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/server"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // network is a server and an admin, with rules that allow everything.

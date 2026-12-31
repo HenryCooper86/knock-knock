@@ -13,9 +13,9 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
-	"knock-knock/internal/filter"
-	"knock-knock/internal/netif"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // fakeSystem records what an agent asks of the operating system.

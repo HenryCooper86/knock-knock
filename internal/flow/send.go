@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
 // from is the line under a message that says where it comes from.

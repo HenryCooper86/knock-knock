@@ -27,12 +27,12 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/link"
-	"knock-knock/internal/node"
-	"knock-knock/internal/oidc"
-	"knock-knock/internal/phone"
-	"knock-knock/internal/trust"
-	"knock-knock/internal/version"
+	"github.com/HenryCooper86/knock-knock/internal/link"
+	"github.com/HenryCooper86/knock-knock/internal/node"
+	"github.com/HenryCooper86/knock-knock/internal/oidc"
+	"github.com/HenryCooper86/knock-knock/internal/phone"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // Host is the app's side of a running device.
@@ -549,7 +549,7 @@ func fields(s string) []string {
 	return strings.FieldsFunc(s, func(c rune) bool { return c == ',' || c == ' ' })
 }
 
-// Status is what 'knock status --json' prints on a computer. If the device
+// Status is what 'knk status --json' prints on a computer. If the device
 // cannot say, the result has only an "error".
 func (s *Session) Status() string {
 	st, err := s.agent.Status()

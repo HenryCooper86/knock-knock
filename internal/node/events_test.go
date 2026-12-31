@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/filter"
-	"knock-knock/internal/flow"
-	"knock-knock/internal/stream"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/flow"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // A device sends the changes it verified to an endpoint, and nothing that a

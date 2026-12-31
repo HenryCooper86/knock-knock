@@ -10,7 +10,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // running opens a bind on this computer and reads what arrives, as WireGuard

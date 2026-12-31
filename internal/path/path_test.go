@@ -3,7 +3,7 @@ package path
 import (
 	"testing"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 func TestSealerDirections(t *testing.T) {

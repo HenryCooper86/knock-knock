@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 )
 
 const (

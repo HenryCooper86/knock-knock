@@ -3,7 +3,7 @@ package relay
 import (
 	"sync"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const (

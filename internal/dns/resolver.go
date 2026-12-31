@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 )
 
 // nameTTL is short, because a device's address is gone when it is removed.

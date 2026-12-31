@@ -14,7 +14,7 @@ Set-Location (Join-Path $PSScriptRoot '..\..')
 $work = Join-Path ([IO.Path]::GetTempPath()) "knock-e2e-$PID"
 New-Item -ItemType Directory $work | Out-Null
 $env:KNOCK_ADMIN_DIR = Join-Path $work 'admin'
-$knock = Join-Path $work 'knock.exe'
+$knk = Join-Path $work 'knk.exe'
 $server = $null
 $up = $null
 
@@ -26,7 +26,7 @@ function WaitFor($what, [scriptblock]$test) {
   }
   throw "FAILED: $what"
 }
-function Status { (& $knock status 2>$null | Out-String) }
+function Status { (& $knk status 2>$null | Out-String) }
 function Rules { @(Get-NetFirewallRule -Group 'knock-knock' -ErrorAction SilentlyContinue).Count }
 
 try {
@@ -38,21 +38,21 @@ try {
     -RedirectStandardOutput (Join-Path $work 'server.out') -RedirectStandardError (Join-Path $work 'server.err')
   WaitFor 'claim link' { Select-String -Path (Join-Path $work 'server.out') -Pattern 'knock://' -Quiet }
   $claim = (Select-String -Path (Join-Path $work 'server.out') -Pattern 'knock://\S+').Matches[0].Value
-  $claim | & $knock create -
+  $claim | & $knk create -
   Check 'creating the network'
-  'allow * -> *: any' | & $knock policy apply - --yes
+  'allow * -> *: any' | & $knk policy apply - --yes
   Check 'applying the rules'
 
   Write-Host '== join'
-  $link = (& $knock invite | Select-String -Pattern 'knock://\S+').Matches[0].Value
-  $link | & $knock join - --name win
+  $link = (& $knk invite | Select-String -Pattern 'knock://\S+').Matches[0].Value
+  $link | & $knk join - --name win
   Check 'joining'
   $acl = Get-Acl $state
   $others = @($acl.Access | Where-Object { $_.IdentityReference -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators' })
   if (-not $acl.AreAccessRulesProtected -or $others.Count -gt 0) { throw "FAILED: the folder with the device's keys lets in $($others.IdentityReference)" }
 
   Write-Host '== up, from a terminal'
-  $up = Start-Process $knock -ArgumentList 'up' -PassThru -NoNewWindow `
+  $up = Start-Process $knk -ArgumentList 'up' -PassThru -NoNewWindow `
     -RedirectStandardOutput (Join-Path $work 'up.out') -RedirectStandardError (Join-Path $work 'up.err')
   WaitFor 'the device to reach its server' { (Status) -match 'Server: connected' }
   Status
@@ -60,13 +60,13 @@ try {
   if ($ip -ne '100.80.0.1') { throw "FAILED: the adapter has $ip" }
   if (-not (Test-Connection 100.80.0.1 -Count 1 -Quiet)) { throw 'FAILED: this computer does not answer at its own address' }
   if ((Rules) -ne 2) { throw "FAILED: $(Rules) firewall rules, want 2" }
-  & $knock doctor
+  & $knk doctor
   Stop-Process -Id $up.Id -Force
   $up.WaitForExit()
   $up = $null
 
   Write-Host '== as a service'
-  & $knock service install --port 41999
+  & $knk service install --port 41999
   Check 'installing the service'
   WaitFor 'the service to reach its server' { (Status) -match 'Server: connected' }
   $service = Get-Service knock
@@ -79,7 +79,7 @@ try {
   WaitFor 'the service to come back' { (Get-Service knock).Status -eq 'Running' -and (Status) -match 'Server: connected' }
 
   Write-Host '== remove the service'
-  & $knock service remove
+  & $knk service remove
   Check 'removing the service'
   WaitFor 'the service to be gone' { -not (Get-Service knock -ErrorAction SilentlyContinue) }
   if ((Rules) -ne 0) { throw "FAILED: $(Rules) firewall rules left behind" }
@@ -95,7 +95,7 @@ catch {
 finally {
   # Only what this script started and made.
   if ($up) { Stop-Process -Id $up.Id -Force -ErrorAction SilentlyContinue }
-  if (Get-Service knock -ErrorAction SilentlyContinue) { & $knock service remove }
+  if (Get-Service knock -ErrorAction SilentlyContinue) { & $knk service remove }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
   Get-NetFirewallRule -Group 'knock-knock' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Remove-Item -Recurse -Force $state, (Join-Path $env:ProgramFiles 'knock-knock'), $work -ErrorAction SilentlyContinue

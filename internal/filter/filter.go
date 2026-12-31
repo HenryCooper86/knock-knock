@@ -13,8 +13,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/policy"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const (

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 func TestQueueIsFair(t *testing.T) {

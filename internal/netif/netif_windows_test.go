@@ -9,7 +9,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/winacl"
+	"github.com/HenryCooper86/knock-knock/internal/winacl"
 )
 
 // This makes a real network adapter and changes the firewall and the DNS

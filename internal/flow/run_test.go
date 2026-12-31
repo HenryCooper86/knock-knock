@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
 var tellChat = []Step{{Kind: "tell", Channel: "chat"}}

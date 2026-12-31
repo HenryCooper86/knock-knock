@@ -22,9 +22,9 @@ import (
 	"github.com/hashicorp/raft"
 	bolt "go.etcd.io/bbolt"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const (
@@ -448,7 +448,7 @@ const (
 // require checks who has one of the roles right now. Callers hold s.mu.
 func (s *Server) require(who trust.Key, allowed role) error {
 	if s.log == nil {
-		return fail(http.StatusNotFound, "this server has no network yet; run 'knock create' first")
+		return fail(http.StatusNotFound, "this server has no network yet; run 'knk create' first")
 	}
 	if allowed&admin != 0 && s.log.IsAdmin(who) {
 		return nil

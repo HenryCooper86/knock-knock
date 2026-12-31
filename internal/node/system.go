@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"knock-knock/internal/dns"
-	"knock-knock/internal/filter"
-	"knock-knock/internal/netif"
-	"knock-knock/internal/policy"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/dns"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // systemEvery is how often failed changes are retried, and changes made by
@@ -430,9 +430,9 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	a.bind.Forwarding(err == nil && a.opt.Router && slices.ContainsFunc(r.serve, func(x trust.Route) bool { return !x.Exit() }))
 	for _, x := range r.serve {
 		if x.Exit() && !a.opt.ExitNode {
-			states[x.Name] = "not forwarding; start this device with 'sudo knock up --exit-node' to let others reach the internet through it"
+			states[x.Name] = "not forwarding; start this device with 'sudo knk up --exit-node' to let others reach the internet through it"
 		} else if !a.serves(x) {
-			states[x.Name] = "not forwarding; start this device with 'sudo knock up --router' to allow it"
+			states[x.Name] = "not forwarding; start this device with 'sudo knk up --router' to allow it"
 		} else if err != nil {
 			states[x.Name] = err.Error()
 		}
@@ -452,7 +452,7 @@ func (a *Agent) updateSystem(ctx context.Context, s *systemState) {
 	if dnsErr != nil {
 		dnsWhy, zones = dnsErr.Error(), nil
 	} else if a.opt.Exit != "" && !everything {
-		dnsWhy = "DNS questions still go to this device's usual DNS server, which sees them if it is on the local network. An admin can name servers for devices that use an exit with 'knock dns set . <address>'"
+		dnsWhy = "DNS questions still go to this device's usual DNS server, which sees them if it is on the local network. An admin can name servers for devices that use an exit with 'knk dns set . <address>'"
 		if !a.opt.DNS {
 			dnsWhy = "DNS questions still go to this device's usual DNS server, which sees them if it is on the local network, because it was started with --no-dns"
 		}

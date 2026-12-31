@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // Provider signs in anyone as Email, without asking.

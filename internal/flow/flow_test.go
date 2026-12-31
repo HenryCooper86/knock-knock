@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
 // world is a network as a device knows it.

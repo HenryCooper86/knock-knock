@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 type ports struct{ lo, hi uint16 }

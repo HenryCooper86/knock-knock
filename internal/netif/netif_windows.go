@@ -17,8 +17,8 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 
-	"knock-knock/internal/pwsh"
-	"knock-knock/internal/winacl"
+	"github.com/HenryCooper86/knock-knock/internal/pwsh"
+	"github.com/HenryCooper86/knock-knock/internal/winacl"
 )
 
 // DefaultName is the name of the network adapter, as Windows shows it.

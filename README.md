@@ -55,7 +55,7 @@ so a server that has been taken over cannot add a device, change a rule or redir
   you build it, then build it one step at a time. Everything can be done in the browser or in a
   terminal.
 - **It tells you.** Events go to your log system, a workflow tells you and gets a change ready to
-  sign, and `knock doctor` names the reason two devices do not talk.
+  sign, and `knk doctor` names the reason two devices do not talk.
 
 ## Screenshots
 
@@ -106,8 +106,12 @@ The dashboard and the canvas run on the admin's own computer: Linux, macOS or Wi
 
     go build -o bin/ ./cmd/...
 
-**New to this?** `./bin/knock canvas` opens a drawing board in your browser, also before any
-network exists, and walks you through the steps below. **Prefer buttons?** `./bin/knock dashboard`
+This makes two programs: `knk`, the command for devices and admins, and `knock-server`. Without a
+copy of the repository, `go install github.com/HenryCooper86/knock-knock/cmd/...@latest` puts them
+where Go keeps programs; leave out `./bin/` below.
+
+**New to this?** `./bin/knk canvas` opens a drawing board in your browser, also before any
+network exists, and walks you through the steps below. **Prefer buttons?** `./bin/knk dashboard`
 does everything except starting the server.
 
 1. On a Linux machine that every device can reach, with TCP and UDP 8443 open:
@@ -118,15 +122,15 @@ does everything except starting the server.
 
 2. On your computer:
 
-       ./bin/knock create -        # paste the claim link
-       ./bin/knock invite
+       ./bin/knk create -        # paste the claim link
+       ./bin/knk invite
 
    Back up the admin key file it names. Losing it means losing control of the network.
 
 3. On each device:
 
-       sudo ./bin/knock join -     # paste the invite link
-       sudo ./bin/knock up
+       sudo ./bin/knk join -     # paste the invite link
+       sudo ./bin/knk up
 
 4. Allow access. Devices cannot reach each other until a policy says so. Write a file:
 
@@ -134,7 +138,7 @@ does everything except starting the server.
 
    and apply it on your computer:
 
-       ./bin/knock policy apply access.txt     # shows what changes and asks first
+       ./bin/knk policy apply access.txt     # shows what changes and asks first
 
 [The guide](docs/guide.md) has these steps in full and fourteen more: names, networks behind a
 device, relays, sign-in, three servers, several admins, exits, DNS, checks, sharing with a guest,
@@ -154,7 +158,7 @@ recovery, your log system and workflows.
 
 | Folder | What is in it |
 | --- | --- |
-| [`cmd/knock`](cmd/knock) | The program for devices and admins: the commands, the dashboard and the canvas (`web/`). |
+| [`cmd/knk`](cmd/knk) | The program for devices and admins: the commands, the dashboard and the canvas (`web/`). |
 | [`cmd/knock-server`](cmd/knock-server) | The server. |
 | [`internal/trust`](internal/trust) | The signed log: devices, rules, admins, and what each device checks. |
 | [`internal/path`](internal/path) | How packets travel: direct, through a relay device, or through a server. |
@@ -191,9 +195,9 @@ and keep their own terms:
 - **Wintun**, the network driver for Windows in `internal/netif/wintun/`: unmodified files from
   WireGuard LLC under its [Prebuilt Binaries License](internal/netif/wintun/LICENSE.txt).
 - **Icons** in the dashboard and on the website: from Lucide, under the
-  [ISC license](cmd/knock/web/lucide-license.txt).
+  [ISC license](cmd/knk/web/lucide-license.txt).
 - **The typeface** in the dashboard and on the website: Inter, by The Inter Project Authors, under the
-  [SIL Open Font License](cmd/knock/web/fonts/inter-license.txt). The file holds only the
+  [SIL Open Font License](cmd/knk/web/fonts/inter-license.txt). The file holds only the
   characters the pages use.
 - **The woodpecker footage** on the website, in `site/assets/woodpecker/`: made from a free video
   on Vecteezy, whose free license asks for attribution and is meant for non-commercial projects.

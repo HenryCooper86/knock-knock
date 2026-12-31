@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 )
 
 func ask(t *testing.T, name string, kind dnsmessage.Type) []byte {

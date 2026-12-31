@@ -3,8 +3,8 @@ package node
 import (
 	"strings"
 
-	"knock-knock/internal/trust"
-	"knock-knock/internal/version"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // report is what this device says about itself. It is read once: a system

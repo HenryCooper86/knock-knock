@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
 // The files in a device's directory.

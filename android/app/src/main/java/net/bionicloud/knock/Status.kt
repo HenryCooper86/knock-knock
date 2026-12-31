@@ -27,7 +27,7 @@ data class Peer(
 /** A network behind a device. */
 data class Route(val name: String, val prefix: String, val via: String, val allow: String, val problem: String)
 
-/** What the running device says about itself: the same as 'knock status' on a computer. */
+/** What the running device says about itself: the same as 'knk status' on a computer. */
 data class Status(
     val connected: Boolean,
     val server: String,

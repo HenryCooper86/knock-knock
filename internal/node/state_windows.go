@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"knock-knock/internal/netif"
-	"knock-knock/internal/winacl"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/winacl"
 )
 
 // errLocked means that another process holds the lock.
@@ -61,4 +61,4 @@ func denied(err error) bool {
 func resolvers() []netip.Addr { return netif.Resolvers() }
 
 // startWith is how a person starts knock on this system.
-const startWith = "'knock up', in a terminal opened as administrator"
+const startWith = "'knk up', in a terminal opened as administrator"

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 func checks(p *trust.Policy) []trust.Check {

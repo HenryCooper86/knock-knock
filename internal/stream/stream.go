@@ -633,7 +633,7 @@ func (r *Runner) Flush(ctx context.Context) {
 	r.remember()
 }
 
-// TestEvent is what 'knock logs test' sends, so that a person can see where
+// TestEvent is what 'knk logs test' sends, so that a person can see where
 // events arrive and what they look like.
 func TestEvent(network, reporter string) Event {
 	return Event{ID: NewID(), Time: time.Now(), Kind: test, Action: "test", Severity: "info", Network: network, Reporter: reporter,

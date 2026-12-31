@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // Identity is a device's private state. It never leaves the device.
@@ -141,7 +141,7 @@ func (d Dir) lock(name string) (unlock func(), err error) {
 	}
 	if err := lockFile(f); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("another knock command is using %s: %w", string(d), err)
+		return nil, fmt.Errorf("another knk command is using %s: %w", string(d), err)
 	}
 	return func() { f.Close() }, nil
 }
