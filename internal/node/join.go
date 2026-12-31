@@ -155,13 +155,14 @@ func useInvite(ctx context.Context, id Identity, invite ed25519.PrivateKey, req 
 	})
 }
 
-// resendFor is how long Submit keeps asking what became of an entry. Choosing
+// resendFor is how long Send keeps asking what became of an entry. Choosing
 // another active server takes a few seconds.
 const resendFor = 20 * time.Second
 
 // Submit signs an entry on top of the server's current log and appends it,
 // signing again if someone else got there first. A non-nil known log is
-// extended in place, so the server cannot roll it back.
+// extended in place, so the server cannot roll it back. It is for a device that
+// uses an invite; an admin's computer also remembers what it signed.
 func Submit(ctx context.Context, c *api.Client, network trust.Hash, known *trust.Log, sign func(*trust.Log) (trust.Signed, error)) error {
 	for range 10 {
 		var err error
@@ -172,13 +173,7 @@ func Submit(ctx context.Context, c *api.Client, network trust.Hash, known *trust
 		if err != nil {
 			return err
 		}
-		// Without a clear answer the entry may or may not be in the log. Sending
-		// the same one again settles that; signing another could do it twice.
-		start, wait := time.Now(), 250*time.Millisecond
-		for err = c.Submit(ctx, e); api.Unclear(err) && time.Since(start) < resendFor && sleep(ctx, wait); wait = min(2*wait, 2*time.Second) {
-			err = c.Submit(ctx, e)
-		}
-		if err == nil {
+		if err = Send(ctx, c.Submit, e); err == nil {
 			return known.Append(e)
 		}
 		if api.Unclear(err) {
@@ -189,6 +184,17 @@ func Submit(ctx context.Context, c *api.Client, network trust.Hash, known *trust
 		}
 	}
 	return errors.New("the network is changing too quickly; try again")
+}
+
+// Send sends an entry with submit until there is a clear answer, for a while.
+// Without one the entry may or may not be in the log. Sending the same one
+// again settles that; signing another could do it twice.
+func Send(ctx context.Context, submit func(context.Context, trust.Signed) error, e trust.Signed) error {
+	err := submit(ctx, e)
+	for start, wait := time.Now(), 250*time.Millisecond; api.Unclear(err) && time.Since(start) < resendFor && sleep(ctx, wait); wait = min(2*wait, 2*time.Second) {
+		err = submit(ctx, e)
+	}
+	return err
 }
 
 // Update brings known up to date with the server, verifying every entry.

@@ -273,26 +273,25 @@ html:not(.js) .moves { display: none; }
 .scene .uplink, .scene .srv { transition: opacity .4s; }
 [data-step="4"] .uplink, [data-step="4"] .srv { opacity: .5; }
 
-/* Limits: one wall of nine lengths. Six hold, three have a gap. The lists stand under their part of it. */
-.wall { display: grid; grid-template-columns: repeat(9, 1fr); height: 1rem; align-items: center; }
+/* Limits: one wall of ten lengths. Six hold, four have a gap. The lists stand under their part of it. */
+.wall { display: grid; grid-template-columns: repeat(10, 1fr); height: 1rem; align-items: center; }
 .wall i { height: 5px; background: var(--text); }
 .wall i:nth-child(n+7) { display: flex; justify-content: space-between; height: 1rem; background: none; }
 .wall i:nth-child(n+7)::before, .wall i:nth-child(n+7)::after { content: ""; width: 34%; background: linear-gradient(var(--text), var(--text)) center / 100% 5px no-repeat; border: 0 solid var(--warn); }
 .wall i:nth-child(n+7)::before { border-right-width: 2px; }
 .wall i:nth-child(n+7)::after { border-left-width: 2px; }
-.verdicts { display: grid; grid-template-columns: 2fr 1fr; }
+.verdicts { display: grid; grid-template-columns: 3fr 2fr; }
 .verdicts > div { display: grid; grid-template-rows: auto 1fr; }
 .verdicts h3 { padding: 1rem 0 1.6rem; font: var(--t-sm)/1.5 var(--mono); color: var(--soft); }
 .verdicts h3 b { display: block; font: 400 var(--t-xl)/1.3 var(--sans); letter-spacing: -.015em; color: var(--bright); }
 .verdicts .yes b { color: var(--warn); }
-.no ul { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; }
-.yes ul { display: grid; grid-auto-rows: 1fr; }
+.no ul { display: grid; grid-template-columns: 1fr 1fr; }
+.yes ul { display: grid; }
 .verdicts li { border-top: 1px solid var(--line2); padding: 1.1rem 2rem 1.8rem 0; }
 .verdicts li p { color: var(--soft); max-width: 30rem; }
 .verdicts .says { display: flex; align-items: center; gap: .6rem; margin: .45rem 0; font: var(--t-sm)/1.4 var(--mono); color: var(--no); }
 .yes { border-left: 1px solid var(--line2); }
 .yes h3 { padding-left: 1.5rem; }
-.yes li { padding-inline: 1.5rem 0; }
 .verdicts .yes .says { color: var(--warn); }
 .sign { width: 2.25rem; height: 1rem; flex: none; }
 .sign .w { stroke: var(--text); stroke-width: 2.5; }
@@ -411,7 +410,6 @@ footer .credits { font-size: var(--t-md); color: var(--soft); }
   .yes { border: 0; margin-top: 2.5rem; }
   .yes li { padding-inline: 0 2rem; }
   .yes h3 { padding-left: 0; }
-  .no ul, .yes ul { grid-auto-rows: auto; }
 }
 html:not(.js) .top { position: static; }
 /* The script switches to the recordings made at phone size in the same two cases. */
@@ -991,6 +989,7 @@ h2 { letter-spacing: -.018em; }
 .ends .state { gap: .6rem; padding: 1.4rem 1.6rem 1.5rem; }
 .ends .state .runs li { padding: .4rem 0; }
 @media (min-width: 961px) {
+  .verdicts .yes li { padding-inline: 1.5rem 0; }
   .stepper li:has(code + code) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 .5rem; }
   .stepper li:has(code + code) > :not(code) { grid-column: 1 / -1; }
   .stepper li:has(code + code) code + code { margin-top: 0; }

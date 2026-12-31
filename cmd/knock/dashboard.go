@@ -174,7 +174,7 @@ func (d *dash) handler() http.Handler {
 		"route-add": routeAdd, "route-through": routeThrough, "route-remove": routeRemove, "relay-set": relaySet, "dns-set": dnsSet, "dns-remove": dnsRemove,
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
-		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal,
+		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal, "change-retry": retryChange,
 		"groups-check": checkGroupChange, "plan": d.planGet, "plan-save": d.planSave, "plan-try": planTry,
 	} {
 		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, path, a) })
@@ -513,6 +513,27 @@ func rejectProposal(ctx context.Context, s *session, body []byte) (any, error) {
 	return struct{}{}, s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignReject(s.key, p.ID) })
 }
 
+// webUnsent is a change that this computer signed and no server confirmed.
+type webUnsent struct {
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+	// Lost says that another change took its place, so it can never be made.
+	Lost bool `json:"lost"`
+}
+
+func retryChange(ctx context.Context, s *session, body []byte) (any, error) {
+	in, err := read[struct {
+		GiveUp bool `json:"give_up"`
+	}](body)
+	if err != nil {
+		return nil, err
+	}
+	said, err := s.retry(ctx, in.GiveUp)
+	return struct {
+		Said string `json:"said"`
+	}{said}, err
+}
+
 // webEvent is one signed change to the network.
 type webEvent struct {
 	Seq   int       `json:"seq"`
@@ -649,6 +670,7 @@ type webState struct {
 	Rules     int               `json:"rules"`
 	Checks    []webCheck        `json:"checks"`
 	Kit       webKit            `json:"kit"`
+	Unsent    *webUnsent        `json:"unsent,omitempty"`
 	Templates []policy.Template `json:"templates"`
 	Access    []webAccess       `json:"access"` // null if there are too many devices
 }
@@ -811,6 +833,13 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	out.Kit.File, out.Kit.Locked = kitHere(s.dir), s.Sealed != nil
 	if a, ok := s.log.Admin(s.Recovery); ok {
 		out.Kit.Admin = a.Name
+	}
+	// One that was made after all is settled, and the next change clears it.
+	if e, fate, ok, err := s.unsent(); err != nil {
+		return nil, err
+	} else if ok && fate != trust.Made {
+		_, at, _ := trust.EntrySigner(e)
+		out.Unsent = &webUnsent{s.log.InWords(e), at, fate == trust.Lost}
 	}
 	out.Entries, out.Head = s.log.Len(), s.log.Head().String()
 	if len(out.Devices) <= gridMax {

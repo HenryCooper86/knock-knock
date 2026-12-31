@@ -384,6 +384,15 @@ When two devices do not talk, run `knock doctor <name>` on one of them. It says 
 reason and what to do: the server, an expiry, no rule, a rule in one direction only, a device that is
 off, or traffic the rules refused.
 
+When a change is not confirmed, for example because the server went away while you made it, your
+computer keeps the signed change and makes no other until that one is settled. Repeat it, or:
+
+    ./bin/knock retry                  # send it again
+    ./bin/knock retry --give-up        # stop keeping it; asks first, and says what that means
+
+The dashboard shows it under Needs attention. The reason is in the design document, under
+[One entry for each position](design.md#one-entry-for-each-position).
+
 A blocked connection says so at once. When a program on a device tries to open something the rules do
 not allow, the device answers it there and then ("connection refused", or "prohibited" for anything
 that is not TCP), so nobody waits for a timeout to learn that there is no rule. Nothing is sent to

@@ -5,8 +5,11 @@ stands, and what to build next. Nothing here is taken from NetBird's code or des
 are compared, and each one we add has to fit our own rule: **the server is never trusted**.
 
 Checked against NetBird's public documentation and release notes on 28 December 2026 (NetBird 0.86,
-dashboard 2.104). Peer approval, notifications and traffic logs are in NetBird's paid plans, not
-in the open-source server; they are compared here all the same.
+dashboard 2.104), and again in part on 31 December. By NetBird's own
+[table](https://docs.netbird.io/about-netbird/self-hosted-vs-cloud), its free self-hosted edition has no
+peer approval, no high availability, no provisioning from a directory (SCIM), no traffic events and no
+event streaming; those come with a paid license or its cloud. They are compared here all the same. Here,
+approval, three servers and events to a log system are part of the one version there is.
 
 ## Where knock-knock is already ahead
 
@@ -87,7 +90,7 @@ without trusting the server.
 | 12 | **Identity provider sync** (SCIM): groups from the directory, removal when a person leaves | **A first part is done:** when someone signs in, the provider's groups for them are shown to the admin who lets the device in, to press or leave (tested with a real Pocket ID). Nothing follows the directory afterwards. The rest runs on the admin's computer and signs group changes. Automatic removal means a key that is online somewhere; it needs the limited keys of item 6. |
 | 13 | **Lazy connections** for very large networks | Connect on first packet. Matters above our present 500-device scope. |
 | 14 | **Reverse proxy** for publishing a service to the internet; Kubernetes operator; Terraform provider; MDM and EDR integrations | Each is a separate program. None changes the trust model. |
-| 15 | **Post-quantum key exchange.** Rosenpass is deprecated there; 0.85 has a built-in hybrid of X25519 and ML-KEM-1024, experimental and off by default | A preshared key per pair, rotated by a PQ exchange between the two devices. |
+| 15 | **Post-quantum key exchange.** Rosenpass is deprecated there; 0.85 has a built-in hybrid of X25519 and ML-KEM-1024, experimental and off by default. Tailscale has had ML-KEM-768 between devices that run 1.106 or later since 2 December 2026 | A preshared key per pair, rotated by a PQ exchange between the two devices. |
 | 16 | **Metrics endpoint** on the client | Small. Local only. |
 | 17 | **Reach a device from a browser** with no client installed (SSH, RDP, VNC in a browser tab) | Hard to do honestly: something has to end the tunnel for the browser. It could be the admin's own dashboard, never the server. |
 | 18 | **Clients update themselves** (latest or a pinned version, optionally forced), and admins can ask a device for a **debug bundle** from the dashboard | Updates need a release key that is not the server's. Remote jobs are a large new power; leave out. |
@@ -118,17 +121,17 @@ and most of them are smaller than any item above. Checked against the repository
 
 | # | Gap | What it takes |
 |---|---|---|
-| A | **No license.** Without one nobody may legally use or change the code. | Choose one and add `LICENSE`. This is a decision, not work. |
-| B | **The repository is private,** so the website can only describe the project. | Make it public once A is decided. |
-| C | **No releases.** The only way to get the programs is `go build`. | Tagged releases with binaries for Linux and macOS (amd64, arm64), checksums and a signature. |
+| A | ~~No license.~~ | **Done:** MIT. |
+| B | ~~The repository is private.~~ | **Done:** public. |
+| C | **No releases.** The only way to get the programs is `go build` in a copy of the repository. `go install` with its address fails, because `go.mod` names the module `knock-knock` and not by its address. | The module's name, then tagged releases with binaries for Linux and macOS (amd64, arm64), checksums and a signature. |
 | D | **No install path.** No package and no container image for the server. | **Partly done:** `knock service install`, or Connect in the dashboard, keeps `knock up` running under systemd or launchd, and the dashboard can put a shortcut on the desktop. Still missing: a unit for `knock-server`, a Homebrew formula, a server image. |
 | E | **No upgrade story.** A device that meets a newer kind of log entry stops and says "update every device first". | The version is now in the announcement and on the Devices page. The preview now warns before a rule is turned off while a device runs a knock too old to read that. Still missing: the same warning for every other newer kind of entry. |
 | F | **Little documentation beyond the README and the design document.** | **Started:** a zero trust page that says what is covered and what is not, with a setup in ten steps; a guide with a section per task; screenshots in the README. Still missing: a threat model page for reviewers, a troubleshooting page. |
 | G | **No security policy.** Nowhere to report a vulnerability. | `SECURITY.md` with a contact and what to expect. |
-| H | **The production list in the design document is open:** two entries for one log position, restoring a server from the admin's log, protecting the admin key, WireGuard key rotation, relay limits, an independent review. | In that order. The first two are correctness, the rest hardening. |
+| H | **The production list in the design document is open:** ~~two entries for one log position~~ (done for one admin's computer), restoring a server from the admin's log, protecting the admin key, WireGuard key rotation, relay limits, an independent review. | In that order. The first two are correctness, the rest hardening. |
 | I | **Thin testing outside Linux.** macOS DNS and the macOS client were never run in a test, IPv6 through an exit is blocked but untested, systemd-resolved is unsupported. | A macOS job, and resolved support, since most Linux desktops use it. |
 | J | **The dashboard has no automated test in a browser.** It was checked by hand against made-up data. | A headless run against a real `knock dashboard` in the container tests. |
-| K | **No website, logo or name check.** | Website and logo: in progress. Still to do: check that the name is free to use. |
+| K | **The command's name is taken.** Debian's `knockd` package installs `/usr/bin/knock`, and Homebrew has a formula `knock`: both are the port-knocking tool. ~~No website or logo.~~ | Decide on another name for the command before there are packages. |
 
 ## What other projects teach
 
@@ -227,12 +230,12 @@ several groups at once, numbers for monitoring).
 1. ~~Device expiry and rules that end.~~ Done.
 2. ~~Several admin keys with limits, then the two-person rule.~~ Done.
 3. ~~Exit nodes with signed DNS.~~ Done on Linux.
-4. License, public repository, releases and an install path (A to D). Nothing else matters to
-   other people until these exist.
-5. The two correctness items of H, then hardware protection for the admin key (a passphrase exists).
+4. ~~License, public repository.~~ Done. Releases and an install path (C, D), and the command's name
+   (K). Nothing else matters to other people until these exist.
+5. ~~Two entries for one position.~~ Done. The other correctness item of H, then hardware protection for the admin key (a passphrase exists).
 6. systemd-resolved (I), since without it DNS does nothing on most Linux desktops.
 7. ~~Policy tests (a), the recovery kit (b), `knock doctor` (h), sharing one device (i), rule templates (o).~~ Done.
-8. Version in the announcement, then the device list details (24, g).
+8. ~~Version in the announcement, then the device list details (24, g).~~ Done, except paging.
 9. ~~Everything in the browser, turning a rule off (23), Rewind, removing a person.~~ Done.
 10. ~~Route failover and the choice among routers (items 7 and 31)~~ Done. Then exit failover (1). ~~A device as a
     relay~~ Done; see "Nebula and innernet, looked at closely".

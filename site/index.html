@@ -232,18 +232,19 @@
 
 <section id="server" class="band">
   <div class="head"><h2>What a server that has been taken over can do</h2><p class="lede"><b>A design is only as honest as its list of limits.</b> This is ours, in full.</p></div>
-  <div class="wall" role="img" aria-label="Of nine things an attacker can try, six are refused and three are not prevented"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div class="wall" role="img" aria-label="Of ten things an attacker can try, six are refused and four are not prevented"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <div class="verdicts">
     <div class="no"><h3><b>6 refused</b> The attacker tries to…</h3><ul>
-      <li><h4>Add a device, or change a key or an address</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>There is no valid signature.</p></li>
+      <li><h4>Add a device, or change a key or an address</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>There is no valid signature. An unused invite is the exception: a server that gets hold of one can use it, even after it expires, until you cancel it.</p></li>
       <li><h4>Change the rules</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Rules are signed, and each device enforces them itself.</p></li>
       <li><h4>Rewrite or roll back history</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Devices keep the list and only ever extend it.</p></li>
       <li><h4>Send a device to a false address</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>Devices sign what they announce, and WireGuard checks the other end anyway.</p></li>
       <li><h4>Swap the DNS servers</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>They are signed like everything else.</p></li>
       <li><h4>Read your traffic</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H35"/><path class="x" d="M12 2l12 12M24 2L12 14"/></svg>Refused</p><p>It never passes through the server in readable form, and private keys never leave the devices.</p></li>
     </ul></div>
-    <div class="yes"><h3><b>3 not prevented</b> …and what still works for them</h3><ul>
+    <div class="yes"><h3><b>4 not prevented</b> …and what still works for them</h3><ul>
       <li><h4>Hide a new change, such as a removed device</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</p></li>
+      <li><h4>Show some devices a different history</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It takes two signed changes for one place in the list: from two admins, or with an invite. One admin's computer signs a second only if told to give up the first. Devices compare lists and warn, unless the server hides that.</p></li>
       <li><h4>See who talks to whom</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It sees names, addresses inside the network, where devices connect from, and when. Where people sign in, it also sees their email address and their groups there.</p></li>
       <li><h4>Stop working</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</p></li>
     </ul></div>

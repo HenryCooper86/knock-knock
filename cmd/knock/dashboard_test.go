@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,10 @@ type testNet struct {
 	*testing.T
 	link link.Link
 	dash *dash
+	// server is the honest server's side of every request.
+	server http.Handler
+	// lie may answer a request in the server's place. It reports whether it did.
+	lie atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 // newTestNet creates a network. More arguments go to 'knock create'.
@@ -46,7 +51,12 @@ func newTestNet(t *testing.T, flags ...string) *testNet {
 	key := trust.NewSigningKey()
 	cfg, err := transport.ServerConfig(key)
 	n.ok(err)
-	h := httptest.NewUnstartedServer(s.Handler())
+	n.server = s.Handler()
+	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lie := n.lie.Load(); lie == nil || !(*lie)(w, r) {
+			n.server.ServeHTTP(w, r)
+		}
+	}))
 	h.TLS = cfg
 	h.StartTLS()
 	t.Cleanup(h.Close)

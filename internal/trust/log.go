@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -791,6 +792,43 @@ func EntrySigner(e Signed) (Key, time.Time, error) {
 	var p payload
 	err := decodeStrict(e.Payload, &p)
 	return p.Signer, time.Unix(p.Time, 0), err
+}
+
+// SameChange reports whether a and b say the same in the same place of the
+// log. Only the time at which they were signed may differ.
+func SameChange(a, b Signed) bool {
+	var p, q payload
+	if decodeStrict(a.Payload, &p) != nil || decodeStrict(b.Payload, &q) != nil {
+		return false
+	}
+	p.Time, q.Time = 0, 0
+	x, xerr := json.Marshal(p)
+	y, yerr := json.Marshal(q)
+	return xerr == nil && yerr == nil && bytes.Equal(x, y)
+}
+
+// Fate is what became of an entry that was signed to extend this log.
+type Fate int
+
+const (
+	Open  Fate = iota // nothing is in its place yet, so it can still be made
+	Made              // it is in the log
+	Lost              // something else took its place
+	Apart             // it belongs to a history that this log does not hold
+)
+
+// FateOf says what became of e.
+func (l *Log) FateOf(e Signed) Fate {
+	seq, _ := Peek(e)
+	switch {
+	case l.Contains(EntryHash(e)):
+		return Made
+	case l.Precheck(e) == nil:
+		return Open
+	case seq < uint64(len(l.entries)):
+		return Lost
+	}
+	return Apart
 }
 
 func (l *Log) ID() Hash             { return l.id }

@@ -70,13 +70,37 @@ entry is genuine, the device says that it needs an update.
 | Rewrite or roll back history | Rejected: devices store the log and only extend it |
 | Send a device to a false endpoint | Announcements are signed; WireGuard authenticates the peer anyway |
 | **Withhold new entries** (hide a revocation) | **Not prevented.** Detected when a peer's signed announcement shows a newer log than the server supplied. A server that also withholds announcements avoids detection. |
-| **Show devices different histories** | Possible only with two valid entries for the same position: an admin entry the server reported as failed, or an invite key it holds. Announcements carry the log's hash, so devices warn when histories differ, with the same withholding limit. |
+| **Show devices different histories** | **Not prevented** where the server gets two valid entries for the same position. One admin's computer signs no second one unless that admin gives up the first (below). Two admins can sign one each, if the server does not show one what the other signed, and so can the holder of an invite. Announcements carry the log's hash, so devices warn when histories differ, with the same withholding limit. |
 | **Read metadata** | **Not prevented.** It sees names, overlay IPs, endpoints and timing, never traffic or private keys |
 | **Refuse service** | **Not prevented.** Devices keep working from saved state |
 
 One narrow case: someone who holds an *expired, unused* invite **and** controls the server
 can backdate its use, if no later entry is in the log. Revoking the invite closes this for
 every device that receives the revocation.
+
+### One entry for each position
+
+A server could get a second entry for a position by saying that the first was refused. So an admin's
+computer does not go by what a server says became of an entry, only by the log.
+
+- **Saved, then sent.** The signed entry is on the admin's disk (`unsent.json`) before it leaves, and stays
+  until the log shows that it was made or that another entry took its place. This also covers a command
+  that is killed halfway.
+- **Nothing else is signed in its place.** The same change again sends the same entry again. Any other
+  change is refused, and the message names the one that is not settled.
+- **It is never sent by itself.** Someone who stopped a removal because it was a mistake must not see it
+  happen a week later. `knock retry` sends it, or the dashboard under Needs attention.
+- **A person can give it up,** with `knock retry --give-up`. An honest server that is too old to read an
+  entry refuses it for good, and a dishonest one looks the same from here. Giving up is the one way to
+  sign a second entry, and the command says what that risks.
+- **What a server would refuse is not signed:** the change is tried on a copy of the log first, and the
+  clock is compared with the server's last answer.
+- **A server takes an admin's old entry** if it is marked as sent again. An invite's stays refused, since
+  its holder could date it back to before the invite expired.
+
+What is left: two admins, or an admin and the holder of an invite, sign on different computers, and
+only a server connects those. A new server is handed the signed list of servers before the others are;
+if it does not accept that, the list is not kept, and the new server alone has seen it.
 
 ## Dashboard
 
@@ -402,7 +426,8 @@ complete copy of the log. Raft, from a library, keeps the copies in agreement an
   servers get a vote once they have a complete copy, and a step that would leave no majority is not taken. For
   the same reason a removed server must run until `knock server list` no longer shows it, unless it is lost.
 - **An unclear answer is resolved, not repeated.** If a server fails while a change is submitted, the same
-  signed entry is sent again. It cannot be added twice, and no second one is signed in its place.
+  signed entry is sent again. It cannot be added twice, and no second one is signed in its place; see
+  "One entry for each position" above.
 
 Every server checks every entry itself, so one hostile server among three cannot forge anything, just as a
 single one cannot. It can do everything else in the table above to the devices that use it: see metadata and
@@ -1335,7 +1360,6 @@ Built since, each with a section of its own above: checks and requirements, gues
 and the two-person rule, things that end by themselves, the canvas, events to a log system,
 workflows, Windows, the phone apps, several devices for one network, and a device as a relay.
 
-Also needed before production use: never signing two entries for one log position when a
-command gives up or is interrupted, restoring a server from the admin's copy of the log, hardware protection for the admin key, WireGuard key rotation,
-relay bandwidth limits per device, a relay that carries only between devices a rule connects, and
-an independent security review.
+Also needed before production use: restoring a server from the admin's copy of the log,
+hardware protection for the admin key, WireGuard key rotation, relay bandwidth limits per device,
+a relay that carries only between devices a rule connects, and an independent security review.

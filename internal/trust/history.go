@@ -131,6 +131,16 @@ func History(id Hash, entries []Signed) ([]Event, error) {
 	return out, nil
 }
 
+// InWords says what e does, or would have done, in the place it was signed for.
+func (l *Log) InWords(e Signed) string {
+	if seq, _ := Peek(e); seq > 0 && seq <= uint64(len(l.entries)) {
+		if h, err := History(l.id, append(l.Since(0)[:seq:seq], e)); err == nil {
+			return h[seq].Text
+		}
+	}
+	return "a change"
+}
+
 // describe says what c does, before it is applied.
 func (l *Log) describe(c *change) (kind, about, text string) {
 	name := func(k Key) string {

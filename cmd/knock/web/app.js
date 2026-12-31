@@ -698,6 +698,8 @@ function attention() {
   for (const s of state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
   for (const c of state.checks.filter((c) => !c.ok)) put("bad", `A check in the rules no longer holds: ${c.why}.`, "See rules", "#rules");
   for (const d of unfit()) put("warn", `${d.name} opens nothing, because it does not meet a requirement. It must run ${d.unmet.join("; ")}.`, "See devices", "#devices");
+  if (state.unsent?.lost) put("note", `A change was not made, because another came first: ${state.unsent.text}. Make it again if you still want it.`, "Clear this", (e) => run(e.currentTarget, "change-retry", {}, (v) => v.said));
+  else if (state.unsent) put("warn", `A change is signed and not confirmed: ${state.unsent.text}. No other change can be made here until it is settled.`, "Settle it", unsentDialog);
   if (state.kit.file) put("warn", "The recovery kit is still on this computer, where it protects nothing.", "What to do", "#admins");
   else if (!state.kit.admin && state.me.role === "owner") put("note", "No recovery kit was made on this computer. If its key is lost, the network may be too.", "Make one", "#admins");
   const mine = state.proposals.filter((p) => p.can_sign);
@@ -714,6 +716,15 @@ function attention() {
   if (soon.length) put("note", `${plural(soon.length, "invite expires", "invites expire")} within the hour.`, "See invites", "#invites");
   if (!state.sign_in) put("note", "People do not sign in when they add a device, so devices have no owner.", "Set it up", "#settings");
   return list;
+}
+
+function unsentDialog() {
+  const { text, at } = state.unsent;
+  const giveUp = () => sure("Give this change up?", "Give up", "remove", (b) => run(b, "change-retry", { give_up: true }, (v) => v.said),
+    h("p", {}, text + "."), h("p", {}, "A server that has it can still add it. One that is dishonest could keep it and show some devices a different history; devices warn when they notice."));
+  ask("A change is not confirmed", h("p", {}, h("strong", {}, text + ".")),
+    h("p", {}, "You signed it ", ago(at), ", and no server confirmed it. It may still be made, so this computer signs nothing else in its place: a dishonest server that holds two changes for one place could show devices two different histories."),
+    problem(), actions(h("button", { className: "main", onclick: (e) => run(e.currentTarget, "change-retry", {}, (v) => v.said) }, "Send it again"), h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
 }
 
 function timeline(list) {
