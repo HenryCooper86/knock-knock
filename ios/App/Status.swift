@@ -34,7 +34,7 @@ struct Route: Identifiable, Equatable {
     var id: String { name + prefix }
 }
 
-/// What the running device says about itself: the same as 'knock status' on a computer.
+/// What the running device says about itself: the same as 'knk status' on a computer.
 struct Status: Equatable {
     let connected: Bool
     let server: String

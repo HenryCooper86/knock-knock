@@ -20,7 +20,7 @@ import (
 	"time"
 	"unicode"
 
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
 // Soon is the kind of an event that a clock makes, and not a change or

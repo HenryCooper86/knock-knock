@@ -17,8 +17,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/dns"
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/dns"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 )
 
 const (

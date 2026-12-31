@@ -58,7 +58,7 @@ entry is genuine, the device says that it needs an update.
 - **Invite link** contains the invite private key. The device signs its own `device`
   entry with it. The link is a secret; the default is one use within 24 hours.
 - **Join link** is not secret. The device shows an 80-bit fingerprint, and the admin runs
-  `knock approve <fingerprint>`. The fingerprint covers the device's keys and name, so a
+  `knk approve <fingerprint>`. The fingerprint covers the device's keys and name, so a
   server that swaps the request cannot get it approved.
 - **Signing in** can replace comparing the fingerprint; see below.
 
@@ -89,8 +89,8 @@ computer does not go by what a server says became of an entry, only by the log.
 - **Nothing else is signed in its place.** The same change again sends the same entry again. Any other
   change is refused, and the message names the one that is not settled.
 - **It is never sent by itself.** Someone who stopped a removal because it was a mistake must not see it
-  happen a week later. `knock retry` sends it, or the dashboard under Needs attention.
-- **A person can give it up,** with `knock retry --give-up`. An honest server that is too old to read an
+  happen a week later. `knk retry` sends it, or the dashboard under Needs attention.
+- **A person can give it up,** with `knk retry --give-up`. An honest server that is too old to read an
   entry refuses it for good, and a dishonest one looks the same from here. Giving up is the one way to
   sign a second entry, and the command says what that risks.
 - **What a server would refuse is not signed:** the change is tried on a copy of the log first, and the
@@ -104,7 +104,7 @@ if it does not accept that, the list is not kept, and the new server alone has s
 
 ## Dashboard
 
-`knock dashboard` serves a page from the admin's own computer. A page served by the control server
+`knk dashboard` serves a page from the admin's own computer. A page served by the control server
 could be changed to steal the admin key, which would undo the whole design.
 
 - It listens only on `127.0.0.1` and refuses requests addressed to any other name, which stops
@@ -178,7 +178,7 @@ The commands stay, and each dialog shows the one that does the same.
   as `SSH_ASKPASS` does. With no way to open a window the page says so and gives the command.
 - **A key with a passphrase** leaves the page locked until the passphrase is given in such a window.
   One closed window does not bring up another: the page waits for the person to ask again.
-- **Connecting this computer** installs `knock up` as a service (`knock service install`: a launchd
+- **Connecting this computer** installs `knk up` as a service (`knk service install`: a launchd
   daemon on macOS, a systemd unit on Linux) so that it starts with the computer. That takes the
   administrator's password, which the system asks for itself (`osascript … with administrator
   privileges`, or `pkexec`); knock never sees it. Only fixed words reach that command, and the invite
@@ -196,8 +196,8 @@ The canvas draws the network as a network diagram that can be changed: each devi
 with its name under it, each group as a dashed frame around its devices, networks and exits beyond
 the device that leads to them, the server apart in its cloud, and each rule as an arrow from who
 may open something to what they may open. It is for people who have never set up a network, so it
-also works before one exists. `knock canvas` and
-`knock dashboard` start without an admin key then, and the page shows only the canvas.
+also works before one exists. `knk canvas` and
+`knk dashboard` start without an admin key then, and the page shows only the canvas.
 
 - What is drawn and not real yet is a **plan**: a file, `plan.json`, next to the admin key. Nobody
   signs it and no server or device ever sees it. A planned device joins like any other device and a
@@ -294,7 +294,7 @@ shows the admin a verified email address, which is recorded as the device's owne
 The server is not trusted with any of it:
 
 1. The join link names the exact log entry with the provider's address, so the server cannot
-   give a new device another provider. After `knock sign-in set`, make new links. An older link still
+   give a new device another provider. After `knk sign-in set`, make new links. An older link still
    works with the code, but names the old provider, so a hostile server can still send people there;
    the admin's computer accepts only the current one.
 2. The device signs in directly with the provider (authorization code with PKCE). The answer returns
@@ -325,7 +325,7 @@ a public provider anyone can sign in, and only the admin knows who belongs.
 
 A provider that says it knows the `groups` scope is asked for it, and its statement then names the
 groups it has the person in. The admin's computer shows them when the device waits to be let in:
-`knock pending` in a column, the dashboard as chips. They are an offer and nothing more. A device
+`knk pending` in a column, the dashboard as chips. They are an offer and nothing more. A device
 joins the groups in the entry an admin signs, and the provider's list is not in it, so neither the
 provider nor the server can put a device in a group. Names are shown as a group is written here
 (`Night_Shift` as `night-shift`), at most sixteen of them, and a name that cannot be a group is left
@@ -424,7 +424,7 @@ complete copy of the log. Raft, from a library, keeps the copies in agreement an
 - **The number of servers with a vote is kept odd.** With two servers, only the first has a vote and the
   second keeps a copy. Two votes would be worse than one: either failure would stop the network. New
   servers get a vote once they have a complete copy, and a step that would leave no majority is not taken. For
-  the same reason a removed server must run until `knock server list` no longer shows it, unless it is lost.
+  the same reason a removed server must run until `knk server list` no longer shows it, unless it is lost.
 - **An unclear answer is resolved, not repeated.** If a server fails while a change is submitted, the same
   signed entry is sent again. It cannot be added twice, and no second one is signed in its place; see
   "One entry for each position" above.
@@ -526,8 +526,8 @@ A server's relay is the one that always works, and often the slow one: it is TCP
 may be far from both devices. A device of the network that the others can reach, one with a public
 address or a forwarded port, can carry for them instead, over UDP.
 
-    knock relay add box            # an admin signs it
-    sudo knock up --relay          # box agrees
+    knk relay add box            # an admin signs it
+    sudo knk up --relay          # box agrees
 
 Both are needed, as for a device that leads to a network. The signature is an entry in the log
 (`set_relay`), so no server can add a relay, and it takes a manager, or two admins where changes to
@@ -586,7 +586,7 @@ cannot make one device pass for another.
 
 A relay is not a party to any rule. WireGuard knows only the devices that the rules connect this
 one to; a relay, and the devices a relay carries for, are known to `internal/path` alone, which
-keeps an address and a ping for them. `knock status` on a relay says for how many devices it
+keeps an address and a ping for them. `knk status` on a relay says for how many devices it
 carried in the last half minute; on any device it shows a path as `through box` and lists the
 relays it can reach. The dashboard has them under Networks.
 
@@ -622,8 +622,8 @@ Nothing is allowed until a signed policy allows it. A policy is a short text fil
   they are not configured as WireGuard peers and cannot complete a handshake.
 - **Changes apply to open connections.** Devices remember which side opened each connection and
   check every packet against what that side may open now.
-- **Changes are shown first.** `knock policy check` and `apply` list what each device gains and
-  loses. `knock explain laptop nas tcp/22` names the rule that allows something.
+- **Changes are shown first.** `knk policy check` and `apply` list what each device gains and
+  loses. `knk explain laptop nas tcp/22` names the rule that allows something.
 - **A blocked connection says no at once.** A device that may not send a packet of its own answers the
   program that sent it: a TCP reset, so that connecting fails with "connection refused", or for
   anything else the ICMP message a firewall sends ("communication administratively prohibited").
@@ -679,7 +679,7 @@ A policy can say what must stay true:
 - A check that time has broken, for example because a rule ended, is shown as broken. Other changes
   go through as long as they do not break it for one more device. New rules cannot be applied until
   it holds or is deleted.
-- `knock policy template` and the dashboard offer three sets of rules to start from, each with
+- `knk policy template` and the dashboard offer three sets of rules to start from, each with
   checks. Their groups are empty until devices are put in them, so applying one opens nothing.
 
 ### Requirements
@@ -704,8 +704,8 @@ A policy can say what devices must run to open anything:
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
 - A release sets the version of knock when it is built; a build from source says `0.5.0`.
-  `knock status` and `knock doctor` say when a requirement is why a connection stays blocked, and
-  `knock explain` names what the device lacks.
+  `knk status` and `knk doctor` say when a requirement is why a connection stays blocked, and
+  `knk explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a
   change would do, so a new requirement, or a device moved into a group that has one, shows as that
   device's loss before anything is signed. A device that updates between the preview and the
@@ -717,7 +717,7 @@ A policy can say what devices must run to open anything:
 
 ### Guests
 
-`knock share nas tcp/22 --for 7d` makes a link for one device from outside:
+`knk share nas tcp/22 --for 7d` makes a link for one device from outside:
 
 - **A guest is under no rule.** Its signed invite names one device and some services. That is all
   the guest can open, whatever the rules say, and nothing can open anything on the guest. A rule
@@ -745,7 +745,7 @@ The key that created the network is an owner. An owner can add more admin keys, 
 
 - **Devices check roles.** A role is part of a signed entry, and every device checks every entry against
   the signer's role at that point in the log. A server that accepts more from a key gains nothing.
-- **A key is made where it is used.** `knock admin new` makes a key on the new admin's computer and prints
+- **A key is made where it is used.** `knk admin new` makes a key on the new admin's computer and prints
   the public half; an owner adds that. The private half never travels. The owner must be sure whose key
   it is: compare it by voice or in person, because a server or a chat program could swap it.
 - **A removed key never returns,** and neither a device key nor an invite key can become an admin key.
@@ -753,7 +753,7 @@ The key that created the network is an owner. An owner can add more admin keys, 
 - **One owner always remains.** The last owner cannot be removed or demoted.
 - **Only a key from the first entry can change the servers.** Servers check a list of servers before they
   have the log, with nothing but the first entry to go by. If every such key is removed, the list of
-  servers can no longer change. `knock admin remove` warns about this.
+  servers can no longer change. `knk admin remove` warns about this.
 - **Activity names the signer.** Each entry is shown with the name the signing key had at that time.
 - An enroller chooses device names and can remove any device, so it can disturb but not widen access:
   rules name keys and groups, and it cannot change either beyond its own groups.
@@ -769,7 +769,7 @@ An owner can require two admins for chosen kinds of change: `rules`, `groups`, `
   change of that kind however it is signed. Nothing here depends on a server.
 - **Both must hold the right at the end.** The proposer's and the approver's roles are checked when the
   approval is made, not only when the proposal was.
-- **The approver sees the effect now.** `knock sign` and the dashboard show what the change does to the
+- **The approver sees the effect now.** `knk sign` and the dashboard show what the change does to the
   network as it is at that moment, and sign only if nothing changed while the admin was reading.
 - **A proposal lapses after 7 days,** so an old one cannot be approved once everyone forgot its reason.
 - **The rule cannot lock itself.** It can cover a kind only while two admins could sign that kind, and an
@@ -793,10 +793,10 @@ A device can have an expiry time, and a rule can have an end:
   it accepts itself, and both ends check.
 - **An expired device is a stranger, not a removed one.** Nothing opens it and it opens nothing, its peers
   drop it from WireGuard, and routes through it stop. It stays enrolled and keeps following the log, so it
-  learns when an admin renews it with `knock expire <device> <when>`. Its name, address and keys stay
+  learns when an admin renews it with `knk expire <device> <when>`. Its name, address and keys stay
   taken. To cut a device off for good, remove it.
 - **A rule's last day is the day named, in UTC.** An exact time such as `2027-01-10T15:00Z` works too. An
-  ended rule stays in the log; `knock policy show` lists it as a comment so that applying the file again
+  ended rule stays in the log; `knk policy show` lists it as a comment so that applying the file again
   drops it.
 - **An expiry cannot be set in the past.** Otherwise a signed entry could claim that a device was already
   a stranger before anyone decided so.
@@ -842,16 +842,16 @@ like a device's: `allow laptop -> printer: tcp/631`.
   forwarding, and this holds even after a crash. Stopping restores the previous state. The one
   exception is a container or virtual machine engine started in the meantime: forwarding then stays
   on for it, and everything else stays blocked.
-- **Old rules do not return unseen.** Rules that name a removed route stay in the policy. `knock
-  policy show` lists them as comments, and `knock route add` shows what they would allow and asks.
+- **Old rules do not return unseen.** Rules that name a removed route stay in the policy. `knk
+  policy show` lists them as comments, and `knk route add` shows what they would allow and asks.
 - **Hosts see the router's address,** not the device's, so they need no setup. Their own logs cannot
   tell devices apart.
 
 ### Several devices for one network
 
 One device that leads to an office is one device whose restart cuts the office off. A route can name
-up to four, in an order: `knock route add office 192.168.1.0/24 nas bak`, or later
-`knock route through office nas bak`, or "Add a second" on the Networks page.
+up to four, in an order: `knk route add office 192.168.1.0/24 nas bak`, or later
+`knk route through office nas bak`, or "Add a second" on the Networks page.
 
 - **The order is signed, the choice is each device's.** An admin signs which devices lead to the
   network and in which order. Every device that uses it decides by itself which one to send through:
@@ -877,7 +877,7 @@ up to four, in an order: `knock route add office 192.168.1.0/24 nas bak`, or lat
   forwarding on, answers that it does not forward, and is passed over.
 - **The answer is about the device, not about each network.** A router that forwards but has lost
   its own link to the office still says yes, and traffic sent to it is lost until it is stopped or
-  taken out of the order. It does not test what is behind it. `knock status` shows each of them as
+  taken out of the order. It does not test what is behind it. `knk status` shows each of them as
   in use, ready, "it was stopped", "it is on, but not forwarding" or "it does not answer".
 - **Back when it has stayed.** Traffic returns to an earlier device in the order once it has answered
   for ten seconds without a gap, so one that comes and goes does not take traffic with it each time.
@@ -905,7 +905,7 @@ WireGuard has a session with it, which takes minutes to show that it is gone. On
 nothing at all does not count as there. An exit keeps one device: which exit a device uses is for
 whoever runs it to say.
 
-A device leaves a route unused, and `knock status` says why, if it is on that network itself, if
+A device leaves a route unused, and `knk status` says why, if it is on that network itself, if
 another route to the same network exists, or if the route contains the control server or the DNS
 server needed to find it. It checks again every 30 seconds and when the network changes. It also never
 sends the tunnel to a peer address that a route leads into the tunnel.
@@ -933,7 +933,7 @@ home.
   one exception, in both directions.
 - **Asking for an exit that cannot be used cuts the internet off.** If the exit is missing, expired or
   no rule allows it, the device's internet traffic is dropped instead of going out directly, and
-  `knock status` says why. The same holds while the exit is unreachable. The device's own network
+  `knk status` says why. The same holds while the exit is unreachable. The device's own network
   stays reachable.
 - **The tunnel stays outside.** This program's own packets carry a mark and skip the exit's routing
   table, so WireGuard, the control connection and the relay keep using the device's own network. With a
@@ -941,7 +941,7 @@ home.
   which needs iptables.
 - **IPv6 is refused** while an exit is in use, because the overlay carries IPv4 only and IPv6 would go
   around it.
-- **Stopping restores everything.** After `knock` stops, traffic goes out directly again: there is no
+- **Stopping restores everything.** After knock stops, traffic goes out directly again: there is no
   block that outlasts the program. After a crash, the routing rules stay until the next start, with
   nothing behind them, so traffic also goes out directly.
 - Hosts on the internet see the exit's address. The exit sees where its users connect, as any internet
@@ -956,16 +956,16 @@ An admin can sign which DNS servers answer for a domain. Devices then ask those 
 under it, and their usual servers about everything else. Because the list is in the log, a server
 cannot point a device at a resolver of its own.
 
-    knock dns set corp.example 192.168.1.53     # split DNS: only names under corp.example
-    knock dns set . 9.9.9.9                     # every other name, only on devices that use an exit
+    knk dns set corp.example 192.168.1.53     # split DNS: only names under corp.example
+    knk dns set . 9.9.9.9                     # every other name, only on devices that use an exit
 
 - **The entry for every other name is for devices that use an exit.** Without it, such a device keeps
-  asking its usual DNS server, which is often on the local network and sees every name; `knock status`
+  asking its usual DNS server, which is often on the local network and sees every name; `knk status`
   warns about this. Other devices never take it, so signing it cannot break their names.
 - **The filter still decides.** Questions travel like any other traffic. A server that is a device, or
   behind one, needs a rule for `udp/53` and `tcp/53`; one on the internet is reached through the exit
   on devices that use one.
-- **On Linux each device answers its own questions.** `knock up` listens on the device's own overlay
+- **On Linux each device answers its own questions.** `knk up` listens on the device's own overlay
   address, port 53, and passes each question to the servers for its domain. It answers only the device
   itself, so another device cannot use it to reach what it may not. `/etc/resolv.conf` points there;
   the servers it listed stay in the file as comments, so it can be put back by hand.
@@ -976,21 +976,21 @@ cannot point a device at a resolver of its own.
 - `--no-dns` makes a device ignore all of this.
 
 This gives up some of what the hosts file promises under Names: after a crash, a Linux device that used
-signed DNS servers cannot resolve names until `knock up` runs again or the lines are removed. Networks
+signed DNS servers cannot resolve names until `knk up` runs again or the lines are removed. Networks
 with no `dns` entry are not affected, and device names stay in the hosts file either way.
 
 Limits: devices that use systemd-resolved do not apply signed DNS servers yet and say so in
-`knock status`. A program that rewrites `/etc/resolv.conf`, such as NetworkManager, is corrected within
+`knk status`. A program that rewrites `/etc/resolv.conf`, such as NetworkManager, is corrected within
 30 seconds, and questions asked in between go to the servers it wrote. Servers are IPv4 addresses. There
 are no custom records.
 
 ## Losing the admin computer
 
-- **Recovery kit.** `knock create` names a second owner key in the network's first entry and writes
-  it to a text file with the steps to use it. `knock recover -` on another computer takes over with
-  that key, and `knock admin remove` then takes the lost key away: from that entry on no device
+- **Recovery kit.** `knk create` names a second owner key in the network's first entry and writes
+  it to a text file with the steps to use it. `knk recover -` on another computer takes over with
+  that key, and `knk admin remove` then takes the lost key away: from that entry on no device
   accepts what it signs. What it signed before stays, so the kit tells its reader to look at the
-  latest changes. `knock recovery-kit` makes another one later; that key is an owner but, not being
+  latest changes. `knk recovery-kit` makes another one later; that key is an owner but, not being
   from the first entry, cannot change the servers.
 - A kit knows the servers of the day it was made, and any one of them will do. After replacing
   servers, make a new kit.
@@ -999,7 +999,7 @@ are no custom records.
   the network trusts, and its key never reaches the browser.
 - A second owner key counts as a second admin. Someone who holds both the admin key and the kit
   can satisfy the two-person rule alone.
-- **Passphrase.** `knock admin lock` seals the admin key file with a passphrase (Argon2id, then
+- **Passphrase.** `knk admin lock` seals the admin key file with a passphrase (Argon2id, then
   XChaCha20-Poly1305, bound to the network), so that a copy of the file or a backup is not a copy
   of the key. Commands ask for it; the dashboard asks once when it starts and keeps the key in
   memory. It does not protect against a program running as the admin while the key is unlocked.
@@ -1007,12 +1007,12 @@ are no custom records.
 
 ## Events to a log system
 
-`knock logs add` makes a device send what happens to Datadog, Elasticsearch, Wazuh, any syslog
+`knk logs add` makes a device send what happens to Datadog, Elasticsearch, Wazuh, any syslog
 collector, any HTTP endpoint or a file. The Dashboard does the same under This computer.
 
 **A device sends, not the server.** A server that reported its own events could leave one out or
 make one up, and nothing in the design trusts it to do neither. So the sender is a device that
-runs `knock up`, with no admin key. Pick one that is always on.
+runs `knk up`, with no admin key. Pick one that is always on.
 
 It sends four kinds of event, and each destination chooses among them:
 
@@ -1049,7 +1049,7 @@ others may see a repeat after a crash. Syslog never answers: over TCP and TLS a 
 is refused or dropped counts as a failure, over UDP only a closed port on a computer that is up
 does, and anything else counts as sent. The other kinds wait in memory, up to 2000 per
 destination, while a destination does not answer, and are lost on a restart. Failures are
-retried with growing pauses of up to five minutes and shown in `knock status`, `knock logs` and
+retried with growing pauses of up to five minutes and shown in `knk status`, `knk logs` and
 the dashboard. An event that a destination refuses for good (a 400, or a document that
 Elasticsearch will not index) is found by sending one at a time, left out and counted, so that
 it does not hold up the ones after it; after three in a row nothing more is skipped, because
@@ -1091,7 +1091,7 @@ not send "a device waits to be let in"; a device does not know.
 ## Workflows
 
 A workflow says: when this happens, and only if, do these. It is built in the dashboard under
-Workflows by dragging blocks into three places, When, Only if and Then; `knock workflows` does
+Workflows by dragging blocks into three places, When, Only if and Then; `knk workflows` does
 the same from a file.
 
 **A workflow cannot change the network.** It can do two things. It can tell: send a message to
@@ -1104,7 +1104,7 @@ network holds with workflows as it did without. Under the two-person rule a prep
 one admin signs still waits for a second.
 
 **A device runs them, not the server.** Like log destinations, workflows belong to a device that
-runs `knock up`. They act on the same events: changes after this device verified them, what its
+runs `knk up`. They act on the same events: changes after this device verified them, what its
 own filter refused, alarms, and devices coming and going, plus one a clock makes ("a device
 expires within N days"). A server that was taken over cannot start a workflow, stop one, alter a
 message or learn where messages go. It can withhold a change from the device, which delays the
@@ -1192,8 +1192,8 @@ and the admin commands, sends events to a log system, and can start with the com
 a router or an exit and does not use an exit.
 
 - **The adapter** is Wintun, the driver the WireGuard project publishes. Its file is built into
-  `knock.exe`, unchanged, for both kinds of processor, and a test compares it with the published
-  checksum. Wintun is loaded from the folder of the program and from nowhere else, so `knock up`
+  `knk.exe`, unchanged, for both kinds of processor, and a test compares it with the published
+  checksum. Wintun is loaded from the folder of the program and from nowhere else, so `knk up`
   writes the file there first. Addresses and routes are set through the IP helper API.
 - **DNS** for a domain is one rule of Windows' name resolution policy per domain, marked as
   knock's own and taken back when knock stops. A domain that already has a rule from something
@@ -1202,9 +1202,9 @@ a router or an exit and does not use an exit.
 - **The firewall.** Windows counts the adapter as a public network and would drop what other
   devices send. knock has already refused, before Windows sees a packet, everything the signed
   rules do not allow, so one firewall rule lets in what arrives on the knock adapter and nothing
-  else. A second rule lets UDP reach knock.exe on the other adapters, which is how another
+  else. A second rule lets UDP reach the program on the other adapters, which is how another
   device's first packet arrives; WireGuard answers nothing to a sender it does not know. Both
-  are removed when knock stops, and by `knock service remove`.
+  are removed when knock stops, and by `knk service remove`.
 - **Who may read what.** Windows has no file modes: a new folder takes the permissions of the
   folder around it, and the one for program data lets every user read. The folder with a
   device's keys (`C:\ProgramData\knock-knock`) therefore gets permissions of its own, for the
@@ -1215,7 +1215,7 @@ a router or an exit and does not use an exit.
   so the status socket sits in a folder of its own that lets in, besides the administrators,
   the user who enrolled the device. That user can read and write the socket, and cannot replace it.
 - **The administrator.** There is no `sudo`. The dashboard asks Windows for an administrator
-  (the UAC window), which starts `knock.exe` again with those rights. Windows passes nothing of
+  (the UAC window), which starts `knk.exe` again with those rights. Windows passes nothing of
   what such a program prints back to the one that started it, so the reason for a failure
   comes back in a file in a folder that the dashboard made for it. The UAC window names the
   program and has no place to say why it asks.
@@ -1228,10 +1228,10 @@ a router or an exit and does not use an exit.
 Known limits on Windows: a knock that is stopped the hard way (its process killed, or the
 computer switched off) leaves its DNS and firewall rules until it next starts or the service is
 removed; and a dashboard that was itself started as administrator cannot hand over a key for a
-log system, as on the other systems when it runs as root (`knock logs add` in that terminal
+log system, as on the other systems when it runs as root (`knk logs add` in that terminal
 does).
 
-Not done on Windows: the knock.exe file is not signed by a publisher, so Windows warns when a
+Not done on Windows: the knk.exe file is not signed by a publisher, so Windows warns when a
 downloaded copy is first run; there is no installer and no tray icon; and nothing here has
 been tried on a real PC with a person at it yet, only on GitHub's Windows machines.
 
@@ -1263,7 +1263,7 @@ iPhone comes after.
 - **Keys** are in the app's private storage, which other apps cannot read, and are excluded from
   backups and from the move to a new phone. They are not held in the phone's hardware keystore yet.
 - **Joining** takes a link: scanned as a QR code, tapped anywhere on the phone, or pasted. The
-  dashboard draws the code wherever it shows a link, and `knock invite --qr` and `knock link --qr`
+  dashboard draws the code wherever it shows a link, and `knk invite --qr` and `knk link --qr`
   draw it in a terminal; the squares are made on the admin's computer by knock itself. The app reads
   the camera's pictures on the phone and keeps none, and it asks for the camera only when Scan a code
   is chosen. The app shows where the link leads before it is used. Without an invite the phone shows its code and waits for an admin. Where the
@@ -1277,7 +1277,7 @@ reach each other, and the name is answered in the tunnel), and the app in an And
 against a server and a Linux device in containers: joining by invite and by approval, traffic both
 ways over a direct path, names, a rule change taking effect, leaving, and removal by an admin.
 Scanning was tested there too, with the emulator's camera looking at a code on a wall of its
-made-up room: once a code from `knock invite --qr`, once a screenshot of the code in the dashboard.
+made-up room: once a code from `knk invite --qr`, once a screenshot of the code in the dashboard.
 Not tested: any real phone or its camera, mobile data, moving between networks, "Always-on VPN",
 battery use. Not built yet: a notification.
 
@@ -1328,11 +1328,11 @@ asks for, a widget or a shortcut to connect, "Connect On Demand".
 
 ## Local security
 
-`knock up` runs as root. Its Unix socket checks the caller's UID through kernel peer
+`knk up` runs as root. Its Unix socket checks the caller's UID through kernel peer
 credentials, accepts only root and the user who enrolled the device, and only returns status.
 It reads no input, so local users cannot re-enroll or reconfigure the device through it.
 
-**Who an address is.** `knock whois <address or name>` answers from that status: the device, who
+**Who an address is.** `knk whois <address or name>` answers from that status: the device, who
 signed in on it, its groups, its key, when it expires, and what it may open here. An address in a
 network behind a device is named as that, since machines there have no keys. A program that lets
 people in by their knock address can ask (`--json`; the command fails for an address nobody has).
@@ -1343,7 +1343,7 @@ WireGuard ties each address to its device's key and the filter drops a packet un
 this computer a packet that says it is from a knock address. knock is not fooled, since it sees
 only the tunnel, but a program that listens on every address and goes by the sender's is. It
 should listen on the device's knock address only. On Linux the system can also refuse such
-packets (a strict reverse path filter); many systems come with a loose one, and `knock doctor`
+packets (a strict reverse path filter); many systems come with a loose one, and `knk doctor`
 says so, names the interfaces and gives the command. knock does not change that setting or drop
 those packets itself yet.
 

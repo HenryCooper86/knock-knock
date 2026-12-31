@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // A device that an admin made a relay carries packets between two devices

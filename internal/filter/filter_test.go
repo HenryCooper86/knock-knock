@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/policy"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 var (

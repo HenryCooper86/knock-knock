@@ -11,9 +11,9 @@ import (
 	"net/netip"
 	"time"
 
-	"knock-knock/internal/relay"
-	"knock-knock/internal/stun"
-	"knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/relay"
+	"github.com/HenryCooper86/knock-knock/internal/stun"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
 )
 
 type relayConn struct {

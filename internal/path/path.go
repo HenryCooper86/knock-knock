@@ -21,9 +21,9 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"knock-knock/internal/relay"
-	"knock-knock/internal/stun"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/relay"
+	"github.com/HenryCooper86/knock-knock/internal/stun"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const (

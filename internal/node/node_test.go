@@ -21,13 +21,13 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/filter"
-	"knock-knock/internal/link"
-	"knock-knock/internal/policy"
-	"knock-knock/internal/server"
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/link"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/server"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // network is a real server behind a front end that tests can make hostile.

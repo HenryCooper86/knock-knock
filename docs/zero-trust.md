@@ -67,7 +67,7 @@ Zero trust is a large idea, and no product covers all of it. These parts are mis
 ## Set up a zero trust network
 
 Each step has the command; the dashboard and the canvas do the same with buttons.
-`knock canvas` lets you draw all of it before anything exists.
+`knk canvas` lets you draw all of it before anything exists.
 
 1. **Start with nothing open.** This is how every network starts. Do not write
    `allow * -> *: any` to get going; allow single connections instead.
@@ -75,22 +75,22 @@ Each step has the command; the dashboard and the canvas do the same with buttons
 2. **Know every device, and whose it is.** Let people sign in when they add a device, and approve
    each one yourself. A name proves nothing; the code on the device's own screen does.
 
-       knock sign-in set https://accounts.google.com CLIENT_ID --client-secret SECRET
-       knock link            # the command to run on a new device
-       knock approve         # or the dashboard
+       knk sign-in set https://accounts.google.com CLIENT_ID --client-secret SECRET
+       knk link            # the command to run on a new device
+       knk approve         # or the dashboard
 
 3. **Sort devices into groups by what they need,** not by where they are.
 
-       knock group nas servers
-       knock group kim-laptop staff
+       knk group nas servers
+       knk group kim-laptop staff
 
 4. **Allow one thing at a time:** one service, in one direction.
 
        allow @staff -> @servers: tcp/443
        allow workstation -> nas: tcp/22
 
-   `knock policy apply access.txt` shows who gains and who loses what before it signs, and
-   `knock explain laptop nas tcp/22` names the rule behind any answer.
+   `knk policy apply access.txt` shows who gains and who loses what before it signs, and
+   `knk explain laptop nas tcp/22` names the rule behind any answer.
 
 5. **Write down what must never happen.** No later change that breaks a check can be signed.
 
@@ -103,27 +103,27 @@ Each step has the command; the dashboard and the canvas do the same with buttons
 7. **Give access that ends by itself** to guests, contractors and anything temporary.
 
        allow kim-laptop -> db: tcp/5432 until 2027-01-10
-       knock invite --devices-expire 30d
-       knock share nas tcp/22 --for 7d
+       knk invite --devices-expire 30d
+       knk share nas tcp/22 --for 7d
 
 8. **Protect the admin keys.** Put yours behind a passphrase, add a second owner, ask for two
    signatures on what matters, and keep the recovery kit offline.
 
-       knock admin lock
-       knock two-person rules,admins
+       knk admin lock
+       knk two-person rules,admins
 
 9. **Keep watch.** Send what happens to your log system from a device that is always on, and look
    at Rewind when you need to know who could open what on a given day.
 
-       sudo knock logs add elastic --url https://es.example:9200
+       sudo knk logs add elastic --url https://es.example:9200
 
    And let it tell you. Under Workflows in the dashboard, build "when a device knocks where it
    may not, tell the team chat and prepare its quarantine". A workflow never changes the network:
    it prepares, and an admin signs. That keeps the first rule of zero trust for automation too:
    nothing acts on trust, not even your own scripts.
 
-10. **Remove what is no longer needed.** `knock revoke <name>` removes a device for good, and
+10. **Remove what is no longer needed.** `knk revoke <name>` removes a device for good, and
     removing a person in the dashboard removes every device they signed in with.
 
-When two devices do not talk and you expected them to, `knock doctor <name>` says which of these
+When two devices do not talk and you expected them to, `knk doctor <name>` says which of these
 is the reason.

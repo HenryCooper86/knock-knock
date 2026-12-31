@@ -14,7 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 const keepalive = 25

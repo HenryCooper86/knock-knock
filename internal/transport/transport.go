@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // TLS application protocols that share the server's port with HTTP.

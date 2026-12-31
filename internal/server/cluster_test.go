@@ -17,10 +17,10 @@ import (
 	"github.com/hashicorp/raft"
 	bolt "go.etcd.io/bbolt"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/relay"
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/relay"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 type testNode struct {
@@ -136,7 +136,7 @@ func (c *cluster) servers(ns ...*testNode) {
 	c.put(func(l *trust.Log) (trust.Signed, error) { return l.SignServers(c.admin, list) })
 }
 
-// enlist adds one server as 'knock server add' does.
+// enlist adds one server as 'knk server add' does.
 func (c *cluster) enlist(n *testNode) {
 	c.Helper()
 	list := c.log.Servers()

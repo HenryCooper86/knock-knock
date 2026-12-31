@@ -31,7 +31,7 @@ layout() (
   start() { docker run -d --cap-add NET_ADMIN --device /dev/net/tun --sysctl net.ipv4.ip_forward=1 \
       -v "$tmp/bin:/k:ro" -e PATH=/k:/usr/sbin:/usr/bin:/sbin:/bin --name "$id-$1" --network "$id-$2" $image "${@:3}" >/dev/null; }
   ip_on() { docker inspect -f "{{(index .NetworkSettings.Networks \"$id-$2\").IPAddress}}" "$id-$1"; }
-  path() { ex $1 knock status --json | tr -d ' \n' | grep -o '"path":"[a-z]*"' | cut -d'"' -f4; }
+  path() { ex $1 knk status --json | tr -d ' \n' | grep -o '"path":"[a-z]*"' | cut -d'"' -f4; }
   path_is() { [ "$(path $1)" = "$2" ]; }
   # router <name> <lan> <device>: puts the device behind a NAT.
   router() {
@@ -47,7 +47,7 @@ layout() (
     start $3 $2 sleep 600
     ex $3 ip route replace default via "$(ip_on $1 $2)"
   }
-  trap 'c=$?; [ $c -eq 0 ] || for d in a b; do echo "--- $d"; ex $d knock status || true; ex $d tail -15 /tmp/up.log || true; done' EXIT
+  trap 'c=$?; [ $c -eq 0 ] || for d in a b; do echo "--- $d"; ex $d knk status || true; ex $d tail -15 /tmp/up.log || true; done' EXIT
 
   docker network create "$id-wan" >/dev/null
   # Internal networks keep the Docker host from routing around the NAT.
@@ -62,11 +62,11 @@ layout() (
     [ $kind = public ] || { echo "FAILED: test networks are not isolated"; exit 1; }
   fi
   wait_for "server" ex srv grep -q knock:// /tmp/log
-  ex srv grep -o 'knock://.*' /tmp/log | docker exec -i $id-a knock create - >/dev/null
-  echo 'allow * -> *: any' | docker exec -i $id-a knock policy apply - --yes >/dev/null
+  ex srv grep -o 'knock://.*' /tmp/log | docker exec -i $id-a knk create - >/dev/null
+  echo 'allow * -> *: any' | docker exec -i $id-a knk policy apply - --yes >/dev/null
   for d in a b; do
-    ex a knock invite 2>/dev/null | docker exec -i $id-$d knock join - --name $d >/dev/null
-    docker exec -d $id-$d sh -c 'exec knock up >/tmp/up.log 2>&1'
+    ex a knk invite 2>/dev/null | docker exec -i $id-$d knk join - --name $d >/dev/null
+    docker exec -d $id-$d sh -c 'exec knk up >/tmp/up.log 2>&1'
   done
   wait_for "first ping" ex a ping -c1 -W1 100.80.0.2
   echo "connected, path: $(path a)"
@@ -96,7 +96,7 @@ layout() (
     ex ra iptables -D FORWARD -p udp -j DROP
     wait_for "return to direct" path_is a direct
   fi
-  ex a knock status | tail -1
+  ex a knk status | tail -1
   echo PASSED
 )
 

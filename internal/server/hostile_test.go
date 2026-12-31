@@ -16,8 +16,8 @@ import (
 	"github.com/hashicorp/raft"
 	bolt "go.etcd.io/bbolt"
 
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // hostile speaks Raft with the key of a server that turned against the others.
@@ -256,7 +256,7 @@ func TestRemovedServerLosesItsInfluence(t *testing.T) {
 	}
 }
 
-// A list that an interrupted 'knock server add' left with a new server must
+// A list that an interrupted 'knk server add' left with a new server must
 // give way to the one that got into the log.
 func TestAbandonedListGivesWay(t *testing.T) {
 	c := newCluster(t, 3, nil)

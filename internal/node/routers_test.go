@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/path"
-	"knock-knock/internal/stream"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/path"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 func TestChoose(t *testing.T) {

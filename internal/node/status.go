@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 	"io"
-	"knock-knock/internal/trust"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -14,13 +14,13 @@ import (
 	"slices"
 	"time"
 
-	"knock-knock/internal/filter"
-	"knock-knock/internal/flow"
-	"knock-knock/internal/policy"
-	"knock-knock/internal/stream"
+	"github.com/HenryCooper86/knock-knock/internal/filter"
+	"github.com/HenryCooper86/knock-knock/internal/flow"
+	"github.com/HenryCooper86/knock-knock/internal/policy"
+	"github.com/HenryCooper86/knock-knock/internal/stream"
 )
 
-// Status is what `knock status` shows.
+// Status is what `knk status` shows.
 type Status struct {
 	Network string     `json:"network"`
 	Name    string     `json:"name"`

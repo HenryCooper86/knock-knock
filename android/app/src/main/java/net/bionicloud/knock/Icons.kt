@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 // Icons from Lucide, https://lucide.dev, under the ISC license: see
-// cmd/knock/web/lucide-license.txt in this repository. Each is drawn with a
-// round line on a 24 by 24 grid. This file is made from cmd/knock/web/icons.js;
+// cmd/knk/web/lucide-license.txt in this repository. Each is drawn with a
+// round line on a 24 by 24 grid. This file is made from cmd/knk/web/icons.js;
 // the name each icon has at Lucide is the name of its vector.
 
 /** A piece of an icon: a line (S) or a filled shape (F). */

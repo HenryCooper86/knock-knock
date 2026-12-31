@@ -10,7 +10,7 @@ id=knock-route-$$
 bin=$(mktemp -d)
 cleanup() {
   code=$?
-  if [ $code -ne 0 ]; then for c in a r c; do echo "--- $c"; docker exec $id-$c knock status 2>&1 || true; docker exec $id-$c tail -8 /tmp/up.log 2>/dev/null || true; done; fi
+  if [ $code -ne 0 ]; then for c in a r c; do echo "--- $c"; docker exec $id-$c knk status 2>&1 || true; docker exec $id-$c tail -8 /tmp/up.log 2>/dev/null || true; done; fi
   docker rm -f $id-srv $id-a $id-r $id-h $id-c >/dev/null 2>&1 || true
   docker network rm $id $id-lan >/dev/null 2>&1 || true
   rm -rf "$bin"
@@ -38,9 +38,9 @@ in_() { local c=$1; shift; docker exec "$id-$c" "$@"; }
 sh_() { docker exec "$id-$1" sh -c "$2"; }
 fail() { echo "FAILED: $*"; exit 1; }
 wait_for() { local what=$1; shift; for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; fail "$what"; }
-up() { docker exec -d $id-$1 sh -c "exec knock up ${2:-} >>/tmp/up.log 2>&1"; wait_for "$1 to connect" sh -c "docker exec $id-$1 knock status | grep -q 'Server: connected'"; }
-stop() { in_ $1 pkill ${2:-} -x knock; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knock"; }
-apply() { printf "$1\n" | docker exec -i $id-a knock policy apply - --yes; }
+up() { docker exec -d $id-$1 sh -c "exec knk up ${2:-} >>/tmp/up.log 2>&1"; wait_for "$1 to connect" sh -c "docker exec $id-$1 knk status | grep -q 'Server: connected'"; }
+stop() { in_ $1 pkill ${2:-} -x knk; wait_for "$1 to stop" sh -c "! docker exec $id-$1 pgrep -x knk"; }
+apply() { printf "$1\n" | docker exec -i $id-a knk policy apply - --yes; }
 tcp() { sh_ $1 "nc -w 1 $2 $3 </dev/null" 2>/dev/null | grep hello >/dev/null; }
 clean() { ! in_ r iptables-save | grep KNOCK && in_ r iptables -S FORWARD | grep -x -- "-P FORWARD ACCEPT" >/dev/null && [ "$(in_ r cat /proc/sys/net/ipv4/ip_forward)" = 0 ]; }
 lan_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$id-lan\").IPAddress}}" $id-$1; }
@@ -51,10 +51,10 @@ S=$(ip_of srv)
 lan_out() { in_ h ping -c1 -W1 $S >/dev/null; } # only possible through r
 
 wait_for "server" sh -c "docker logs $id-srv 2>&1 | grep -q knock://"
-docker logs $id-srv 2>&1 | grep -o 'knock://[^ ]*' | docker exec -i $id-a knock create - >/dev/null
+docker logs $id-srv 2>&1 | grep -o 'knock://[^ ]*' | docker exec -i $id-a knk create - >/dev/null
 sh_ a 'cp /etc/hosts /tmp/hosts'
 for d in a r c; do
-  in_ a knock invite 2>/dev/null | docker exec -i $id-$d knock join - --name $d >/dev/null
+  in_ a knk invite 2>/dev/null | docker exec -i $id-$d knk join - --name $d >/dev/null
 done
 for d in a h; do for p in 8080 9090; do docker exec -d $id-$d sh -c "while :; do echo hello | nc -l -p $p; done"; done; done
 # The Docker host would otherwise carry packets between the two networks.
@@ -63,8 +63,8 @@ sleep 0.3
 tcp a $H 8080 && fail "test networks are not isolated"
 tcp c $H 8080 || fail "the LAN host does not answer"
 up a & up r & up c & wait
-in_ a knock route add web $H r
-in_ a knock route add office $subnet r | grep stands
+in_ a knk route add web $H r
+in_ a knk route add office $subnet r | grep stands
 
 echo "== rules for every device do not include networks behind them"
 apply 'allow * -> *: any' | tail -1
@@ -75,7 +75,7 @@ tcp a $H 8080 && fail "* includes a route"
 echo "== a device does not forward unless started with --router"
 apply 'allow a -> web: tcp/8080\nallow c -> office: any\nallow a -> r: icmp'
 wait_for "the route" sh -c "docker exec $id-a ip route | grep -q '$H dev knock0'"
-wait_for "the hint" sh -c "docker exec $id-r knock status | grep -- --router"
+wait_for "the hint" sh -c "docker exec $id-r knk status | grep -- --router"
 tcp a $H 8080 && fail "forwards without --router"
 clean || fail "changed the router's system"
 stop r; up r --router
@@ -85,10 +85,10 @@ wait_for "a to reach web by name" tcp a web 8080
 tcp a web.home.internal 8080 || fail "full name"
 tcp a $H 9090 && fail "a port without a rule"
 in_ a ping -c1 -W1 $H >/dev/null && fail "ping without a rule"
-in_ a knock explain a web tcp/8080
-in_ a knock status | grep -A2 "Networks behind"
-in_ r knock status | grep "forwarding"
-in_ a knock status | grep "a -> web.*9090"
+in_ a knk explain a web tcp/8080
+in_ a knk status | grep -A2 "Networks behind"
+in_ r knk status | grep "forwarding"
+in_ a knk status | grep "a -> web.*9090"
 
 echo "== the LAN cannot reach devices, or use the router for anything else"
 in_ h ip route add 100.80.0.0/16 via "$(lan_ip r)"
@@ -99,7 +99,7 @@ in_ h ping -c1 -W1 100.80.0.1 >/dev/null && fail "a LAN host pinged a device"
 lan_out && fail "the router forwards for the LAN"
 
 echo "== a device on the LAN itself keeps using it directly"
-in_ c knock status | grep "own network"
+in_ c knk status | grep "own network"
 sh_ c "ip route | grep -q '$subnet dev knock0'" && fail "the route replaced the local network"
 tcp c $H 9090 || fail "c lost its own network"
 
@@ -142,25 +142,25 @@ echo "== a failed firewall update is reported and repaired"
 up r --router
 wait_for "a to reach web again" tcp a web 8080
 sh_ r 'mv $(command -v iptables-restore) /tmp/restore-moved'
-in_ a knock route add lab 198.51.100.0/24 r >/dev/null
-wait_for "the problem to show" sh -c "docker exec $id-r knock status | grep 'lab.*iptables-restore'"
+in_ a knk route add lab 198.51.100.0/24 r >/dev/null
+wait_for "the problem to show" sh -c "docker exec $id-r knk status | grep 'lab.*iptables-restore'"
 sh_ r 'mv /tmp/restore-moved /usr/sbin/iptables-restore'
-in_ a knock group a ops >/dev/null # any change makes the router try again
+in_ a knk group a ops >/dev/null # any change makes the router try again
 wait_for "the repair" sh -c "docker exec $id-r iptables -S KNOCK-FORWARD | grep -q 198.51.100.0/24"
 
 echo "== a route that something else owns is left alone"
 gw=$(ip_of srv)
 stop a; in_ a ip route add $H via $gw metric 100; up a
-wait_for "the explanation" sh -c "docker exec $id-a knock status | grep 'web.*another route'"
+wait_for "the explanation" sh -c "docker exec $id-a knk status | grep 'web.*another route'"
 sh_ a "ip route | grep '$H dev knock0'" && fail "took over an existing route"
-in_ a ip route del $H; in_ a knock group a none >/dev/null
+in_ a ip route del $H; in_ a knk group a none >/dev/null
 wait_for "the route once it is free" sh -c "docker exec $id-a ip route | grep -q '$H dev knock0'"
 
 echo "== withdrawing and stopping undo everything"
 apply 'allow a -> r: icmp' | tail -1
 wait_for "the route to go" sh -c "! docker exec $id-a ip route | grep -q '$H'"
 sh_ a 'grep -q web /etc/hosts' && fail "the name stayed"
-in_ a knock route remove web
+in_ a knk route remove web
 stop r; stop a
 clean || fail "the router was not restored"
 # Prove that the checks above could have failed.

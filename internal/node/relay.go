@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // A device that an admin made a relay carries packets between two devices
@@ -34,7 +34,7 @@ func (a *Agent) carry(self trust.Device) {
 			slog.Info("this device no longer carries packets for others")
 		}
 	} else if signed && !a.opt.Relay && !a.askedToCarry {
-		slog.Warn("an admin made this device a relay, and it was not started to be one; start it with 'knock up --relay' to carry for others")
+		slog.Warn("an admin made this device a relay, and it was not started to be one; start it with 'knk up --relay' to carry for others")
 	}
 	a.carrying, a.askedToCarry = carrying, signed
 	a.bind.Relaying(carrying)

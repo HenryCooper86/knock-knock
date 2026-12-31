@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/oidc"
-	"knock-knock/internal/oidc/oidctest"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/oidc"
+	"github.com/HenryCooper86/knock-knock/internal/oidc/oidctest"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 var netipPrefix = netip.MustParsePrefix("100.80.0.0/16")

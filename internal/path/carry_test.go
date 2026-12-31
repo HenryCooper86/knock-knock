@@ -14,7 +14,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/conn"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // member is a device in a test: a bind on this computer, with everything

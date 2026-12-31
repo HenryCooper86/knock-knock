@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // A hostile member points every candidate at a victim and calls constantly.

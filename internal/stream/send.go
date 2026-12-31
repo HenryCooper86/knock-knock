@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"knock-knock/internal/version"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // A request carries a key, so it is never sent on to another address than

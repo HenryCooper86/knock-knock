@@ -73,7 +73,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider, MobileHostProtocol {
         }
     }
 
-    /// The app asks how the device is doing. The answer is what 'knock
+    /// The app asks how the device is doing. The answer is what 'knk
     /// status --json' prints on a computer.
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)? = nil) {
         guard String(data: messageData, encoding: .utf8) == "status" else {

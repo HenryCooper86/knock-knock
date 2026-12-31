@@ -48,4 +48,4 @@ func resolvers() []netip.Addr {
 }
 
 // startWith is how a person starts knock on this system.
-const startWith = "'sudo knock up'"
+const startWith = "'sudo knk up'"

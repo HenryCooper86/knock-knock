@@ -11,8 +11,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
-	"knock-knock/internal/dns"
-	"knock-knock/internal/netif"
+	"github.com/HenryCooper86/knock-knock/internal/dns"
+	"github.com/HenryCooper86/knock-knock/internal/netif"
 )
 
 // Config is everything the app needs to build the tunnel.

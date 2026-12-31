@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 func one(addr string) []trust.Server { return []trust.Server{{Addr: addr, Key: trust.Key{1}}} }

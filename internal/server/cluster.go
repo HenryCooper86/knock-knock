@@ -25,10 +25,10 @@ import (
 	"github.com/hashicorp/raft"
 	bolt "go.etcd.io/bbolt"
 
-	"knock-knock/internal/api"
-	"knock-knock/internal/relay"
-	"knock-knock/internal/transport"
-	"knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/api"
+	"github.com/HenryCooper86/knock-knock/internal/relay"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
+	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
 // Several servers can hold the same log. Raft chooses one of them, which is
@@ -115,7 +115,7 @@ func (s *Server) useRoster(seq uint64, list []trust.Server, e trust.Signed) erro
 	was := s.listed()
 	s.roster, s.rosterSeq, s.rosterEntry = list, seq, e
 	if was && !s.listed() {
-		slog.Warn("an admin removed this server from the network; when 'knock server list' no longer shows it, you can stop it and delete its data")
+		slog.Warn("an admin removed this server from the network; when 'knk server list' no longer shows it, you can stop it and delete its data")
 	}
 	return s.putMeta(keyServers, e)
 }
