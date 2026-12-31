@@ -109,22 +109,17 @@ func (s *session) makeKit(ctx context.Context) (path string, err error) {
 		return "", err
 	}
 	a := trust.Admin{Key: trust.PublicKey(key), Name: name, Role: trust.Owner}
-	signed := false
-	err = s.submit(ctx, func(l *trust.Log) (trust.Signed, error) {
-		e, err := l.SignSetAdmin(s.key, a)
-		signed = signed || err == nil
-		return e, err
-	})
+	err = s.submit(ctx, func(l *trust.Log) (trust.Signed, error) { return l.SignSetAdmin(s.key, a) })
 	var wait *waiting
 	switch {
-	case err != nil && !signed:
+	case err != nil && !errors.As(err, &wait) && !errors.As(err, new(*held)):
 		// Nothing left this computer, so the key is in no log.
 		os.Remove(path)
 		return "", err
 	case err != nil && !errors.As(err, &wait):
 		// The servers may have taken the change without saying so. Then the
 		// file is the only copy of a key the network trusts.
-		return "", fmt.Errorf("%w\n\nIt is not clear whether the new key was added, so its kit was kept in %s. Run 'knock admin list': if %s is there, the kit is good; if not, delete the file", err, path, name)
+		return "", fmt.Errorf("%w\n\nThe new key's kit was kept in %s. Run 'knock retry' and then 'knock admin list': if %s is there, the kit is good. If you give the change up, delete the file", err, path, name)
 	}
 	if e := s.remember(a.Key); e != nil {
 		return path, e

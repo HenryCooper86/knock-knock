@@ -3,16 +3,20 @@ package server
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/raft"
+	bolt "go.etcd.io/bbolt"
 
 	"knock-knock/internal/api"
 	"knock-knock/internal/transport"
@@ -213,6 +217,51 @@ func TestWrongServerKey(t *testing.T) {
 	if err := c.Log(t.Context(), 0, nil); err == nil || api.IsStatus(err, 404) {
 		t.Fatalf("talked to a server with the wrong key: %v", err)
 	}
+}
+
+// An admin's computer keeps an entry that it could not send, and may send it a
+// day later. It says so, because an old time is a wrong clock otherwise.
+func TestOldEntryIsTakenFromAnAdmin(t *testing.T) {
+	f := start(t)
+	var err error
+	f.log, err = trust.CreateAt(f.admin, "home", netip.MustParsePrefix("100.80.0.0/16"), time.Now().Add(-48*time.Hour))
+	f.ok(err)
+	genesis := f.log.Since(0)[0]
+	v, err := json.Marshal(genesis)
+	f.ok(err)
+	f.ok(f.srv.db.Update(func(tx *bolt.Tx) error {
+		meta := tx.Bucket(bucketMeta)
+		return errors.Join(tx.Bucket(bucketLog).Put(index(0), v), meta.Put(keyGenesis, v), meta.Delete(keyClaim))
+	}))
+	f.stop()
+	f.run()
+
+	// dated gives e another time and signs it again.
+	dated := func(by ed25519.PrivateKey, e trust.Signed, at time.Time) trust.Signed {
+		var p map[string]json.RawMessage
+		f.ok(json.Unmarshal(e.Payload, &p))
+		p["time"] = json.RawMessage(strconv.FormatInt(at.Unix(), 10))
+		b, err := json.Marshal(p)
+		f.ok(err)
+		return trust.Signed{Payload: b, Sig: ed25519.Sign(by, append([]byte("knock-knock/entry/v1\x00"), b...))}
+	}
+	k := trust.NewSigningKey()
+	e, err := f.log.SignInvite(f.admin, trust.Invite{Key: trust.PublicKey(k), Uses: 2, Expires: time.Now().Add(time.Hour).Unix()})
+	f.ok(err)
+	c := f.as(f.admin)
+	f.status(c.SubmitAgain(t.Context(), dated(f.admin, e, time.Now().Add(time.Hour))), 400)
+	e = dated(f.admin, e, time.Now().Add(-24*time.Hour))
+	f.status(c.Submit(t.Context(), e), 400)
+	f.ok(c.SubmitAgain(t.Context(), e))
+	f.ok(f.log.Append(e))
+
+	// The holder of an invite cannot choose when it was used.
+	req, err := trust.SignJoin(trust.NewSigningKey(), trust.JoinRequest{Network: f.log.ID(), Name: "a", WireGuard: trust.Key{1}})
+	f.ok(err)
+	e, err = f.log.SignDevice(k, req)
+	f.ok(err)
+	f.status(f.as(k).SubmitAgain(t.Context(), dated(k, e, time.Now().Add(-23*time.Hour))), 400)
+	f.ok(f.as(k).SubmitAgain(t.Context(), e))
 }
 
 func TestExpiredInviteIsRefused(t *testing.T) {

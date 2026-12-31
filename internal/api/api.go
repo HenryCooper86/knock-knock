@@ -98,6 +98,7 @@ type Client struct {
 	mu      sync.Mutex
 	targets []target
 	current int
+	ahead   time.Duration // how far this clock is ahead of the server's
 }
 
 type target struct {
@@ -197,7 +198,12 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 	var errs []error
 	for i := range targets {
 		t := targets[(first+i)%len(targets)]
-		err := t.do(ctx, method, path, q, body, out)
+		date, err := t.do(ctx, method, path, q, body, out)
+		if at, perr := http.ParseTime(date); perr == nil {
+			c.mu.Lock()
+			c.ahead = time.Since(at)
+			c.mu.Unlock()
+		}
 		if !Unclear(err) && !IsStatus(err, http.StatusGone) {
 			c.mu.Lock()
 			if j := slices.IndexFunc(c.targets, func(x target) bool { return x.Server == t.Server }); j >= 0 {
@@ -226,7 +232,8 @@ func (u *unreachable) Error() string {
 	return "no server could help: " + strings.Join(all, "; ")
 }
 
-func (t target) do(ctx context.Context, method, path string, q url.Values, in []byte, out any) error {
+// do also returns the time at which the server says it answered.
+func (t target) do(ctx context.Context, method, path string, q url.Values, in []byte, out any) (date string, err error) {
 	var body io.Reader
 	if in != nil {
 		body = bytes.NewReader(in)
@@ -234,7 +241,7 @@ func (t target) do(ctx context.Context, method, path string, q url.Values, in []
 	u := url.URL{Scheme: "https", Host: t.Addr, Path: path, RawQuery: q.Encode()}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := t.http.Do(req)
 	if err != nil {
@@ -242,9 +249,10 @@ func (t target) do(ctx context.Context, method, path string, q url.Values, in []
 		if errors.As(err, &u) {
 			err = u.Err // without the long address
 		}
-		return fmt.Errorf("contacting server: %w", err)
+		return "", fmt.Errorf("contacting server: %w", err)
 	}
 	defer resp.Body.Close()
+	date = resp.Header.Get("Date")
 	r := io.LimitReader(resp.Body, 16<<20)
 	if resp.StatusCode != http.StatusOK {
 		e := &Error{Status: resp.StatusCode}
@@ -258,12 +266,24 @@ func (t target) do(ctx context.Context, method, path string, q url.Values, in []
 			}
 			return -1
 		}, e.Message)
-		return e
+		return date, e
 	}
 	if out == nil {
-		return nil
+		return date, nil
 	}
-	return json.NewDecoder(r).Decode(out)
+	return date, json.NewDecoder(r).Decode(out)
+}
+
+// CheckClock reports a clock that is too far from the server's, by its last
+// answer. The server would refuse what is signed by such a clock, and then it
+// is better not to have signed it.
+func (c *Client) CheckClock() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if d := c.ahead.Abs(); d > trust.MaxClockSkew {
+		return fmt.Errorf("your clock and the server's differ by %s; correct it and retry", d.Round(time.Second))
+	}
+	return nil
 }
 
 // Claim creates the network on an unclaimed server.
@@ -306,6 +326,12 @@ func (c *Client) Log(ctx context.Context, n int, verify func([]trust.Signed) err
 // Submitting an entry that is already in the log succeeds.
 func (c *Client) Submit(ctx context.Context, e trust.Signed) error {
 	return c.do(ctx, "POST", "/v1/entries", nil, EntryRequest{e}, nil)
+}
+
+// SubmitAgain is Submit for an entry that was signed a while ago, and sent
+// then without a clear answer. An admin's may be of any age.
+func (c *Client) SubmitAgain(ctx context.Context, e trust.Signed) error {
+	return c.do(ctx, "POST", "/v1/entries", url.Values{"again": {"1"}}, EntryRequest{e}, nil)
 }
 
 // SignIn returns how people can sign in, from the log entry with this hash.

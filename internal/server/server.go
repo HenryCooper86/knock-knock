@@ -639,12 +639,20 @@ func (s *Server) handleSubmit(who trust.Key, _ http.ResponseWriter, r *http.Requ
 		return struct{}{}, nil // the caller did not hear the first answer
 	}
 	err = s.require(who, admin|invite)
+	// An admin's computer sends an entry again when it did not hear what became
+	// of it, maybe a day later, because signing another in its place would give
+	// the network two histories. An old entry holds nobody up. An invite's stays
+	// refused: its holder could date it back to before the invite expired.
+	late := err == nil && r.FormValue("again") != "" && s.log.IsAdmin(who) && time.Since(at) > 0
 	if err == nil {
 		err = s.log.Precheck(in.Entry)
 	}
 	s.mu.Unlock()
 	if err == nil {
-		if err = checkClock(at); err == nil {
+		if !late {
+			err = checkClock(at)
+		}
+		if err == nil {
 			err = s.commit(in.Entry)
 		}
 	}

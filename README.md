@@ -82,7 +82,7 @@ server that you have taken over, to try to break in with.
 <table>
   <tr>
     <td width="50%" valign="top"><img src="docs/images/website-home.webp" alt="The top of the website: a network diagram in which you play a server that was taken over, and every attempt is refused."><br><b>Try to break in.</b> You play the server, and every device refuses you.</td>
-    <td width="50%" valign="top"><img src="docs/images/website-limits.webp" alt="The website's list of what a server that has been taken over can do: six things refused, three not prevented."><br><b>The limits, in full.</b> Six things refused, three not prevented.</td>
+    <td width="50%" valign="top"><img src="docs/images/website-limits.webp" alt="The website's list of what a server that has been taken over can do: six things refused, four not prevented."><br><b>The limits, in full.</b> Six things refused, four not prevented.</td>
   </tr>
 </table>
 

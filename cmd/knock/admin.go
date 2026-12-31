@@ -187,6 +187,8 @@ func (s *session) update(ctx context.Context) error {
 	return err
 }
 
+var errForked = errors.New("the server has shown this computer two different histories of the network, so it may be hiding a change, such as a removed device")
+
 // merge keeps the longer of this log and the saved one, which another knock
 // command may have changed. The saved log must never lose an entry, because it
 // is how this computer notices a server that hides one. Callers hold the log
@@ -196,7 +198,6 @@ func (s *session) merge() error {
 	if err := s.dir.Load(adminLog, &saved); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	forked := errors.New("the server has shown this computer two different histories of the network, so it may be hiding a change, such as a removed device")
 	n := len(saved)
 	switch {
 	case n > s.log.Len():
@@ -205,53 +206,19 @@ func (s *session) merge() error {
 			return fmt.Errorf("saved log: %w", err)
 		}
 		if l.Conflicts(uint64(s.log.Len()), s.log.Head()) {
-			return forked
+			return errForked
 		}
 		s.log = l
 	case n > 0 && s.log.Conflicts(uint64(n), trust.EntryHash(saved[n-1])):
-		return forked
+		return errForked
 	case n < s.log.Len():
 		return s.dir.Save(adminLog, s.log.Since(0))
 	}
 	return nil
 }
 
-// submit signs one entry at a time on this computer, always on top of the
-// newest log it has seen.
-func (s *session) submit(ctx context.Context, sign func(*trust.Log) (trust.Signed, error)) error {
-	unlock, err := s.dir.LockLog(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := s.merge(); err != nil {
-		return err
-	}
-	var proposed *trust.Hash
-	if err := node.Submit(ctx, s.client, s.Network, s.log, func(l *trust.Log) (trust.Signed, error) {
-		e, err := sign(l)
-		if err == nil {
-			err = keepsChecks(l, e)
-		}
-		if proposed = nil; err == nil && trust.Proposed(e) {
-			h := trust.EntryHash(e)
-			proposed = &h
-		}
-		return e, err
-	}); err != nil {
-		return err
-	}
-	if err := s.merge(); err != nil {
-		return err
-	}
-	// Callers go on to say that the change was made. It was not.
-	if proposed != nil {
-		return &waiting{*proposed}
-	}
-	return nil
-}
-
-// keepsChecks refuses to send an entry that would break a check in the rules.
+// keepsChecks refuses to send an entry that the servers would refuse, or that
+// would break a check in the rules.
 // Every change an admin signs passes here, also a proposal and the second
 // signature that makes one happen.
 func keepsChecks(l *trust.Log, e trust.Signed) error {
@@ -259,8 +226,8 @@ func keepsChecks(l *trust.Log, e trust.Signed) error {
 	if err != nil {
 		return err
 	}
-	if next.Append(e) != nil {
-		return nil // the servers will say what is wrong with it
+	if err := next.Append(e); err != nil {
+		return err // a server would say the same, and would then hold the entry
 	}
 	if p, ok := next.Proposal(trust.EntryHash(e)); ok {
 		if next, err = next.After(p); err != nil {

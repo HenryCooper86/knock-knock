@@ -85,7 +85,7 @@ func (s *session) addServer(ctx context.Context, l link.Link) error {
 		return err
 	}
 	defer c.Close()
-	if err := s.submit(ctx, func(g *trust.Log) (trust.Signed, error) {
+	if err := s.submitAfter(ctx, func(g *trust.Log) (trust.Signed, error) {
 		if now := g.Servers(); len(now) > 0 {
 			list = now
 		}
@@ -93,12 +93,10 @@ func (s *session) addServer(ctx context.Context, l link.Link) error {
 		if err := trust.CheckServers(all); err != nil {
 			return trust.Signed{}, err
 		}
-		e, err := g.SignServers(s.key, all)
-		if err != nil {
-			return e, err
-		}
+		return g.SignServers(s.key, all)
+	}, func(e trust.Signed) error {
 		// The new server must know its network before the others look for it.
-		return e, c.Enlist(ctx, l.Secret, g.Since(0)[0], e)
+		return c.Enlist(ctx, l.Secret, s.log.Since(0)[0], e)
 	}); err != nil {
 		return err
 	}

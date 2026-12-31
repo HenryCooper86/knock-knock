@@ -372,3 +372,56 @@ func TestAnnouncementCarriesAReport(t *testing.T) {
 		}
 	}
 }
+
+// What became of an entry is read from the log and from nothing else.
+func TestFateOfAnEntry(t *testing.T) {
+	l, admin := newNet(t)
+	is := func(e Signed, want Fate) {
+		t.Helper()
+		if got := l.FateOf(e); got != want {
+			t.Fatalf("got %d, want %d", got, want)
+		}
+	}
+	a := must[Signed](t)(l.SignTwoPerson(admin, nil))
+	b := must[Signed](t)(l.SignSetDNS(admin, DNS{Domain: "corp.example", Servers: []netip.Addr{netip.MustParseAddr("192.168.1.53")}}))
+	is(a, Open)
+	is(b, Open)
+	if words := l.InWords(b); words != "Set the DNS servers for corp.example to 192.168.1.53" {
+		t.Error(words)
+	}
+	forged := b
+	forged.Sig = a.Sig
+	is(forged, Apart)
+
+	if err := l.Append(b); err != nil {
+		t.Fatal(err)
+	}
+	is(a, Lost)
+	is(b, Made)
+	if words := l.InWords(b); words != "Set the DNS servers for corp.example to 192.168.1.53" {
+		t.Error(words)
+	}
+	// One that follows an entry this log does not have.
+	other, err := Load(l.ID(), l.Since(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := must[Signed](t)(other.SignRemoveDNS(admin, "corp.example"))
+	if err := other.Append(c); err != nil {
+		t.Fatal(err)
+	}
+	is(must[Signed](t)(other.SignTwoPerson(admin, nil)), Apart)
+
+	// The same change in the same place, whenever it was signed.
+	var p payload
+	if err := decodeStrict(c.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Time += 60
+	if later := must[Signed](t)(sign(domainEntry, admin, p)); !SameChange(c, later) || EntryHash(c) == EntryHash(later) {
+		t.Error("the same change at another time")
+	}
+	if SameChange(a, b) || SameChange(b, c) {
+		t.Error("different changes")
+	}
+}

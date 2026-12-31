@@ -35,6 +35,9 @@ Admin commands (run as yourself; the admin key stays on this computer):
   knock invites                              list usable invites
   knock revoke-invite <id>                   cancel an invite
 
+  knock retry [--give-up]                    send a change again that was signed and never confirmed, or
+                                             give it up; until then this computer signs no other change
+
   knock server list                          show the servers and whether they work
   knock server add - [--yes]                 add one, so that the network survives a failure;
                                              asks for the claim link the new server printed
@@ -158,7 +161,7 @@ type command struct {
 var commands = map[string]command{
 	"create": {1, create}, "invite": {0, invite}, "link": {0, joinLink}, "pending": {0, pending},
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke}, "expire": {2, expire},
-	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand},
+	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand}, "retry": {0, retryCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
