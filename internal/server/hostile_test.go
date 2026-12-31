@@ -304,12 +304,7 @@ func TestInviteCanBeSentAgain(t *testing.T) {
 // With one server down, removing the active one must not lock anybody out.
 func TestRemovingTheActiveServerWhileAnotherIsDown(t *testing.T) {
 	c := newCluster(t, 3, nil)
-	c.eventually("the first server to be active", func() bool {
-		if a := c.active(); a != c.nodes[0] {
-			a.raft().LeadershipTransfer().Error()
-		}
-		return c.nodes[0].active()
-	})
+	c.lead(c.nodes[0])
 	first, second, down := c.nodes[0], c.nodes[1], c.nodes[2]
 	c.crash(down)
 	time.Sleep(3 * beat)

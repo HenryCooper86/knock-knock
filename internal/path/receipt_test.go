@@ -22,8 +22,9 @@ func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, p
 	var s sent
 	var r received
 	type reply struct {
-		at time.Duration
-		r  receipt
+		at    time.Duration
+		named session
+		r     receipt
 	}
 	var replies []reply
 	ping, last := time.Duration(0), time.Duration(0)
@@ -41,10 +42,10 @@ func simulate(gap, rtt time.Duration, junk int, deliver func(at time.Duration, p
 			if len(down) > 0 && down[0](ping) {
 				continue
 			}
-			replies = append(replies, reply{ping + rtt, r.ping(s.current(), start.Add(ping))})
+			replies = append(replies, reply{ping + rtt, s.current(), r.ping(s.current(), start.Add(ping))})
 		}
 		for len(replies) > 0 && replies[0].at <= t {
-			s.confirm(replies[0].r)
+			s.confirm(replies[0].named, replies[0].r)
 			replies = replies[1:]
 		}
 		pkt := data(i)
@@ -103,6 +104,79 @@ func TestReceipts(t *testing.T) {
 			if bad, failed := simulate(gap, time.Millisecond, 0, f); bad < 10*time.Second || !failed {
 				t.Errorf("%s, gap %v: unproven only %v, failed=%v", name, gap, bad, failed)
 			}
+		}
+	}
+}
+
+// sparse sends one packet at each of the given times, over a path that answers
+// a ping every second and delivers what lost does not name, and reports whether
+// the path was given up. As in Bind, it is judged before the next ping goes out.
+func sparse(rtt time.Duration, lost func(at time.Duration) bool, at ...time.Duration) (failed bool) {
+	start := time.Unix(1e9, 0)
+	var s sent
+	var r received
+	type reply struct {
+		at    time.Duration
+		named session
+		r     receipt
+	}
+	var replies []reply
+	n := uint64(0)
+	for t := time.Duration(0); t < 30*time.Second; t += time.Millisecond {
+		now := start.Add(t)
+		for len(at) > 0 && at[0] <= t {
+			n++
+			s.note(data(n), now)
+			if !lost(at[0]) {
+				r.note(data(n), now)
+			}
+			at = at[1:]
+		}
+		for len(replies) > 0 && replies[0].at <= t {
+			s.confirm(replies[0].named, replies[0].r)
+			replies = replies[1:]
+		}
+		if t%tickEvery == 0 {
+			_, _, f := s.state(now)
+			failed = failed || f
+		}
+		if t%time.Second == 0 {
+			named := s.current()
+			replies = append(replies, reply{t + rtt, named, r.ping(named, now)})
+		}
+	}
+	return
+}
+
+// The first packets on a path are sent before the other side was told which
+// session to keep receipts for, so it never can confirm them. That must not
+// count against the path, whenever the next ones are sent.
+func TestAPauseIsNotDistrusted(t *testing.T) {
+	const ms, s = time.Millisecond, time.Second
+	none := func(time.Duration) bool { return false }
+	all := func(time.Duration) bool { return true }
+	for _, rtt := range []time.Duration{2 * ms, 600 * ms} {
+		for _, at := range [][]time.Duration{
+			{10 * ms, 20 * ms, 30 * ms, 40 * ms},                                       // and then nothing
+			{10 * ms, 20 * ms, 9*s + 100*ms, 9*s + 110*ms, 9*s + 120*ms, 9*s + 130*ms}, // and more after a pause
+			{10 * ms, 9*s + 100*ms, 18*s + 100*ms, 27*s + 100*ms},
+		} {
+			if sparse(rtt, none, at...) {
+				t.Errorf("rtt %v: a good path was given up with packets at %v", rtt, at)
+			}
+		}
+		// Packets that are lost, a pause, and packets that arrive.
+		early := func(at time.Duration) bool { return at < 5*s }
+		if at := []time.Duration{10 * ms, 3*s + 100*ms, 3*s + 200*ms, 12*s + 100*ms, 12*s + 110*ms, 12*s + 120*ms}; sparse(rtt, early, at...) {
+			t.Errorf("rtt %v: given up for what was lost before a pause", rtt)
+		}
+		// One that lets nothing through is still found out, however little is sent.
+		var slowly []time.Duration
+		for at := 100 * ms; at < 25*s; at += 3 * s {
+			slowly = append(slowly, at)
+		}
+		if !sparse(rtt, all, slowly...) {
+			t.Errorf("rtt %v: a path that drops everything was not noticed", rtt)
 		}
 	}
 }

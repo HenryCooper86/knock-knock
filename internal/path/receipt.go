@@ -22,6 +22,7 @@ const (
 	slots    = levels + 1 // the last slot holds the latest packet at low speeds
 	perLevel = 4
 	recent   = 16
+	enough   = 3 // samples without a receipt, before their absence means anything
 )
 
 type digest [8]byte
@@ -106,8 +107,9 @@ type sent struct {
 	proven  time.Time // send time of the newest confirmed sample; zero if none
 	waiting time.Time // send time of the oldest sample since then
 	count   int       // samples since then
-	answers int       // pings answered since then, without confirming any
+	answers int       // pings answered since there were enough of them, without confirming any
 	session session   // of the newest packet sent
+	told    session   // the one that the receiver is known to keep receipts for
 }
 
 func (s *sent) note(pkt []byte, now time.Time) {
@@ -128,6 +130,11 @@ func (s *sent) note(pkt []byte, now time.Time) {
 		s.recent[s.next[levels]%recent] = x
 		s.next[levels]++
 	}
+	// The receiver may not know this session yet, and then keeps no receipt. A
+	// packet that nobody could confirm says nothing about the path.
+	if s.session != s.told {
+		return
+	}
 	if s.waiting.IsZero() {
 		s.waiting = now
 	}
@@ -146,9 +153,11 @@ func (s *sent) each(f func(sample)) {
 	}
 }
 
-func (s *sent) confirm(r receipt) {
+// confirm takes the answer to a ping that named a session.
+func (s *sent) confirm(named session, r receipt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.told = named
 	var newest time.Time
 	s.each(func(x sample) {
 		if x.at.After(s.proven) && x.at.After(newest) {
@@ -160,7 +169,9 @@ func (s *sent) confirm(r receipt) {
 		}
 	})
 	if newest.IsZero() {
-		if !s.waiting.IsZero() {
+		// Not before there are enough samples, or a pause after the first few
+		// would leave the next one no time to be confirmed.
+		if s.count >= enough {
 			s.answers++
 		}
 		return
@@ -197,7 +208,7 @@ func (s *sent) current() session {
 func (s *sent) state(now time.Time) (ok, waiting, failed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ok(now), !s.waiting.IsZero(), s.count >= 3 && s.answers >= proofAnswers && !s.waiting.IsZero() && now.Sub(s.waiting) > proofFail
+	return s.ok(now), !s.waiting.IsZero(), s.count >= enough && s.answers >= proofAnswers && !s.waiting.IsZero() && now.Sub(s.waiting) > proofFail
 }
 
 // distrust makes a proven path earn trust again. A path already in doubt keeps

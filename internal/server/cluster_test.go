@@ -42,6 +42,12 @@ type cluster struct {
 
 const beat = 200 * time.Millisecond
 
+// room is for the clusters that run at the same time. The servers of one have
+// to answer each other within half a beat. With a cluster for every core of a
+// large computer they would keep each other from it. A test takes one place at
+// most, or tests could wait for each other.
+var room = make(chan struct{}, 4)
+
 func (c *cluster) node() *testNode {
 	c.Helper()
 	n := &testNode{path: filepath.Join(c.TempDir(), "s.db")}
@@ -82,6 +88,8 @@ func (c *cluster) crash(n *testNode) {
 // newCluster makes a network with this many servers.
 func newCluster(t *testing.T, size int, tune func(*raft.Config)) *cluster {
 	t.Parallel()
+	room <- struct{}{}
+	t.Cleanup(func() { <-room }) // after the servers have stopped
 	c := &cluster{fixture: &fixture{T: t, admin: trust.NewSigningKey()}, tune: tune}
 	first := c.node()
 	c.srv, c.addr = first.srv, first.Addr
@@ -192,6 +200,17 @@ func (c *cluster) active() *testNode {
 		return i >= 0
 	})
 	return a
+}
+
+// lead makes n the active server.
+func (c *cluster) lead(n *testNode) {
+	c.Helper()
+	c.eventually("the chosen server to be active", func() bool {
+		if a := c.active(); a != n {
+			a.raft().LeadershipTransfer().Error()
+		}
+		return n.active()
+	})
 }
 
 func (c *cluster) others(n *testNode) []*testNode {
@@ -434,9 +453,21 @@ func TestEnlistChecks(t *testing.T) {
 	c.same(c.nodes...)
 }
 
+// It must not matter which server is active. The new one knows only the list
+// that the replaced one is no longer on, so it takes nothing from it.
 func TestReplacedServers(t *testing.T) {
+	t.Run("a standby", func(t *testing.T) { testReplacedServers(t, false) })
+	t.Run("the active one", func(t *testing.T) { testReplacedServers(t, true) })
+}
+
+func testReplacedServers(t *testing.T, active bool) {
 	c := newCluster(t, 3, nil)
 	a, b, away := c.nodes[0], c.nodes[1], c.nodes[2]
+	if active {
+		c.lead(b)
+	} else {
+		c.lead(a)
+	}
 	c.crash(away)
 	// While one is away, another is replaced by one it has never heard of.
 	d := c.node()
@@ -446,10 +477,7 @@ func TestReplacedServers(t *testing.T) {
 	c.ok(c.client(c.admin, d).Enlist(t.Context(), code, c.log.Since(0)[0], e))
 	c.put(func(*trust.Log) (trust.Signed, error) { return e, nil })
 	in := func(n, who *testNode) bool {
-		n.srv.mu.Lock()
-		r := n.srv.raft
-		n.srv.mu.Unlock()
-		return slices.ContainsFunc(members(r), func(m raft.Server) bool { return string(m.ID) == who.Key.String() })
+		return slices.ContainsFunc(members(n.raft()), func(m raft.Server) bool { return string(m.ID) == who.Key.String() })
 	}
 	c.eventually("the old one to leave", func() bool { return !in(a, b) && in(a, d) })
 
@@ -467,15 +495,7 @@ func TestReplacedServers(t *testing.T) {
 
 	// The one that was away must accept the newcomer, even as the active one.
 	c.nodes = []*testNode{a, away, d}
-	c.eventually("the newcomer to become active", func() bool {
-		if a.active() {
-			a.srv.mu.Lock()
-			r := a.srv.raft
-			a.srv.mu.Unlock()
-			r.LeadershipTransfer().Error()
-		}
-		return d.active()
-	})
+	c.lead(d)
 	c.start(away, false)
 	c.same(c.nodes...)
 	c.settle()
@@ -630,6 +650,7 @@ func TestPlan(t *testing.T) {
 		{"abc", "", "abd", "c", "abd"},
 		{"abc", "", "bcd", "", "bcd"},
 		{"abc", "", "bcd", "a", "bcd"},
+		{"abc", "", "bcd", "c", "bcd"},
 		{"abc", "", "def", "", "def"},
 		{"abc", "", "a", "", "a"},
 		{"abc", "", "b", "", "b"},
@@ -679,6 +700,11 @@ func TestPlan(t *testing.T) {
 			i := slices.IndexFunc(now, func(m member) bool { return m.Key == p.what.Key })
 			switch p.do {
 			case "add":
+				// A new server takes nothing from one that is not on the list.
+				if !slices.ContainsFunc(list, func(x trust.Server) bool { return x.Key == srv(self).Key }) &&
+					slices.ContainsFunc(now, func(m member) bool { return m.voter && slices.Contains(list, m.Server) && state[m.Key].online }) {
+					t.Fatalf("%+v: a removed server added one after %v", c, steps)
+				}
 				now = append(now, member{p.what, false})
 			case "promote":
 				now[i].voter = true
@@ -689,12 +715,11 @@ func TestPlan(t *testing.T) {
 					t.Fatalf("%+v: the active server removed itself", c)
 				}
 				now = slices.Delete(now, i, i+1)
-			case "step down":
-				for _, m := range now {
-					if m.voter && m.Key != p.what.Key && state[m.Key].online {
-						self = rune(m.Key[0])
-					}
+			case "hand over to":
+				if !now[i].voter || !state[p.what.Key].online {
+					t.Fatalf("%+v: handed over to one that cannot be active", c)
 				}
+				self = rune(p.what.Key[0])
 			}
 		}
 		var got []rune
