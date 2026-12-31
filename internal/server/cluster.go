@@ -923,7 +923,7 @@ func (s *Server) await(f raft.Future) error {
 
 // change is one step towards the admin's list.
 type change struct {
-	do   string // add, promote, demote, remove or step down
+	do   string // add, promote, demote, remove or hand over to
 	what trust.Server
 }
 
@@ -994,8 +994,8 @@ func (s *Server) arrange(r *raft.Raft) bool {
 		f = r.DemoteVoter(id, 0, leaderWait)
 	case "remove":
 		f = r.RemoveServer(id, 0, leaderWait)
-	case "step down":
-		f = r.LeadershipTransfer()
+	case "hand over to":
+		f = r.LeadershipTransferToServer(id, addr)
 	}
 	if err := s.await(f); err != nil {
 		slog.Warn("changing the cluster", "change", c.do, "server", c.what.Addr, "err", err)
@@ -1030,6 +1030,17 @@ func plan(self trust.Key, list []trust.Server, now []member, state map[trust.Key
 		}
 		return online > all/2
 	}
+	// An active server that was removed first hands over to one that stays. A
+	// new server takes nothing from it, because it is not on the only list that
+	// one knows, so the new one would never get a copy. Handing over is safe
+	// whoever is offline: every vote remains.
+	if !in(self) {
+		for _, m := range now {
+			if m.voter && in(m.Key) && state[m.Key].current {
+				return &change{"hand over to", m.Server}
+			}
+		}
+	}
 	for _, x := range list {
 		if !slices.ContainsFunc(now, func(m member) bool { return m.Key == x.Key }) {
 			return &change{"add", x}
@@ -1053,10 +1064,7 @@ func plan(self trust.Key, list []trust.Server, now []member, state map[trust.Key
 		case !in(m.Key) && !m.voter:
 			return &change{"remove", m.Server}
 		case !in(m.Key):
-			if safeWithout(m.Key) {
-				if m.Key == self {
-					return &change{"step down", m.Server}
-				}
+			if m.Key != self && safeWithout(m.Key) {
 				return &change{"remove", m.Server}
 			}
 		case m.voter:

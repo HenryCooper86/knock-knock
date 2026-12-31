@@ -166,9 +166,10 @@ func (e endpoint) DstIP() netip.Addr   { return e.p.ip }
 func (e endpoint) SrcIP() netip.Addr   { return netip.Addr{} }
 
 type pending struct {
-	p    *peer
-	c    *candidate
-	sent time.Time
+	p     *peer
+	c     *candidate
+	sent  time.Time
+	named session // in the ping
 }
 
 type mapping struct {
@@ -729,8 +730,8 @@ func (b *Bind) ping(p *peer, c *candidate, now time.Time) {
 	}
 	var id txID
 	rand.Read(id[:])
-	b.pending[id] = pending{p, c, now}
 	s := c.sent.current()
+	b.pending[id] = pending{p, c, now, s}
 	c.lastPing = now
 	if c.silent.IsZero() {
 		c.silent = now
@@ -890,7 +891,7 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort, via *p
 		c := x.c
 		first := c.lastPong.IsZero()
 		c.lastPong, c.silent, c.rtt = now, time.Time{}, now.Sub(x.sent)
-		c.sent.confirm(got)
+		c.sent.confirm(x.named, got)
 		if first {
 			p.prove()
 		}

@@ -21,7 +21,6 @@ func (x *apart) behind(o *Options) {
 	x.mu.Lock()
 	x.at = append(x.at, o.Endpoints[0])
 	x.mu.Unlock()
-	o.onlyEndpoints = true // or they would meet at another of this computer's addresses
 	o.unreachable = func(a netip.AddrPort) bool {
 		x.mu.Lock()
 		defer x.mu.Unlock()
@@ -156,9 +155,10 @@ func TestARelayIsSignedAndAgrees(t *testing.T) {
 	n.relay(willing, false)
 	eventually(t, "the path to leave the relay", func() bool { return a.peer("b").Through == "" })
 	stays("a device that is a relay no longer")
-	if s, _ := willing.Status(); s.Relay != nil && s.Relay.Signed {
-		t.Fatalf("it still says: %+v", s.Relay)
-	}
+	eventually(t, "the device to say that it is a relay no longer", func() bool {
+		s, _ := willing.Status()
+		return s.Relay == nil || !s.Relay.Signed
+	})
 
 	// Removed from the network altogether, the same.
 	n.relay(willing, true)

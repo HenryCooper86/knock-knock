@@ -148,7 +148,7 @@ func (n *network) via(dir Dir, noUDP bool, front func(netip.AddrPort) netip.Addr
 	return n.with(dir, func(o *Options) {
 		o.noUDP = noUDP
 		if front != nil {
-			o.onlyEndpoints, o.Endpoints[0] = true, front(o.Endpoints[0])
+			o.Endpoints[0] = front(o.Endpoints[0])
 		}
 	})
 }
@@ -177,7 +177,9 @@ func (n *network) with(dir Dir, change func(*Options)) *running {
 			}
 		}
 	}()
-	opt := Options{Dir: dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true,
+	// Only at loopback: what other networks this computer is on, and which of
+	// their addresses answers first, must not matter.
+	opt := Options{Dir: dir, Tun: r.tun.TUN(), Port: port, allowLoopback: true, onlyEndpoints: true,
 		Endpoints: []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))}}
 	change(&opt)
 	r.Agent, err = NewAgent(opt)
@@ -228,9 +230,11 @@ func deliver(a, b *running, msg []byte, within time.Duration) bool {
 	}
 }
 
+// eventually waits for longer than a device ever leaves between two tries to
+// find a path, which is half a minute while there is traffic.
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if f() {
 			return
 		}

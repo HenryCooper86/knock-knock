@@ -425,6 +425,9 @@ complete copy of the log. Raft, from a library, keeps the copies in agreement an
   second keeps a copy. Two votes would be worse than one: either failure would stop the network. New
   servers get a vote once they have a complete copy, and a step that would leave no majority is not taken. For
   the same reason a removed server must run until `knk server list` no longer shows it, unless it is lost.
+- **A removed server that is active hands over first,** to one that stays, and keeps its vote until it is no
+  longer needed. A new server accepts nothing from one that is not on the list, so it could never get
+  its copy from the removed one.
 - **An unclear answer is resolved, not repeated.** If a server fails while a change is submitted, the same
   signed entry is sent again. It cannot be added twice, and no second one is signed in its place; see
   "One entry for each position" above.
@@ -496,7 +499,9 @@ travel, so changing path never interrupts a session:
    attacker can pass probes and drop WireGuard. Each device returns receipts, hashes of the
    encrypted packets that arrived intact on that path. Until receipts match what was sent,
    packets also go through the relay. A path that answers probes but drops traffic for
-   6 seconds is not used for a minute, then longer each time.
+   6 seconds is not used for a minute, then longer each time. Packets sent
+   before the other side learned their session do not count, because it keeps no receipts for them.
+   After a pause, new packets get time to be confirmed first.
 4. **Fall back when a path fails.** Active direct paths are tested every second. After 2.5
    seconds without an answer packets also go through the relay; after 6 the path is dropped.
    A network change or waking from sleep triggers all of this immediately.
