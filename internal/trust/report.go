@@ -23,8 +23,8 @@ var Systems = []string{"macos", "linux", "windows", "ios", "android", "freebsd"}
 
 const maxVersionSize = 32
 
-// plainVersion reports whether s is short and safe to print anywhere.
-func plainVersion(s string) bool {
+// PlainVersion reports whether s is short and safe to print anywhere.
+func PlainVersion(s string) bool {
 	return len(s) <= maxVersionSize && !strings.ContainsFunc(s, func(c rune) bool {
 		return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '.' || c == '-' || c == '+' || c == '_')
 	})
@@ -34,7 +34,7 @@ func (r Report) check() error {
 	switch {
 	case r.System != "" && !slices.Contains(Systems, r.System):
 		return fmt.Errorf("unknown system %q", r.System)
-	case !plainVersion(r.Release) || !plainVersion(r.Knock):
+	case !PlainVersion(r.Release) || !PlainVersion(r.Knock):
 		return errors.New("a version has invalid characters or is too long")
 	}
 	return nil
@@ -133,7 +133,7 @@ func (n Need) check() error {
 	if n.Knock == "" && len(n.Systems) == 0 && len(n.Least) == 0 {
 		return errors.New("a requirement must ask for something")
 	}
-	if _, ok := version(n.Knock); n.Knock != "" && (!ok || !plainVersion(n.Knock)) {
+	if _, ok := version(n.Knock); n.Knock != "" && (!ok || !PlainVersion(n.Knock)) {
 		return fmt.Errorf("%q is not a version", n.Knock)
 	}
 	if len(n.Systems) > len(Systems) || len(n.Least) > len(Systems) {
@@ -148,7 +148,7 @@ func (n Need) check() error {
 		if !slices.Contains(Systems, l.System) {
 			return fmt.Errorf("unknown system %q", l.System)
 		}
-		if _, ok := version(l.Version); !ok || !plainVersion(l.Version) {
+		if _, ok := version(l.Version); !ok || !PlainVersion(l.Version) {
 			return fmt.Errorf("%q is not a version", l.Version)
 		}
 	}

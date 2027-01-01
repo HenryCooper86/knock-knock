@@ -1364,8 +1364,12 @@ function activityView() {
 function serversView() {
   const look = (s) => (!s.working ? "bad" : s.state === "active" ? "on" : s.state.startsWith("standby") ? "on" : "wait");
   return [head("Servers", "Servers pass messages between your devices. They cannot read the traffic, add a device or change a rule."),
-    cols([h("section", { className: "card flush" }, table(["Address", "State", ""], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1)), setup.serverActs(s)]))),
+    cols([h("section", { className: "card flush" }, table(["Address", "State", "knock", ""], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1)),
+      [h("span", { className: s.knock ? "num" : "quiet" }, s.knock || "not said"), s.old && [" ", h("span", { className: "chip" }, "older")]], setup.serverActs(s)]))),
       h("p", { className: "banner note" }, state.advice),
+      state.servers.some((s) => s.old) && card("Update a server", h("p", {}, state.servers.length > 2 ? "Another server or this computer has a newer knock. Run this on each server marked older, one after the other. It makes sure first that the others can go on meanwhile."
+        : `${state.servers.length > 1 ? "Another server or this" : "This"} computer has a newer knock. Run this on ${state.servers.length > 1 ? "the server marked older" : "the server"}. Nothing can be changed for the few seconds that it restarts, and devices that are connected to each other stay connected.`), command("sudo knock-server update")),
+      state.servers.some((s) => s.by_hand) && card("Update a server by hand", h("p", {}, `A server from before 0.8.0 has no command to update itself. Install the newer package on ${state.servers.filter((s) => s.by_hand).map((s) => s.addr).join(", ")} once${state.servers.length > 1 ? ", on one machine after the other" : ""}.`)),
       setup.serverCard()],
     help("How many do I need?", "One is enough to start. If it fails, devices that are connected stay connected, but nothing can be changed until it is back.",
       "Three, on different machines, let any one of them fail without anyone noticing."))];

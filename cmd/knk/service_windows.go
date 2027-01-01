@@ -9,7 +9,6 @@ import (
 	"log"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -242,9 +241,6 @@ func (h serviceHost) stopped() bool {
 	st, err := s.Query()
 	return err == nil && st.State == svc.Stopped && (st.Win32ExitCode == 0 || st.Win32ExitCode == uint32(windows.ERROR_SERVICE_NEVER_STARTED))
 }
-
-// alone does nothing: no program here ends with the terminal of another.
-func alone(*exec.Cmd) {}
 
 // restart ends the service the hard way. Windows starts one that ended like
 // that again by itself, as it was told to when the service was installed. So it

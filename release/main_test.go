@@ -157,28 +157,25 @@ func TestPackages(t *testing.T) {
 // 'knk update' asks for these files by name, and takes the program out.
 func TestUpdateFindsItsFiles(t *testing.T) {
 	for _, x := range targets {
-		if x.program != "knk" {
-			continue
-		}
-		if got := update.Archive(version.Knock, x.os, x.arch); got != x.archive() {
+		if got := update.Archive(x.program, version.Knock, x.os, x.arch); got != x.archive() {
 			t.Errorf("asks for %s, and it is %s", got, x.archive())
 		}
-		pack, called := packTar, "knk"
+		pack, called := packTar, x.program
 		if x.os == "windows" {
-			pack, called = packZip, "knk.exe"
+			pack, called = packZip, x.program+".exe"
 		}
 		b, err := pack(x.folder(), time.Unix(1_800_000_000, 0), []file{{"LICENSE.txt", 0o644, []byte("terms")}, {called, 0o755, []byte("the program")}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := update.Program(b, version.Knock, x.os, x.arch); err != nil || string(got) != "the program" {
+		if got, err := update.Program(b, x.program, version.Knock, x.os, x.arch); err != nil || string(got) != "the program" {
 			t.Errorf("%s: %q %v", x.archive(), got, err)
 		}
-		if _, err := update.Program(b, "9.9.9", x.os, x.arch); err == nil {
+		if _, err := update.Program(b, x.program, "9.9.9", x.os, x.arch); err == nil {
 			t.Errorf("%s: takes a program of another version", x.archive())
 		}
-		if p := x.pkg(nil, nil); x.os == "linux" && (update.Deb(version.Knock, x.arch) != p.debName() || update.RPM(version.Knock, x.arch) != p.rpmName()) {
-			t.Errorf("asks for %s and %s, and they are %s and %s", update.Deb(version.Knock, x.arch), update.RPM(version.Knock, x.arch), p.debName(), p.rpmName())
+		if p := x.pkg(nil, nil); x.os == "linux" && (update.Deb(x.program, version.Knock, x.arch) != p.debName() || update.RPM(x.program, version.Knock, x.arch) != p.rpmName()) {
+			t.Errorf("asks for %s and %s, and they are %s and %s", update.Deb(x.program, version.Knock, x.arch), update.RPM(x.program, version.Knock, x.arch), p.debName(), p.rpmName())
 		}
 	}
 }
@@ -385,7 +382,7 @@ func TestPublish(t *testing.T) {
 		}
 		write(t, 0o644, text, repo, "release", f)
 	}
-	for _, f := range []string{"go.mod", "go.sum", "internal/update/update.go", "internal/update/files.go"} {
+	for _, f := range []string{"go.mod", "go.sum", "internal/update/update.go", "internal/update/files.go", "internal/update/install.go", "internal/update/install_unix.go"} {
 		b, err := os.ReadFile(filepath.Join("..", f))
 		if err != nil {
 			t.Fatal(err)

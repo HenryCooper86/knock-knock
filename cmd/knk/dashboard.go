@@ -372,6 +372,9 @@ type webServer struct {
 	Addr    string `json:"addr"`
 	State   string `json:"state"`
 	Working bool   `json:"working"`
+	Knock   string `json:"knock,omitempty"`
+	Old     bool   `json:"old,omitempty"`     // another server or this computer has a newer one
+	ByHand  bool   `json:"by_hand,omitempty"` // it is from before servers could update
 }
 
 type (
@@ -713,7 +716,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	out := webState{
 		Stops: d.stop != nil, Shortcut: shortcutPath(), KeyFile: filepath.Join(string(s.dir), adminFile),
 		Start: d.start, Network: s.log.Name(), ID: s.Network.String(), Admin: trust.PublicKey(s.key).String(), Range: s.log.Prefix().String(), JoinLink: s.link(link.Join, trust.Key{}).String(),
-		Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
+		Servers: []webServer{}, Devices: []webDevice{}, Routes: []webRoute{}, DNS: []webDNS{}, Invites: []webInvite{}, Waiting: []webWaiting{}, Policy: policy.Example,
 	}
 	if c, _ := s.log.SignIn(); c.Issuer != "" {
 		out.SignIn, out.ByCode = c.Issuer, c.ByCode
@@ -735,8 +738,12 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	}
 	if list, err := s.serverStates(ctx); err != nil {
 		return nil, err
-	} else if len(list) == 0 {
-		out.Servers = []webServer{{Addr: s.Server, State: "active", Working: true}}
+	} else if most := newestOf(list); len(s.log.Servers()) == 0 {
+		one := webServer{s.Server, "active", true, silent, false, true}
+		if len(list) == 1 && list[0].Knock != "" {
+			one.Knock, one.Old, one.ByHand = list[0].Knock, olderThan(list[0], most), false
+		}
+		out.Servers = []webServer{one}
 		out.Advice = advice(1, 1, 1)
 	} else {
 		voters, current, leaving := 0, 0, 0
@@ -752,7 +759,7 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		}
 		out.Advice = strings.ReplaceAll(advice(len(list)-leaving, voters, current), "\n", " ")
 		for _, x := range list {
-			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online})
+			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online, knockOf(list, x), olderThan(x, most), isSilent(list, x)})
 		}
 	}
 	seen, err := s.hear(ctx)

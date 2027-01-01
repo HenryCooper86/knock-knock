@@ -9,12 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/HenryCooper86/knock-knock/internal/node"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
@@ -108,98 +106,26 @@ func wayOf(ctx context.Context, self string) updateWay {
 	if prefix, rest, ok := strings.Cut(self, "/Cellar/knk/"); ok && rest != "" {
 		return updateWay{how: "with Homebrew", run: func(ctx context.Context, r *update.Release) error { return withHomebrew(ctx, r, prefix) }}
 	}
-	if runtime.GOOS == "linux" {
-		if out, err := exec.CommandContext(ctx, "dpkg-query", "-S", self).Output(); err == nil && strings.HasPrefix(string(out), "knk:") {
-			return updateWay{"with dpkg", true, func(ctx context.Context, r *update.Release) error {
-				return withPackage(ctx, r, self, update.Deb(r.Version, runtime.GOARCH), "dpkg", "-i")
-			}}
-		}
-		if out, err := exec.CommandContext(ctx, "rpm", "-qf", "--qf", "%{NAME}", self).Output(); err == nil && string(out) == "knk" {
-			// The signature that counts was checked, and the package has none.
-			return updateWay{"with rpm", true, func(ctx context.Context, r *update.Release) error {
-				return withPackage(ctx, r, self, update.RPM(r.Version, runtime.GOARCH), "rpm", "-U", "--nosignature")
-			}}
-		}
+	if tool := update.Installed(ctx, self, "knk"); tool != "" {
+		return updateWay{"with " + string(tool), true, func(ctx context.Context, r *update.Release) error { return withPackage(ctx, r, self, tool) }}
 	}
 	_, service := theHost().installed()
-	return updateWay{"in place of " + self, service || !canWrite(filepath.Dir(self)), func(ctx context.Context, r *update.Release) error { return inPlace(ctx, r, self) }}
-}
-
-func canWrite(dir string) bool {
-	f, err := os.CreateTemp(dir, ".knk-*")
-	if err != nil {
-		return false
-	}
-	f.Close()
-	os.Remove(f.Name())
-	return true
-}
-
-// download gets a file of the release and shows how far it is.
-func download(ctx context.Context, r *update.Release, name string) ([]byte, error) {
-	fmt.Printf("Downloading %s\n", name)
-	var tell func(done, size int64)
-	if fi, err := os.Stderr.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		last := int64(-1)
-		tell = func(done, size int64) {
-			if size > 0 && done*100/size != last {
-				last = done * 100 / size
-				fmt.Fprintf(os.Stderr, "\r%3d%%", last)
-			}
-		}
-		defer fmt.Fprint(os.Stderr, "\r    \r")
-	}
-	return r.Download(ctx, name, tell)
-}
-
-// toTheEnd runs a program that must not be broken off, because then there
-// would be half an update. This terminal may have come through the network, and
-// be gone in a moment.
-func toTheEnd(name string, args ...string) error {
-	signal.Ignore(syscall.SIGPIPE)
-	c := exec.Command(name, args...)
-	alone(c)
-	c.Stdout, c.Stderr = deaf{os.Stdout}, deaf{os.Stderr}
-	return c.Run()
-}
-
-// deaf writes to a terminal that may be gone.
-type deaf struct{ to *os.File }
-
-func (d deaf) Write(b []byte) (int, error) {
-	d.to.Write(b)
-	return len(b), nil
+	return updateWay{"in place of " + self, service || !update.CanWrite(filepath.Dir(self)), func(ctx context.Context, r *update.Release) error { return inPlace(ctx, r, self) }}
 }
 
 // isNow makes sure that a program is the knk of this version, and runs here.
-func isNow(program, want string) error {
-	out, err := exec.Command(program, "version").CombinedOutput()
-	if says := strings.TrimSpace(string(out)); err != nil || says != "knk "+want {
-		return fmt.Errorf("knk %s does not run on this computer: %s (%v)", want, says, err)
-	}
-	return nil
-}
+func isNow(program, want string) error { return update.Runs(program, "knk "+want, "version") }
 
 // withPackage installs the package of this system. What it runs when it is
 // installed updates the service.
-func withPackage(ctx context.Context, r *update.Release, self, name string, tool ...string) error {
-	b, err := download(ctx, r, name)
+func withPackage(ctx context.Context, r *update.Release, self string, tool update.Tool) error {
+	name := tool.File("knk", r.Version)
+	b, err := r.Fetch(ctx, name)
 	if err != nil {
 		return err
 	}
-	// Not where TMPDIR says: it may have come from a user, and that user could
-	// then put another file in this one's place.
-	dir, err := os.MkdirTemp("/var/cache", "knk-update-")
-	if err != nil {
+	if err := tool.Install(name, b); err != nil {
 		return err
-	}
-	defer os.RemoveAll(dir)
-	file := filepath.Join(dir, name)
-	if err := os.WriteFile(file, b, 0o600); err != nil {
-		return err
-	}
-	if err := toTheEnd(tool[0], append(tool[1:], file)...); err != nil {
-		return fmt.Errorf("%s could not install %s: %w", tool[0], name, err)
 	}
 	if err := isNow(self, r.Version); err != nil {
 		return err
@@ -217,11 +143,11 @@ func withPackage(ctx context.Context, r *update.Release, self, name string, tool
 // inPlace puts the program where this one is. The service goes first: if the
 // new one does not work here, everything stays as it was.
 func inPlace(ctx context.Context, r *update.Release, self string) error {
-	b, err := download(ctx, r, update.Archive(r.Version, runtime.GOOS, runtime.GOARCH))
+	b, err := r.Fetch(ctx, update.Archive("knk", r.Version, runtime.GOOS, runtime.GOARCH))
 	if err != nil {
 		return err
 	}
-	program, err := update.Program(b, r.Version, runtime.GOOS, runtime.GOARCH)
+	program, err := update.Program(b, "knk", r.Version, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
@@ -241,7 +167,7 @@ func inPlace(ctx context.Context, r *update.Release, self string) error {
 		if !x.wanted {
 			continue
 		}
-		if *x.at, err = put(filepath.Dir(x.bin), program); err != nil {
+		if *x.at, err = update.Put(filepath.Dir(x.bin), program); err != nil {
 			return err
 		}
 		defer os.Remove(*x.at)
@@ -250,7 +176,7 @@ func inPlace(ctx context.Context, r *update.Release, self string) error {
 		}
 	}
 	if forService != "" {
-		if err := toTheEnd(forService, "service", "update"); err != nil {
+		if err := update.ToTheEnd(forService, "service", "update"); err != nil {
 			return errors.New("the service could not be updated, so this knk stays as it is too")
 		}
 	}
@@ -267,24 +193,6 @@ func inPlace(ctx context.Context, r *update.Release, self string) error {
 		fmt.Printf("The knock service is stopped and stays so. To start it with this knk: %sknk service update\n", sudo)
 	}
 	return nil
-}
-
-// put writes a program into a folder, under a name of its own.
-func put(dir string, program []byte) (string, error) {
-	name := ".knk-*"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	f, err := os.CreateTemp(dir, name)
-	if err != nil {
-		return "", err
-	}
-	_, err = f.Write(program)
-	if err = errors.Join(err, f.Chmod(0o755), f.Sync(), f.Close()); err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
 }
 
 // withHomebrew has Homebrew build the new knk, after it made sure that Homebrew

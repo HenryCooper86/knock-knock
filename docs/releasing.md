@@ -85,8 +85,8 @@ Then add a line for the key to `internal/update/signers`:
 and put its fingerprint (`ssh-keygen -lf ~/.ssh/knock-release-1.pub`) on the website, where people are told to compare
 it. Nobody else can see from a signature that a finger was there; that protects you, and proves nothing to others.
 
-**`knk update` knows only the keys that were in `signers` when that `knk` was built.** So a new key first needs a release that
-has it in `signers` and is signed with an old key. Devices that skip that release refuse the ones after it, and have to be updated by
+**`knk update` and `knock-server update` know only the keys that were in `signers` when that program was built.** So a new key first needs a release that
+has it in `signers` and is signed with an old key. Devices and servers that skip that release refuse the ones after it, and have to be updated by
 hand. That is a reason to have a second key in `signers` before it is needed. `publish` asks once more if the version before
 would refuse the release.
 
@@ -137,7 +137,8 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
    `brew info go` says which it is.
 
 A release that is public cannot be changed any more: GitHub locks its files and its tag. If something is wrong with
-it, say so in its notes, or delete it, and make the next one. A number is never used twice.
+it, say so in its notes, and make the next one. Do not delete it: before a server that runs it is updated, it gets this release once more
+as its way back, and it refuses to update without one. A number is never used twice.
 
 If it says that GitHub's files are different, do not publish. Either the two builds used different versions of Go, or
 somebody changed something.
@@ -145,10 +146,10 @@ somebody changed something.
 ## If a release key is lost or stolen
 
 - **Lost,** as when its computer breaks: leave its line in `internal/update/signers`, because the releases it signed need it. With a
-  second key, sign with that. Without one, `knk update` refuses every later release, so people have to install the next one by
+  second key, sign with that. Without one, `knk update` and `knock-server update` refuse every later release, so people have to install the next one by
   hand. Make a new key, and say on the website that it is new: people who kept the
   old `signers` have to compare the fingerprint again.
 - **Stolen:** take its line out of `internal/update/signers` at once, and say where people will see it that they should delete that line
-  from the `signers` they kept, because theirs still accepts it. Every `knk` from before accepts it
+  from the `signers` they kept, because theirs still accepts it. Every `knk` and `knock-server` from before accepts it
   too when it updates, until it is updated by hand. The releases it signed no longer pass then, so make a new
   one with another key.

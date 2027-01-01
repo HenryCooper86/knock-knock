@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HenryCooper86/knock-knock/internal/api"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // newNetwork creates a network on a server that others can join, which the one
@@ -69,4 +71,40 @@ func TestTheLastCompleteCopyStays(t *testing.T) {
 	}
 	// The one without a copy can go.
 	n.ok(s.removeServer(t.Context(), away.Addr))
+}
+
+func TestOutdatedServers(t *testing.T) {
+	defer func(v string) { version.Knock = v }(version.Knock)
+	version.Knock = "1.2.0"
+	list := func(versions ...string) (out []api.ServerState) {
+		for i, v := range versions {
+			out = append(out, api.ServerState{Server: trust.Server{Addr: string(rune('a'+i)) + ":1"}, Knock: v})
+		}
+		return
+	}
+	old := list("1.1.0", "1.2.0")
+	old[0].Leaving = true // it must not be stopped
+	mixed := list("1.2.0", "", "", "1.1.0")
+	mixed[0].Active, mixed[0].Online, mixed[1].Online = true, true, true // the third cannot be reached
+	before := list("", "")
+	before[0].Active, before[0].Online, before[1].Online = true, true, true // the active one cannot tell about the other
+	for _, x := range []struct {
+		list []api.ServerState
+		want string
+	}{
+		{nil, ""},
+		{old, ""},
+		{before, "From before 0.8.0, so without a command to update: a:1. Install the newer package"},
+		{list("1.2.0", "1.2.0"), ""},
+		{list("", ""), ""}, // nobody knows
+		{list("1.1.9"), "a:1 runs an older knock than 1.2.0."},
+		{list("1.3.0", "1.2.0", "", "1.1.0"), "b:1, d:1 run an older knock than 1.3.0."},
+	} {
+		if got := outdated(x.list); x.want == "" && got != "" || !strings.HasPrefix(got, x.want) || strings.Contains(got, "older") && !strings.HasSuffix(got, ": sudo knock-server update") {
+			t.Errorf("%+v: %q", x.list, got)
+		}
+	}
+	if got := outdated(mixed); !strings.HasPrefix(got, "d:1 runs an older knock than 1.2.0.") || !strings.Contains(got, "\nFrom before 0.8.0, so without a command to update: b:1.") {
+		t.Errorf("a mixed network: %q", got)
+	}
 }

@@ -213,9 +213,6 @@ func (h serviceHost) stopped() bool {
 	return err == nil && (state == "inactive" || state == "failed")
 }
 
-// alone keeps a program from being ended with this terminal.
-func alone(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
-
 // stop ends the service if it runs. That it did not run is not a failure.
 func (h serviceHost) stop(ctx context.Context) {
 	if h.darwin {

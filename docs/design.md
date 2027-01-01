@@ -498,6 +498,21 @@ keep, and the network could lose them. Remove it, delete its data and add it as 
 Updating: a server that meets an entry from a newer version stops and says so, because it could not follow
 the network. Update the servers one at a time, then the admin's computer.
 
+`knock-server update` gets a release as `knk update` does, with the same signature and the same keys, and only when somebody runs
+it on the server. Nobody can start it from elsewhere, not even the admin: that would be a way into the machine, which the server
+does not have now. What is different is what an update can break. One that fails on a server can stop changes for everybody, so it
+gets the release that runs now too, before it changes anything, and puts it back if the newer one does not keep running for 6
+seconds. Only the program goes back. The data stays as it is, because a server must not forget what it promised to
+keep. With three servers, restarting one while another is down would stop changes as well, so it asks the
+server that runs whether the others can go on without it: whether those with a vote that answer and have a complete copy are a majority. The server tells
+systemd that every few seconds, as the text that `systemctl status` shows, so this needs no other way into the server. Only an answer from
+after the update began counts. Two updates that begin in the same moment do not see each other. With two servers there is no such
+majority, so while the first one restarts nothing can be changed, and the update says that.
+
+Each server also says which version it runs, and the active one passes that on to the admin's computer. That is for people to
+look at. A hostile server can say anything there, and the most it gets is that somebody runs an update, which
+checks for itself.
+
 **As a service.** The package for Linux has a systemd unit for the server. The server needs no rights on its
 machine, so it gets none: it runs as a user that exists only for it, may write to its own folder and to no other
 of the machine, sees no home folders and no devices, and may not become anyone else. Whoever breaks into the server can do

@@ -25,29 +25,19 @@ func main() {
 	}
 }
 
-// ready tells systemd, if that started this server, that it answers now. So
-// "systemctl start" says when one does not. See sd_notify(3).
-func ready() {
-	socket := os.Getenv("NOTIFY_SOCKET")
-	if socket == "" {
-		return
-	}
-	c, err := net.Dial("unixgram", socket)
-	if err == nil {
-		_, err = c.Write([]byte("READY=1"))
-		c.Close()
-	}
-	if err != nil {
-		slog.Warn("telling systemd that this server answers", "err", err)
-	}
-}
-
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		return updateCommand(os.Args[2:])
+	}
 	data := flag.String("data", "/var/lib/knock-server", "directory for the server database")
 	listen := flag.String("listen", ":8443", "address to listen on")
 	advertise := flag.String("advertise", "", "host:port devices use to reach this server (required)")
 	takeOver := flag.Bool("take-over", false, "make this server continue without the others, then exit; only if most of them are lost for good")
 	says := flag.Bool("version", false, "print the version, then exit")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), "Run the server:\n  knock-server --advertise <host:port> [options]\nInstall the newest release, if this one is older:\n  sudo knock-server update [--check] [--yes]\n\nOptions:\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *says {
 		fmt.Println("knock-server", version.Knock)
@@ -94,9 +84,14 @@ func run() error {
 		return err
 	}
 	slog.Info("listening", "addr", ln.Addr(), "advertise", *advertise)
-	ready()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("NOTIFY_SOCKET") != "" {
+		if err := tell("READY=1"); err != nil {
+			slog.Warn("telling systemd that this server answers", "err", err)
+		}
+		go report(ctx, s)
+	}
 	go server.ServeSTUN(ctx, pc)
 	return s.Serve(ctx, ln)
 }

@@ -93,12 +93,9 @@ func (p pkg) deb(at time.Time) ([]byte, error) {
 	for _, f := range p.files {
 		size += len(f.data)
 	}
-	more := ""
-	if p.name == "knk" {
-		more = "Recommends: ca-certificates\n" // for 'knk update', which asks GitHub; Fedora always has it
-	}
-	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: knock-knock, %s/issues\nInstalled-Size: %d\n%sSection: net\nPriority: optional\nHomepage: %s\nDescription: %s\n %s\n",
-		p.name, version.Knock, p.arch, homepage, size/1024, more, homepage, p.summary, strings.ReplaceAll(p.text, "\n", "\n "))
+	// An update asks GitHub, which takes the certificates. Fedora always has them.
+	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: knock-knock, %s/issues\nInstalled-Size: %d\nRecommends: ca-certificates\nSection: net\nPriority: optional\nHomepage: %s\nDescription: %s\n %s\n",
+		p.name, version.Knock, p.arch, homepage, size/1024, homepage, p.summary, strings.ReplaceAll(p.text, "\n", "\n "))
 	about := []file{{"control", 0o644, []byte(control)}}
 	var own strings.Builder
 	for _, f := range p.files {

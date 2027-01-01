@@ -10,40 +10,40 @@ import (
 	"io"
 )
 
-// The names of the files of a release with knk in them, for a system and a
-// kind of processor as Go calls them. The release tool has a test that it makes
-// them.
+// The names of the files of a release with knk or knock-server in them, for a
+// system and a kind of processor as Go calls them. The release tool has a test
+// that it makes them.
 
 // Archive is the file with just the program.
-func Archive(version, system, arch string) string {
+func Archive(program, version, system, arch string) string {
 	end := ".tar.gz"
 	if system == "windows" {
 		end = ".zip"
 	}
-	return folder(version, system, arch) + end
+	return folder(program, version, system, arch) + end
 }
 
 // Deb is the package for Debian and its relatives.
-func Deb(version, arch string) string { return "knk_" + version + "_" + arch + ".deb" }
+func Deb(program, version, arch string) string { return program + "_" + version + "_" + arch + ".deb" }
 
 // RPM is the package for Fedora, Red Hat and their relatives.
-func RPM(version, arch string) string {
+func RPM(program, version, arch string) string {
 	if other := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[arch]; other != "" {
 		arch = other
 	}
-	return "knk-" + version + "-1." + arch + ".rpm"
+	return program + "-" + version + "-1." + arch + ".rpm"
 }
 
 // Formula is what tells Homebrew how to build knk.
 const Formula = "knk.rb"
 
-func folder(version, system, arch string) string {
-	return "knk_" + version + "_" + system + "_" + arch
+func folder(program, version, system, arch string) string {
+	return program + "_" + version + "_" + system + "_" + arch
 }
 
-// Program takes knk out of the archive for a system.
-func Program(archive []byte, version, system, arch string) ([]byte, error) {
-	name := folder(version, system, arch) + "/knk"
+// Program takes a program out of its archive for a system.
+func Program(archive []byte, program, version, system, arch string) ([]byte, error) {
+	name := folder(program, version, system, arch) + "/" + program
 	if system == "windows" {
 		z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 		if err != nil {
