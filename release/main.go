@@ -120,8 +120,8 @@ func (t target) settings(toolchain string) []string {
 		"GOOS="+t.os, "GOARCH="+t.arch, "GOAMD64=v1", "GOARM64=v8.0")
 }
 
-// build makes every archive and package, and the list of their checksums, in a
-// new folder.
+// build makes every archive and package, what Homebrew needs, and the list of
+// their checksums, in a new folder.
 // The same source gives the same bytes on every computer.
 func build(ctx context.Context, dir string, targets []target) error {
 	tool, err := toolchain(".")
@@ -166,6 +166,9 @@ func build(ctx context.Context, dir string, targets []target) error {
 		}
 	}
 	if err != nil {
+		return err
+	}
+	if err := homebrew(ctx, dir, time.Unix(seconds, 0).UTC()); err != nil {
 		return err
 	}
 	sums, err := checksums(dir)

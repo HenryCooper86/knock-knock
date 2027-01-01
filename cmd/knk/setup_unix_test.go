@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -121,6 +122,40 @@ func TestShortcut(t *testing.T) {
 	}
 	if shellQuote("it's") != `'it'\''s'` || desktopQuote("/a b/knock") != `"/a b/knock"` || desktopQuote("/a/knock") != "/a/knock" {
 		t.Error("quoting")
+	}
+}
+
+// Homebrew deletes the folder of the old version when it updates knk. A
+// shortcut made before that has to open the new one.
+func TestShortcutOutlivesHomebrew(t *testing.T) {
+	top := t.TempDir()
+	version := func(v string) string {
+		p := filepath.Join(top, "Cellar", "knk", v, "bin", "knk")
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(v), 0o755), os.MkdirAll(filepath.Join(top, "opt"), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(filepath.Join(top, "opt", "knk"))
+		if err := os.Symlink("../Cellar/knk/"+v, filepath.Join(top, "opt", "knk")); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old := version("0.6.0")
+	path := lasting(old)
+	if b, _ := os.ReadFile(path); string(b) != "0.6.0" {
+		t.Fatalf("%s has %q", path, b)
+	}
+	version("0.7.0")
+	os.RemoveAll(filepath.Join(top, "Cellar", "knk", "0.6.0"))
+	if b, _ := os.ReadFile(path); string(b) != "0.7.0" {
+		t.Errorf("after an update, %s has %q", path, b)
+	}
+	// Anything else stays as it is, also one that Homebrew does not point at.
+	version("0.8.0")
+	for _, p := range []string{"/usr/bin/knk", "/home/a/Cellar/knk", filepath.Join(top, "Cellar", "knk", "0.7.0", "bin", "knk")} {
+		if got := lasting(p); got != p {
+			t.Errorf("%s became %s", p, got)
+		}
 	}
 }
 

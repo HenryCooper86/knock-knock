@@ -257,7 +257,7 @@ func TestPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	parts, _ := filepath.Glob("linux/*")
-	for _, f := range append(parts, "main.go", "publish.go", "packages.go", "go-license.txt") {
+	for _, f := range append(parts, "main.go", "publish.go", "packages.go", "homebrew.go", "homebrew/knk.rb", "go-license.txt") {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -297,7 +297,7 @@ func TestPublish(t *testing.T) {
 	fresh := func(t *testing.T) {
 		os.RemoveAll(hub)
 		files, err := contents(built)
-		if err != nil || len(files) != 4 { // an archive, two packages and the list
+		if err != nil || len(files) != 6 { // an archive, two packages, the source, the formula and the list
 			t.Fatalf("%d files: %v", len(files), err)
 		}
 		for f, b := range files {
