@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -241,6 +243,12 @@ func part(ctx context.Context, url string, most int64, to *bytes.Buffer, tell fu
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", to.Len()))
 	}
 	res, err := http.DefaultClient.Do(req)
+	if unknown := (x509.UnknownAuthorityError{}); errors.As(err, &unknown) {
+		if runtime.GOOS == "linux" { // a small system may come without the list
+			err = fmt.Errorf("%w (if this computer has no list of certificate authorities, install the package ca-certificates)", err)
+		}
+		return false, err
+	}
 	if err != nil {
 		return true, err
 	}

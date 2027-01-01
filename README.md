@@ -88,7 +88,7 @@ server that you have taken over, to try to break in with.
 
 ## Status
 
-**Version 0.6.0. It works, and it is not ready for production.** It has had no independent
+**Version 0.7.0. It works, and it is not ready for production.** It has had no independent
 security review. The end of the design document lists what else is missing.
 
 | Runs on | As | How far it is |
