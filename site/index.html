@@ -381,19 +381,19 @@
       <tr><th scope="row">Who decides what a device may open</th><td class="us" data-who="knock-knock">Signed rules. Each device checks them and enforces them itself.</td><td data-who="Tailscale, with Tailnet Lock">The control server. It reads the policy and gives each device its filters.</td><td data-who="NetBird">The management server. It sends each device its part of the policy.</td><td data-who="Nebula">A file on each host. A rule changes when files are pushed to the hosts.</td></tr>
       <tr><th scope="row">If the server is taken over</th><td class="us" data-who="knock-knock">It can hide changes, see who talks to whom, and stop. It cannot let anyone in or change a rule. <a href="#server">The whole list</a></td><td data-who="Tailscale, with Tailnet Lock">It cannot add a device. The rules still come from it.</td><td data-who="NetBird">It decides who is in the network and what they may open.</td><td data-who="Nebula">There is no such server. The authority's key is what has to be kept safe.</td></tr>
       <tr><th scope="row">Where the dashboard is</th><td class="us" data-who="knock-knock">On your own computer.</td><td data-who="Tailscale, with Tailnet Lock">On Tailscale's website.</td><td data-who="NetBird">On the server, theirs or yours.</td><td data-who="Nebula">The open-source project has none.</td></tr>
-      <tr><th scope="row">What it does better</th><td class="us" data-who="knock-knock">The server decides nothing. But it runs on Linux and macOS only so far, and has had no independent review.</td><td data-who="Tailscale, with Tailnet Lock">Apps for every system, many years of use, and nothing to run yourself.</td><td data-who="NetBird">Apps for every system, sign-in built in, and hosted for you or by you.</td><td data-who="Nebula">Years of use on very large networks, and no server that decides anything.</td></tr>
+      <tr><th scope="row">What it does better</th><td class="us" data-who="knock-knock">The server decides nothing. But it runs on Linux and macOS, on Windows as a preview, and has had no independent review.</td><td data-who="Tailscale, with Tailnet Lock">Apps for every system, many years of use, and nothing to run yourself.</td><td data-who="NetBird">Apps for every system, sign-in built in, and hosted for you or by you.</td><td data-who="Nebula">Years of use on very large networks, and no server that decides anything.</td></tr>
     </tbody>
   </table>
   <p class="versus-note">Read from <a href="https://tailscale.com/docs/concepts/tailnet-lock-whitepaper">Tailscale's paper on Tailnet Lock</a>, <a href="https://docs.netbird.io/manage/access-control">NetBird's documentation</a> and <a href="https://nebula.defined.net/docs/">Nebula's documentation</a>. Products change. If a line here is no longer right, <a href="https://github.com/HenryCooper86/knock-knock/issues">say so</a> and it will be corrected. The longer study, with a dozen more projects, is <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/comparison.md">in the repository</a>.</p>
 </section>
 
 <section id="setup" class="band">
-  <div class="head"><h2>Set it up</h2><p class="lede"><b>Build it once, and run one command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
+  <div class="head"><h2>Set it up</h2><p class="lede"><b>Install it, and run one command on the server. The rest is buttons, or commands if you prefer them.</b> No ports need to be open on devices.</p></div>
   <div class="setup">
     <div class="work">
       <div class="first"><h3>New to this? Draw it first</h3><p>A drawing board opens in your browser, also before any network exists. Put your devices in groups and draw the rules. The list beside it gives you the command for each step below.</p><code>knk canvas</code></div>
       <ol class="stepper">
-        <li><h3>Build it</h3><p>There are no installers yet. Get <a href="https://github.com/HenryCooper86/knock-knock">the source</a> and build it with Go. The two programs, knk and knock-server, land in the folder bin.</p><code>git clone https://github.com/HenryCooper86/knock-knock</code><code>go build -o bin/ ./cmd/...</code></li>
+        <li><h3>Get it</h3><p>Packages for Linux and a preview for Windows are with <a href="https://github.com/HenryCooper86/knock-knock/releases/latest">the newest release</a>. There are two programs: knk for your computers, and knock-server for the server. On a Mac:</p><code>brew install HenryCooper86/knock-knock/knk</code></li>
         <li><h3>On a Linux server</h3><p>Open TCP and UDP port 8443. It prints a private claim link.</p><code>sudo knock-server --advertise vpn.example.com:8443</code></li>
         <li><h3>On your own computer</h3><p>Open knock and choose Start a new network. It makes the admin key and a recovery kit. In a terminal:</p><code>knk create -</code><code>knk dashboard</code></li>
         <li><h3>On each device</h3><p>Open knock there, choose Connect this computer and paste the link. It shows a code: type that into your dashboard to let the device in. In a terminal:</p><code>sudo knk join knock://…</code><code>sudo knk up</code></li>
@@ -431,7 +431,7 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
     <details><summary>Does it work behind a home router?</summary><p>Behind most, two devices connect straight to each other. When they cannot, a device of yours that you made a relay carries the packets, or else the server does. Neither can read them.</p></details>
     <details><summary>Is this WireGuard?</summary><p>Yes, between every two devices. knock-knock adds who is in the network and who may open what, as a signed list that each device checks.</p></details>
     <details><summary>What does it cost?</summary><p>Nothing. The source is public under the MIT license and you run all of it yourself. There is no hosted service and no paid plan.</p></details>
-    <details><summary>Can I rely on it today?</summary><p>Not for anything that matters. It works and is tested on every change, but it has had no independent security review, and there are no installers yet. <a href="#status">Where it stands</a></p></details>
+    <details><summary>Can I rely on it today?</summary><p>Not for anything that matters. It works and is tested on every change, but it has had no independent security review. <a href="#status">Where it stands</a></p></details>
   </div>
   <aside class="state" id="status" aria-labelledby="status-h">
     <h3 id="status-h">Status</h3>
@@ -440,7 +440,7 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
     <ul class="runs">
       <li class="now"><b>Linux</b><span>today; also the server</span></li>
       <li class="now"><b>macOS</b><span>today</span></li>
-      <li class="next"><b>Windows</b><span>built, being tested</span></li>
+      <li class="next"><b>Windows</b><span>a preview</span></li>
       <li class="next"><b>Android</b><span>built, being tested</span></li>
       <li class="next"><b>iPhone</b><span>built, not yet run on a phone</span></li>
     </ul>
@@ -448,11 +448,12 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
     <ul class="plain">
       <li>It is tested with real programs in containers on every change: joining, rules, names, routers, a router that stops, exits, lost servers, several kinds of home router, a relay of your own, and signing in at a real Pocket ID.</li>
       <li>The source code is public, at <a href="https://github.com/HenryCooper86/knock-knock">github.com/HenryCooper86/knock-knock</a>, under the MIT license, with the design and its limits written out.</li>
+      <li>Every release is signed with a key that is not on GitHub. <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/releasing.md#check-a-release">How to check what you downloaded</a>. Its fingerprint:<br><code class="print">SHA256:u63JJc9gQUjEU6oTvA/bupbLwC72uYHwPXKzH1WwzFw</code></li>
     </ul>
     <h4 class="lab warn">Not yet</h4>
     <ul class="plain">
       <li>It has had no independent security review. Until it has, do not rely on it.</li>
-      <li>There are no releases or installers: you build it from the source, which takes Go.</li>
+      <li>The apps for Android and iPhone are not in the release: they have not run on real phones.</li>
     </ul>
   </aside>
   </div>

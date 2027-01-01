@@ -89,8 +89,7 @@ server that you have taken over, to try to break in with.
 ## Status
 
 **Version 0.6.0. It works, and it is not ready for production.** It has had no independent
-security review, and there is no release to download yet: you build it with Go, as below. The end of
-the design document lists what else is missing.
+security review. The end of the design document lists what else is missing.
 
 | Runs on | As | How far it is |
 | --- | --- | --- |
@@ -104,33 +103,37 @@ The dashboard and the canvas run on the admin's own computer: Linux, macOS or Wi
 
 ## Quick start
 
-    go build -o bin/ ./cmd/...
+Get `knk`, the command for devices and admins, and `knock-server` for the server:
 
-This makes two programs: `knk`, the command for devices and admins, and `knock-server`. Without a
-copy of the repository, `go install github.com/HenryCooper86/knock-knock/cmd/...@latest` puts them
-where Go keeps programs; leave out `./bin/` below.
+- **Mac:** `brew install HenryCooper86/knock-knock/knk`
+- **Linux:** the packages for Debian, Ubuntu, Fedora and Red Hat from the [newest release](https://github.com/HenryCooper86/knock-knock/releases/latest).
+  `sudo apt install ./FILE` or `sudo dnf install ./FILE` installs one.
+- **Windows:** the `.zip` from the same place. It is a preview, and Windows warns about it, because no publisher signed it.
 
-**New to this?** `./bin/knk canvas` opens a drawing board in your browser, also before any
-network exists, and walks you through the steps below. **Prefer buttons?** `./bin/knk dashboard`
+[Every release is signed](docs/releasing.md#check-a-release), and two commands check what you downloaded. To build both
+from the source instead, run `go build -o bin/ ./cmd/...` and write `./bin/` in front of the commands below.
+
+**New to this?** `knk canvas` opens a drawing board in your browser, also before any
+network exists, and walks you through the steps below. **Prefer buttons?** `knk dashboard`
 does everything except starting the server.
 
 1. On a Linux machine that every device can reach, with TCP and UDP 8443 open:
 
-       sudo ./bin/knock-server --advertise vpn.example.com:8443
+       sudo knock-server --advertise vpn.example.com:8443
 
    It prints a private claim link.
 
 2. On your computer:
 
-       ./bin/knk create -        # paste the claim link
-       ./bin/knk invite
+       knk create -        # paste the claim link
+       knk invite
 
    Back up the admin key file it names. Losing it means losing control of the network.
 
 3. On each device:
 
-       sudo ./bin/knk join -     # paste the invite link
-       sudo ./bin/knk up
+       sudo knk join -     # paste the invite link
+       sudo knk up
 
 4. Allow access. Devices cannot reach each other until a policy says so. Write a file:
 
@@ -138,7 +141,7 @@ does everything except starting the server.
 
    and apply it on your computer:
 
-       ./bin/knk policy apply access.txt     # shows what changes and asks first
+       knk policy apply access.txt     # shows what changes and asks first
 
 [The guide](docs/guide.md) has these steps in full and fourteen more: names, networks behind a
 device, relays, sign-in, three servers, several admins, exits, DNS, checks, sharing with a guest,
@@ -151,7 +154,7 @@ recovery, your log system and workflows.
 | [The guide](docs/guide.md) | Every step, with its commands. |
 | [Zero trust](docs/zero-trust.md) | What zero trust asks for, what knock-knock covers and what it does not, and how to set up a network that follows it. |
 | [Design](docs/design.md) | How it works, its limits, and what is still missing before production use. |
-| [Releases](docs/releasing.md) | How a release is made and signed, and how to check one. There has been none yet. |
+| [Releases](docs/releasing.md) | How to check what you downloaded, and how a release is made and signed. |
 | [Security](SECURITY.md) | How to report a problem privately, and what counts as one. |
 | [Comparison](docs/comparison.md) | knock-knock next to NetBird, Tailscale, Nebula, innernet and others: what they have, what we built and what we left out. |
 | [knock.bionicloud.net](https://knock.bionicloud.net) | The website. |

@@ -28,8 +28,7 @@ This is a small project. There is no reward in money.
 
 ## Which versions
 
-The newest release, and `main`. There has been no release yet, so today that is `main`. Older versions get no
-fixes: update instead.
+The newest release, and `main`. Older versions get no fixes: update instead.
 
 ## What counts
 

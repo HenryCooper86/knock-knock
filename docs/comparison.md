@@ -123,8 +123,8 @@ and most of them are smaller than any item above. Checked against the repository
 |---|---|---|
 | A | ~~No license.~~ | **Done:** MIT. |
 | B | ~~The repository is private.~~ | **Done:** public. |
-| C | **No releases.** The programs are built with Go: `go build` in a copy of the repository, or `go install` with its address. | **The way to make them is built:** a tag becomes a draft on GitHub, and the computer with the release key builds the same again, compares, signs and publishes ([releasing.md](releasing.md)). Still missing: the release keys, and the first release. |
-| D | **No install path.** No package and no container image for the server. | **Partly done:** `knk service install`, or Connect in the dashboard, keeps `knk up` running under systemd or launchd, and the dashboard can put a shortcut on the desktop. Packages for Debian and Fedora and their relatives can be made, with a service for `knock-server`, and a Homebrew formula. Still missing: a release that has them, the tap, a server image. |
+| C | ~~No releases.~~ | **Done:** 0.6.0 is the first. A tag becomes a draft on GitHub, and the computer with the release key builds the same again, compares, signs and publishes ([releasing.md](releasing.md)). |
+| D | ~~No install path.~~ | **Done:** packages for Debian and Fedora and their relatives, with a service for `knock-server`; Homebrew on a Mac; a program for Windows that no publisher signed. `knk service install`, or Connect in the dashboard, keeps a device connected. Still missing: an image of the server for containers, and the phone apps. |
 | E | **No upgrade story.** A device that meets a newer kind of log entry stops and says "update every device first". | The version is now in the announcement and on the Devices page. The preview now warns before a rule is turned off while a device runs a knock too old to read that. `knk service update` has the service run a newer program, and puts the old one back if it does not work. Still missing: the same warning for every other newer kind of entry. |
 | F | **Little documentation beyond the README and the design document.** | **Started:** a zero trust page that says what is covered and what is not, with a setup in ten steps; a guide with a section per task; screenshots in the README. Still missing: a threat model page for reviewers, a troubleshooting page. |
 | G | ~~No security policy.~~ | **Done:** [SECURITY.md](../SECURITY.md), and private reports on GitHub. |
@@ -230,8 +230,7 @@ several groups at once, numbers for monitoring).
 1. ~~Device expiry and rules that end.~~ Done.
 2. ~~Several admin keys with limits, then the two-person rule.~~ Done.
 3. ~~Exit nodes with signed DNS.~~ Done on Linux.
-4. ~~License, public repository.~~ Done. Releases and an install path (C, D). Nothing else matters to
-   other people until these exist. ~~The command's name (K).~~ Done.
+4. ~~License, public repository, releases and an install path (C, D), the command's name (K).~~ Done.
 5. ~~Two entries for one position.~~ Done. The other correctness item of H, then hardware protection for the admin key (a passphrase exists).
 6. systemd-resolved (I), since without it DNS does nothing on most Linux desktops.
 7. ~~Policy tests (a), the recovery kit (b), `knk doctor` (h), sharing one device (i), rule templates (o).~~ Done.

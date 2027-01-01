@@ -1,19 +1,19 @@
 # Releases
 
-There has been no release yet. This page says how one is made and how anyone can check it.
+How to check what you downloaded, and how a release is made.
 
 ## What a signature promises
 
 Every release has a list of checksums, `SHA256SUMS`, and a signature of that list, `SHA256SUMS.sig`. The
-signature is made with a **release key** that is on no server: it is in a hardware key that a person has
-to touch. GitHub builds the files, and the computer with the release key builds the same source
+signature is made with a **release key** that is on no server: it is in the security chip of one computer, cannot be
+copied out of it, and signs only after a fingerprint. GitHub builds the files, and the computer with the release key builds the same source
 again. It signs only if every file is the same, byte for byte.
 
 | Someone who | can | cannot |
 | --- | --- | --- |
 | takes over the account on GitHub | take releases away, put up other files, change this page, push to `main` and make it look tested | sign a release |
 | takes over GitHub's build machines | change what is built there, and what is in the repository | get it signed: the second build would be different |
-| steals the computer that signs | use whatever it is signed in to, GitHub too | sign without the hardware key and its PIN |
+| steals the computer that signs | use whatever it is signed in to, GitHub too | sign without the fingerprint |
 | controls that computer while a release is made | have something else signed | |
 | gets a bad change into `main` | have it released, if nobody notices it before the tag | |
 
@@ -56,21 +56,32 @@ To see that the files come from the source, build them yourself, with Git and th
 
 GitHub also keeps a record of where it built each file: `gh attestation verify <file> -R HenryCooper86/knock-knock`.
 
-## Once: make the release keys
+## Once: make the release key
 
-This takes two hardware keys that can do FIDO2. One is for use, the other is the spare and lies somewhere
-else. On a Mac, first `brew install openssh`, because the one Apple ships cannot use them. For each:
+**In the security chip of a Mac** with Touch ID, which takes nothing else. Open the lid, then:
+
+    sc_auth create-ctk-identity -l knock-release-1 -k p-256-ne -t bio
+    cd ~/.ssh && ssh-keygen -w /usr/lib/ssh-keychain.dylib -K -N ""      # press Enter when it asks for a PIN
+    mv id_ecdsa_sk_rk_knock-release-1 knock-release-1
+    mv id_ecdsa_sk_rk_knock-release-1.pub knock-release-1.pub
+
+`-ne` means that the key cannot leave the chip, and `bio` that it asks for a fingerprint each time. The files are of no use
+without the chip. Whoever can add a fingerprint to that Mac can sign, so its password protects the key too.
+
+**Or in a security key** that can do FIDO2, which also works on other systems. On a Mac, first `brew install openssh`,
+because the one Apple ships cannot use it:
 
     ssh-keygen -t ed25519-sk -O application=ssh:knock-release -O verify-required -C "release key 1" -f ~/.ssh/knock-release-1
 
-`verify-required` asks for the hardware key's PIN each time, besides the touch. The file it makes is of no use without
-the hardware key. Then add one line for each to `release/signers`, **both before the first release**:
+Then add a line for the key to `release/signers`:
 
-    release@knock-knock namespaces="knock-release" sk-ssh-ed25519@openssh.com AAAA... release key 1
+    release@knock-knock namespaces="knock-release" sk-... AAAA... release key 1
 
-and put the fingerprints (`ssh-keygen -lf ~/.ssh/knock-release-1.pub`) on the website, where people are told to compare
-them. Nobody else can see from a signature that the PIN and the touch were given; that protects you, and proves nothing to
-others.
+and put its fingerprint (`ssh-keygen -lf ~/.ssh/knock-release-1.pub`) on the website, where people are told to compare
+it. Nobody else can see from a signature that a finger was there; that protects you, and proves nothing to others.
+
+**A second key** in another place, made in either way, is worth having: a key cannot be copied, and is gone with its computer.
+It can be added in any later release, as long as the first one still signs.
 
 ## Once: make the tap
 
@@ -103,6 +114,7 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
 4. On the same computer, which has the tag from you and not from GitHub, and has the release key:
 
        git switch --detach v0.6.0
+       export SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib      # only for a key in the chip of a Mac
        go run ./release publish v0.6.0 --key ~/.ssh/knock-release-1
 
    It refuses to run from any other source than the tag's. It makes sure that the tag is the same on GitHub and part of
@@ -121,8 +133,9 @@ somebody changed something.
 
 ## If a release key is lost or stolen
 
-- **Lost:** use the spare, make a new one and add it. Leave the line of the lost one: the releases it signed
-  need it, and nobody can use it without the PIN.
+- **Lost,** as when its computer breaks: leave its line in `release/signers`, because the releases it signed need it. With a
+  second key, sign with that. Without one, make a new key, and say on the website that it is new: people who kept the
+  old `signers` have to compare the fingerprint again.
 - **Stolen:** take its line out of `release/signers` at once, and say where people will see it that they should delete that line
   from the `signers` they kept, because theirs still accepts it. The releases it signed no longer pass then, so make a new
-  one with the spare.
+  one with another key.

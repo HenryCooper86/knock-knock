@@ -107,8 +107,10 @@ func publish(ctx context.Context, tag, key string) error {
 	if err := sign(ctx, key, filepath.Join(ours, sumsFile)); err != nil {
 		return err
 	}
+	// The chip of a Mac gives an empty signature, and no error, when it does not
+	// recognize the fingerprint.
 	if err := check(ctx, filepath.Join(source, signers), ours); err != nil {
-		return err
+		return fmt.Errorf("%w\nNothing was published. If the fingerprint was not recognized, run this again", err)
 	}
 	if _, err := tell(ctx, nil, "gh", "release", "upload", tag, "-R", repository, "--clobber", filepath.Join(ours, sigFile)); err != nil {
 		return err
@@ -237,9 +239,16 @@ func contents(dir string) (map[string][]byte, error) {
 	return out, nil
 }
 
+// chip is what lets ssh-keygen use a key in the security chip of a Mac. Only
+// the one that Apple ships is sure to work with it.
+const chip = "/usr/lib/ssh-keychain.dylib"
+
 // keygen is the ssh-keygen that signs. The one that Apple ships cannot use a
-// hardware key; Homebrew's can.
+// separate security key; Homebrew's can.
 func keygen() string {
+	if os.Getenv("SSH_SK_PROVIDER") == chip {
+		return "/usr/bin/ssh-keygen"
+	}
 	for _, p := range []string{"/opt/homebrew/opt/openssh/bin/ssh-keygen", "/usr/local/opt/openssh/bin/ssh-keygen"} {
 		if _, err := os.Stat(p); err == nil {
 			return p
@@ -248,13 +257,13 @@ func keygen() string {
 	return "ssh-keygen"
 }
 
-// sign leaves the signature next to the file. A hardware key asks for its PIN
-// and a touch.
+// sign leaves the signature next to the file. The key asks for a fingerprint,
+// or for its PIN and a touch.
 func sign(ctx context.Context, key, file string) error {
 	c := exec.CommandContext(ctx, keygen(), "-Y", "sign", "-f", key, "-n", purpose, file)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
-		return fmt.Errorf("signing: %w (on a Mac, a hardware key needs 'brew install openssh')", err)
+		return fmt.Errorf("signing: %w (a key in the chip of a Mac needs SSH_SK_PROVIDER=%s, an open lid and a fingerprint; a security key needs 'brew install openssh')", err, chip)
 	}
 	return nil
 }
