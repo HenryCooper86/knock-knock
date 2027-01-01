@@ -34,8 +34,8 @@ There are two programs: `knk`, the command for devices and admins, and `knock-se
   [newest release](https://github.com/HenryCooper86/knock-knock/releases/latest). Choose `amd64` or `x86_64` for Intel and AMD,
   `arm64` or `aarch64` for ARM. For any other Linux there is a `.tar.gz` with just the program.
 
-      sudo apt install ./knk_0.6.0_amd64.deb            # Debian, Ubuntu
-      sudo dnf install ./knk-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
+      sudo apt install ./knk_0.7.0_amd64.deb            # Debian, Ubuntu
+      sudo dnf install ./knk-0.7.0-1.x86_64.rpm         # Fedora, Red Hat
 
 - **On Windows:** the `.zip` from the same place; see [On Windows](#on-windows).
 
@@ -68,8 +68,8 @@ Each dialog also shows the command that does the same.
 
 On a Linux machine that every device can reach, with TCP and UDP 8443 open, install the package:
 
-    sudo apt install ./knock-server_0.6.0_amd64.deb            # Debian, Ubuntu
-    sudo dnf install ./knock-server-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
+    sudo apt install ./knock-server_0.7.0_amd64.deb            # Debian, Ubuntu
+    sudo dnf install ./knock-server-0.7.0-1.x86_64.rpm         # Fedora, Red Hat
 
 Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.example.com:8443`, then:
 
@@ -112,8 +112,8 @@ dashboard's "This computer" page does the same with a button.
 
 It gets the newest release from GitHub, checks that it is signed with the release key, and asks before it installs
 anything. It uses the way this `knk` was installed: the package on Linux, Homebrew on a Mac, or else the program in
-place of the old one. The service gets the new one too. `knk` in 0.6.0 cannot do this yet, so go from there to the next
-release by hand: install the newer `knk` as you did the first time, and then run `sudo knk service update`.
+place of the old one. The service gets the new one too. `knk` can do this since 0.7.0. From 0.6.0 go there by
+hand: install the newer `knk` as you did the first time, and then run `sudo knk service update`.
 
 knock never looks for a newer version by itself. When you run `knk update`, GitHub sees your address and the name of the file, which
 says the kind of system and processor; with Homebrew it also sees which version you had. It does not see who you are. With Homebrew, use

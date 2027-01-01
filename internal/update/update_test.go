@@ -13,10 +13,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -298,6 +302,29 @@ func TestDownloadGoesOn(t *testing.T) {
 				t.Errorf("sent %d bytes for %d", sent.Load(), len(data))
 			}
 		})
+	}
+}
+
+// A very small Linux has no list of certificate authorities, and then no site
+// can show who it is.
+func TestNoAuthorities(t *testing.T) {
+	var asked atomic.Int32
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0)
+	s.Config.ConnState = func(_ net.Conn, to http.ConnState) {
+		if to == http.StateNew {
+			asked.Add(1)
+		}
+	}
+	s.StartTLS()
+	defer s.Close()
+	var b bytes.Buffer
+	err := get(t.Context(), s.URL, maxFile, &b, nil)
+	if err == nil || strings.Contains(err.Error(), "ca-certificates") != (runtime.GOOS == "linux") {
+		t.Errorf("says %v", err)
+	}
+	if asked.Load() != 1 {
+		t.Errorf("asked %d times, and no other answer can come", asked.Load())
 	}
 }
 
