@@ -68,10 +68,11 @@ func newTestNet(t *testing.T, flags ...string) *testNet {
 }
 
 // newServer starts a server that nobody has claimed, as knock-server does,
-// and returns its claim link.
+// and returns its claim link. Two of these vote for each other within a
+// heartbeat, so it is longer than for a server that is alone.
 func newServer(t *testing.T) link.Link {
 	t.Helper()
-	s, err := server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 50 * time.Millisecond})
+	s, err := server.Open(server.Config{Path: filepath.Join(t.TempDir(), "s.db"), Heartbeat: 200 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -682,7 +683,7 @@ func TestBrowserPageHidesTheAddress(t *testing.T) {
 }
 
 func TestDashboardShowsServers(t *testing.T) {
-	n := newTestNet(t)
+	n := newNetwork(t)
 	var v stateView
 	n.must("state", nil, &v)
 	if len(v.Servers) != 1 || v.Servers[0].Addr != n.link.Servers[0].Addr || !v.Servers[0].Working {
