@@ -87,9 +87,12 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
    `release/`, which gets to use the key. Then tag exactly that:
 
        git switch main && git pull
+       go run ./cmd/knk version         # the number for the tag
        git log -p v0.5.0..main          # for the first release, all of it: git log -p main
        git tag v0.6.0
        git push origin v0.6.0
+
+   A version's tag cannot be moved or deleted on GitHub. If it was a mistake, use the next number.
 
 3. GitHub builds a draft, which is not public yet. Write on it what is new.
 4. On the same computer, which has the tag from you and not from GitHub, and has the release key:
@@ -104,6 +107,9 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
 5. Give Homebrew the new formula. Take `knk.rb` from the release and check it as above, then put it into the tap as
    `Formula/knk.rb`, commit and push. Homebrew builds with its own Go, so that has to be at least the version in `go.mod`:
    `brew info go` says which it is.
+
+A release that is public cannot be changed any more: GitHub locks its files and its tag. If something is wrong with
+it, say so in its notes, or delete it, and make the next one. A number is never used twice.
 
 If it says that GitHub's files are different, do not publish. Either the two builds used different versions of Go, or
 somebody changed something.

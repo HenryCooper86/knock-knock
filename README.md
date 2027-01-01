@@ -95,7 +95,7 @@ the design document lists what else is missing.
 | Runs on | As | How far it is |
 | --- | --- | --- |
 | Linux | device, router, exit, relay, server | tested with real programs in containers on every change |
-| macOS | device | works |
+| macOS | device | tested on GitHub's Mac machines on every change |
 | Windows | device | new: tested on GitHub's Windows machines only |
 | Android | device, as an app | new: has run in an emulator, on no real phone yet |
 | iPhone | device, as an app | built: its screens have run in a simulator, its tunnel never has |
@@ -152,6 +152,7 @@ recovery, your log system and workflows.
 | [Zero trust](docs/zero-trust.md) | What zero trust asks for, what knock-knock covers and what it does not, and how to set up a network that follows it. |
 | [Design](docs/design.md) | How it works, its limits, and what is still missing before production use. |
 | [Releases](docs/releasing.md) | How a release is made and signed, and how to check one. There has been none yet. |
+| [Security](SECURITY.md) | How to report a problem privately, and what counts as one. |
 | [Comparison](docs/comparison.md) | knock-knock next to NetBird, Tailscale, Nebula, innernet and others: what they have, what we built and what we left out. |
 | [knock.bionicloud.net](https://knock.bionicloud.net) | The website. |
 
