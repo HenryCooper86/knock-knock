@@ -46,6 +46,21 @@ jobs:
       - name: Test
         run: go test -race -timeout 8m ./...
 
+  # So that a change cannot break the next release unseen.
+  release:
+    name: Release build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Everything a release has
+        run: go run ./release build dist
+
   # Builds the app, so that a change to the Go code cannot break it unseen.
   # Nothing runs it here: that takes a phone or an emulator.
   android:
@@ -119,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [run, policy, route, failover, nat, relay, cluster, exit, pocketid]
+        test: [run, policy, route, failover, nat, relay, cluster, exit, pocketid, service]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

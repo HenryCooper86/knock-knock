@@ -184,6 +184,14 @@ The commands stay, and each dialog shows the one that does the same.
   privileges`, or `pkexec`); knock never sees it. Only fixed words reach that command, and the invite
   link travels in a file only this user can read. The program the service runs is copied to a place
   that only root can write, so no user can swap it afterwards.
+- **Updating the service** (`knk service update`) replaces only that copy; the service's file, with the
+  choices in it, stays as it is. The computer may be one that can be reached only through this network,
+  so an update must not leave it cut off. The new program has 30 seconds to answer, to reach a server if the
+  old one had, and to keep answering for 3 more. Otherwise the old one is put back, by giving it its name
+  again, which takes no room on the disk. On Linux and macOS the update goes on when its terminal is gone. Windows
+  ends a program with its window; it still starts the service again by itself, with the new program, but nobody is left
+  to put the old one back. Only one such command runs at a time, and an older program has to be asked for.
+  Nothing updates by itself.
 - **The code of this computer** is the one exception to "the page never shows a code": while this
   computer itself waits to be let in, its page is the device's own screen, and shows the code for
   an admin elsewhere to type. It never shows the code of another device.
@@ -710,7 +718,7 @@ A policy can say what devices must run to open anything:
 - **A server can only make it worse for a device, not better.** It can hide a device's newest
   announcement, and the others then go by an older one or by none, which refuses more, not less. It
   could already cut the device off.
-- A release sets the version of knock when it is built; a build from source says `0.5.0`.
+- The version of knock is in the source (`internal/version`), and a release is tagged with it.
   `knk status` and `knk doctor` say when a requirement is why a connection stays blocked, and
   `knk explain` names what the device lacks.
 - **Previews count it.** The admin's program asks for the announcements before it shows what a

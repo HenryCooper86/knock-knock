@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 const usage = `knk is the command of knock-knock, which connects your devices in a private, encrypted network.
@@ -120,7 +122,10 @@ Device commands:
   sudo knk service install [--router] [--exit-node] [--use-exit NAME] [--relay]
                                              keep this device connected: start knock with the computer,
                                              and again if it stops; 'sudo knk service remove' undoes it
+  sudo knk service update                    after you got a newer knk: make the service run it, with
+                                             the choices it has; if it does not work, the old one is back
   knk status [--json]
+  knk version
   knk whois <address or name> [--json]       who that is, by the signed log: the device, who signed in
                                              on it, its groups. For a program that lets people in by
                                              their knock address. Fails if nobody has it
@@ -168,7 +173,7 @@ var commands = map[string]command{
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand}, "retry": {0, retryCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
-	"join": {1, join}, "up": {0, up}, "status": {0, status}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
+	"join": {1, join}, "up": {0, up}, "status": {0, status}, "version": {0, versionCommand}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
 	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }
 
@@ -176,6 +181,9 @@ func main() {
 	if len(os.Args) < 2 || os.Args[1] == "help" || os.Args[1] == "-h" || os.Args[1] == "--help" {
 		fmt.Print(here(usage))
 		return
+	}
+	if os.Args[1] == "--version" {
+		os.Args[1] = "version"
 	}
 	ends := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if !signal.Ignored(syscall.SIGHUP) { // as it is under nohup
@@ -194,6 +202,13 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, failed, here(err.Error()))
 		os.Exit(1)
+	}
+}
+
+func versionCommand(context.Context, *flag.FlagSet) func([]string) error {
+	return func([]string) error {
+		fmt.Println("knk", version.Knock)
+		return nil
 	}
 }
 

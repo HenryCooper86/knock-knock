@@ -81,6 +81,13 @@ On each device:
 `sudo ./bin/knk service install` keeps it running and starts it with the computer; the
 dashboard's "This computer" page does the same with a button.
 
+**To update knock on a device** that runs it as a service, get or build the newer `knk` and run
+`sudo ./bin/knk service update` with it. The service keeps its choices, such as `--router`. It has its own copy of
+the program, so a newer `knk` alone changes nothing; `knk status` says when the two differ. If the
+newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
+that also happens if the connection you came in on breaks, so you can do this on a computer that you reach only through
+knock. On Windows, leave the window open until it says how it went. To go back to an older knock, add `--downgrade`.
+
 No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
 ### On Windows

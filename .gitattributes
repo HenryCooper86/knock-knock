@@ -1,0 +1,3 @@
+# Every computer gets the files exactly as they are here. Git on Windows would
+# otherwise change the ends of lines, and with them the programs built from them.
+* -text

@@ -115,6 +115,9 @@ func (d Dir) make() error { return mkdir(string(d)) }
 // second would overwrite the first. The lock ends with unlock or the process.
 func (d Dir) Lock() (unlock func(), err error) { return d.lock("lock") }
 
+// LockService stops two commands changing the service that runs this device.
+func (d Dir) LockService() (unlock func(), err error) { return d.lock("service.lock") }
+
 // LockLog waits for its turn to change the saved log.
 func (d Dir) LockLog(ctx context.Context) (unlock func(), err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)

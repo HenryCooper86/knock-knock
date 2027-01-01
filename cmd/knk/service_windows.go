@@ -128,18 +128,27 @@ func (h serviceHost) place(self string) error {
 	if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
 		return err
 	}
-	// A program that runs cannot be written over, but it can be given
-	// another name: the dashboard may be running from this very file.
-	old := h.bin + ".old"
+	return h.swapIn(out.Name())
+}
+
+// swapIn puts a program that is in the same folder in the service's place. One
+// that runs cannot be written over, but it can be given another name: the
+// dashboard may be running from this very file.
+func (h serviceHost) swapIn(program string) (err error) {
+	old, moved := h.bin+".old", false
 	os.Remove(old)
 	for range 20 {
-		if err = os.Rename(out.Name(), h.bin); err == nil {
+		if err = os.Rename(program, h.bin); err == nil {
 			return nil
 		}
 		if os.Rename(h.bin, old) == nil {
+			moved = true
 			continue
 		}
 		time.Sleep(250 * time.Millisecond)
+	}
+	if moved {
+		os.Rename(old, h.bin)
 	}
 	return fmt.Errorf("replacing %s: %w", h.bin, err)
 }
@@ -163,9 +172,9 @@ func (h serviceHost) install(ctx context.Context, self string, o upOptions, chec
 	s, oerr := m.OpenService(h.name)
 	if oerr == nil {
 		defer s.Close()
-		was, err := s.Config()
-		if err != nil {
-			return err
+		was, cerr := s.Config() // not err, which says below how this ended
+		if cerr != nil {
+			return cerr
 		}
 		// One that is running holds the status socket and the network
 		// interface. While it is being replaced Windows must not start
@@ -219,6 +228,64 @@ func (h serviceHost) install(ctx context.Context, self string, o upOptions, chec
 		return err
 	}
 	return nil
+}
+
+// restart ends the service the hard way. Windows starts one that ended like
+// that again by itself, as it was told to when the service was installed. So it
+// also happens if this program is gone by then, as when the terminal it runs in
+// came through the network.
+func (h serviceHost) restart(ctx context.Context) error {
+	s, err := h.open(windows.SERVICE_QUERY_STATUS | windows.SERVICE_START)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	st, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if st.State != svc.Stopped && (st.ProcessId == 0 || kill(st.ProcessId) != nil) {
+		h.stop(ctx)
+	}
+	// There is no need to wait until Windows does it.
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		if err = s.Start(); err == nil || errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
+			return nil
+		}
+		if time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+// kill ends a process and waits until it has ended.
+func kill(pid uint32) error {
+	// Administrators may end what runs as the system, once they say that they
+	// want to use that right.
+	var token windows.Token
+	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token) == nil {
+		defer token.Close()
+		use := windows.Tokenprivileges{PrivilegeCount: 1}
+		use.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+		if windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeDebugPrivilege"), &use.Privileges[0].Luid) == nil {
+			windows.AdjustTokenPrivileges(token, false, &use, 0, nil, nil)
+		}
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(p)
+	if err := windows.TerminateProcess(p, 1); err != nil {
+		return err
+	}
+	_, err = windows.WaitForSingleObject(p, 10_000)
+	return err
+}
+
+// saysWhy is where to read what the service said.
+func (h serviceHost) saysWhy() string {
+	return "see " + filepath.Join(string(stateDir()), serviceLog)
 }
 
 // stop ends the service if it runs, and waits until it has. That it did not

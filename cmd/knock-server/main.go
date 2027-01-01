@@ -15,6 +15,7 @@ import (
 	"github.com/HenryCooper86/knock-knock/internal/link"
 	"github.com/HenryCooper86/knock-knock/internal/server"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 func main() {
@@ -29,7 +30,12 @@ func run() error {
 	listen := flag.String("listen", ":8443", "address to listen on")
 	advertise := flag.String("advertise", "", "host:port devices use to reach this server (required)")
 	takeOver := flag.Bool("take-over", false, "make this server continue without the others, then exit; only if most of them are lost for good")
+	says := flag.Bool("version", false, "print the version, then exit")
 	flag.Parse()
+	if *says {
+		fmt.Println("knock-server", version.Knock)
+		return nil
+	}
 	if flag.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", flag.Arg(0))
 	}

@@ -2,7 +2,7 @@
 package version
 
 // Knock is the version every device reports about itself. A requirement in
-// the rules can ask for a least one. A release sets it when it is built:
-//
-//	go build -ldflags "-X github.com/HenryCooper86/knock-knock/internal/version.Knock=0.5.0" ./cmd/knk
+// the rules can ask for a least one. A release is tagged with it, so it is
+// changed here and nowhere else. It is a variable only for the tests that need
+// a program of another version.
 var Knock = "0.5.0"
