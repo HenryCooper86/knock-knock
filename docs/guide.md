@@ -105,13 +105,27 @@ On each device:
 `sudo knk service install` keeps it running and starts it with the computer; the
 dashboard's "This computer" page does the same with a button.
 
-**To update knock on a device** that runs it as a service, get the newer `knk` and run
-`sudo knk service update` with it. The service keeps its choices, such as `--router`. It has its own copy of
-the program, so a newer `knk` alone changes nothing; `knk status` says when the two differ. If the
-newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
+**To update knock on a device:**
+
+    knk update --check      # only says whether there is a newer one
+    sudo knk update         # installs it; with Homebrew without sudo
+
+It gets the newest release from GitHub, checks that it is signed with the release key, and asks before it installs
+anything. It uses the way this `knk` was installed: the package on Linux, Homebrew on a Mac, or else the program in
+place of the old one. The service gets the new one too. `knk` in 0.6.0 cannot do this yet, so go from there to the next
+release by hand: install the newer `knk` as you did the first time, and then run `sudo knk service update`.
+
+knock never looks for a newer version by itself. When you run `knk update`, GitHub sees your address and the name of the file, which
+says the kind of system and processor; with Homebrew it also sees which version you had. It does not see who you are. With Homebrew, use
+`knk update` and not `brew upgrade`: only the first checks the signature. `knk status` says when another of your devices runs a newer knock, which it knows from that device.
+`knk update` does not update `knock-server`: install its newer package.
+
+The service keeps its choices, such as `--router`. It has its own copy of the program, so a newer `knk` that came
+another way, as with `brew upgrade`, changes nothing until you run `sudo knk service update`; `knk status` says when the
+two differ. If the newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
 that also happens if the connection you came in on breaks, so you can do this on a computer that you reach only through
 knock. On Windows, leave the window open until it says how it went. To go back to an older knock, add `--downgrade`.
-On Linux, installing a newer package does this update by itself, unless you stopped the service. After `brew upgrade`, run the command. Removing the package also removes the service, and keeps the device's keys.
+On Linux, installing a newer package does this update by itself, unless you stopped the service. Removing the package also removes the service, and keeps the device's keys.
 
 No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 

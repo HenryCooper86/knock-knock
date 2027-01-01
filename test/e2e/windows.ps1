@@ -17,6 +17,7 @@ $env:KNOCK_ADMIN_DIR = Join-Path $work 'admin'
 $knk = Join-Path $work 'knk.exe'
 $server = $null
 $up = $null
+$hub = $null
 
 function Check($what) { if ($LASTEXITCODE -ne 0) { throw "FAILED: $what" } }
 function WaitFor($what, [scriptblock]$test) {
@@ -117,6 +118,42 @@ try {
   Stop-Process -Id $update.Id -Force -ErrorAction SilentlyContinue
   WaitFor 'the newest one to run' { Runs '9.9.2' }
 
+  Write-Host '== knk update'
+  # A release as GitHub would have it, signed with a key made for this test.
+  $key = Join-Path $work 'key'
+  ssh-keygen -q -t ed25519 -N '' -C test -f $key
+  Check 'making a key'
+  $signers = Join-Path $work 'signers'
+  [IO.File]::WriteAllText($signers, "release@knock-knock namespaces=`"knock-release`" $(Get-Content "$key.pub")`n")
+  @{ Replace = @{ (Join-Path $PWD 'internal\update\signers') = $signers } } | ConvertTo-Json | Set-Content (Join-Path $work 'overlay.json')
+  $place = 'github.com/HenryCooper86/knock-knock/internal/update.base=http://127.0.0.1:8099'
+  $tool = New-Item -ItemType Directory (Join-Path $work 'tool')
+  $own = Join-Path $tool 'knk.exe'
+  go build -overlay (Join-Path $work 'overlay.json') -ldflags "-X $variable=9.9.2 -X $place" -o $own ./cmd/knk
+  Check 'building one that knows the key'
+  $fresh = Join-Path $work 'fresh.exe'
+  go build -overlay (Join-Path $work 'overlay.json') -ldflags "-X $variable=9.9.4 -X $place" -o $fresh ./cmd/knk
+  Check 'building the one to update to'
+  $name = "knk_9.9.4_windows_$(go env GOARCH)"
+  $files = New-Item -ItemType Directory (Join-Path $work 'hub\download\v9.9.4')
+  $latest = New-Item -ItemType Directory (Join-Path $work 'hub\latest\download')
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::Open((Join-Path $files "$name.zip"), 'Create')
+  [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $fresh, "$name/knk.exe") | Out-Null
+  $zip.Dispose()
+  [IO.File]::WriteAllText((Join-Path $files 'knk_9.9.4_source.tar.gz'), 'source')
+  $sums = Join-Path $latest 'SHA256SUMS'
+  [IO.File]::WriteAllText($sums, -join (Get-ChildItem $files | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $($_.Name)`n" }))
+  ssh-keygen -q -Y sign -n knock-release -f $key $sums
+  Check 'signing the release'
+  $hub = Start-Process python -ArgumentList '-m', 'http.server', '8099', '--bind', '127.0.0.1', '--directory', (Join-Path $work 'hub') -PassThru -NoNewWindow -RedirectStandardError (Join-Path $work 'hub.err')
+  WaitFor 'the place with the release' { try { (Invoke-WebRequest http://127.0.0.1:8099/latest/download/SHA256SUMS).StatusCode -eq 200 } catch { $false } }
+  & $own update --yes
+  Check 'updating'
+  if ((& $own version) -ne 'knk 9.9.4') { throw "FAILED: the command is $(& $own version)" }
+  if (-not (Runs '9.9.4')) { throw 'FAILED: the service does not run it' }
+  Same
+
   Write-Host '== remove the service'
   & $knk service remove
   Check 'removing the service'
@@ -136,6 +173,7 @@ finally {
   if ($up) { Stop-Process -Id $up.Id -Force -ErrorAction SilentlyContinue }
   if (Get-Service knock -ErrorAction SilentlyContinue) { & $knk service remove }
   if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+  if ($hub) { Stop-Process -Id $hub.Id -Force -ErrorAction SilentlyContinue }
   Get-NetFirewallRule -Group 'knock-knock' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   Remove-Item -Recurse -Force $state, (Join-Path $env:ProgramFiles 'knock-knock'), $work -ErrorAction SilentlyContinue
 }

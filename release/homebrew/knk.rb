@@ -18,7 +18,8 @@ class Knk < Formula
     <<~EOS
       To keep this device connected, also after a restart:
         sudo #{opt_bin}/knk service install
-      The service has a copy of its own. After each "brew upgrade", give it the new one:
+      The service has a copy of its own. "knk update" gives it the new one too. After a
+      "brew upgrade", do it with:
         sudo #{opt_bin}/knk service update
       Before you uninstall:
         sudo #{opt_bin}/knk service remove

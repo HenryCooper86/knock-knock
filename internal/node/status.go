@@ -119,6 +119,8 @@ type PeerStatus struct {
 	// Expires is when the peer stops being a member unless it is renewed.
 	Expires   time.Time `json:"expires,omitzero"`
 	Connected bool      `json:"connected"`
+	// Knock is the version of knock that the peer says it runs.
+	Knock string `json:"knock,omitempty"`
 	// In and Out are what the policy lets each side open on the other. If both
 	// are "nothing", the devices are not connected at all.
 	In  string `json:"in"`
@@ -165,6 +167,7 @@ func (a *Agent) Status() (Status, error) {
 			Name: p.device.Name, IP: p.device.IP, Who: who(p.device), Expires: p.device.Expires, Handshake: st.Handshake, Linked: p.linked,
 			In: a.open(a.log.Policy(), p.device, policy.Target{Device: self}).String(), Out: a.open(a.log.Policy(), self, policy.Target{Device: p.device}).String(), Unmet: policy.Unmet(a.log.Policy(), p.device, a.said(p.device)), Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
+			Knock:     a.said(p.device).Knock,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),
 		}

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HenryCooper86/knock-knock/internal/update"
 	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
@@ -153,6 +154,35 @@ func TestPackages(t *testing.T) {
 	}
 }
 
+// 'knk update' asks for these files by name, and takes the program out.
+func TestUpdateFindsItsFiles(t *testing.T) {
+	for _, x := range targets {
+		if x.program != "knk" {
+			continue
+		}
+		if got := update.Archive(version.Knock, x.os, x.arch); got != x.archive() {
+			t.Errorf("asks for %s, and it is %s", got, x.archive())
+		}
+		pack, called := packTar, "knk"
+		if x.os == "windows" {
+			pack, called = packZip, "knk.exe"
+		}
+		b, err := pack(x.folder(), time.Unix(1_800_000_000, 0), []file{{"LICENSE.txt", 0o644, []byte("terms")}, {called, 0o755, []byte("the program")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := update.Program(b, version.Knock, x.os, x.arch); err != nil || string(got) != "the program" {
+			t.Errorf("%s: %q %v", x.archive(), got, err)
+		}
+		if _, err := update.Program(b, "9.9.9", x.os, x.arch); err == nil {
+			t.Errorf("%s: takes a program of another version", x.archive())
+		}
+		if p := x.pkg(nil, nil); x.os == "linux" && (update.Deb(version.Knock, x.arch) != p.debName() || update.RPM(version.Knock, x.arch) != p.rpmName()) {
+			t.Errorf("asks for %s and %s, and they are %s and %s", update.Deb(version.Knock, x.arch), update.RPM(version.Knock, x.arch), p.debName(), p.rpmName())
+		}
+	}
+}
+
 // Everyone writes an address into this file. If a newer package then brings
 // another text, dpkg asks which one to keep, and an update that runs by itself
 // stops halfway there. So what the file says is final. A new setting gets its
@@ -201,7 +231,7 @@ func TestReleaseNotes(t *testing.T) {
 // People are told to compare the key of a release with the website, which is not
 // on GitHub.
 func TestKeysAreOnTheWebsite(t *testing.T) {
-	list, err := os.ReadFile("signers")
+	list, err := os.ReadFile("../internal/update/signers")
 	page, err2 := os.ReadFile("../site/index.html")
 	if err := errorsOf(err, err2); err != nil {
 		t.Fatal(err)
@@ -327,13 +357,21 @@ func TestPublish(t *testing.T) {
 	for _, k := range []string{"key", "other"} {
 		command(t, top, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", k)
 	}
-	pub, _ := os.ReadFile(filepath.Join(top, "key.pub"))
+
+	// A version from before, which knew another key.
+	listed := func(key string) string {
+		pub, err := os.ReadFile(filepath.Join(top, key+".pub"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signer + " namespaces=\"" + purpose + "\" " + string(pub)
+	}
+	write(t, 0o644, listed("other"), repo, signers)
+	command(t, repo, "git", "init", "-q")
+	command(t, repo, "git", "add", ".")
+	command(t, repo, "git", "commit", "-qm", "before")
 
 	// The real release program, with one small target in place of eight.
-	tool, err := toolchain("..")
-	if err != nil {
-		t.Fatal(err)
-	}
 	parts, _ := filepath.Glob("linux/*")
 	for _, f := range append(parts, "main.go", "publish.go", "packages.go", "homebrew.go", "homebrew/knk.rb", "go-license.txt") {
 		b, err := os.ReadFile(f)
@@ -347,16 +385,21 @@ func TestPublish(t *testing.T) {
 		}
 		write(t, 0o644, text, repo, "release", f)
 	}
-	write(t, 0o644, "module github.com/HenryCooper86/knock-knock\n\ngo "+strings.TrimPrefix(tool, "go")+"\n", repo, "go.mod")
+	for _, f := range []string{"go.mod", "go.sum", "internal/update/update.go", "internal/update/files.go"} {
+		b, err := os.ReadFile(filepath.Join("..", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, 0o644, string(b), repo, f)
+	}
 	write(t, 0o644, "package version\n\nvar Knock = \""+version.Knock+"\"\n", repo, "internal", "version", "version.go")
 	write(t, 0o644, "package main\n\nfunc main() { println(\"hello\") }\n", repo, "cmd", "knk", "main.go")
 	for _, f := range []string{"LICENSE", "cmd/knk/web/lucide-license.txt", "cmd/knk/web/fonts/inter-license.txt"} {
 		write(t, 0o644, "terms\n", repo, f)
 	}
-	write(t, 0o644, signer+" namespaces=\""+purpose+"\" "+string(pub), repo, signers)
+	write(t, 0o644, listed("key"), repo, signers)
 	tag := "v" + version.Knock
 	command(t, top, "git", "init", "-q", "--bare", origin)
-	command(t, repo, "git", "init", "-q")
 	command(t, repo, "git", "add", ".")
 	command(t, repo, "git", "commit", "-qm", "first")
 	command(t, repo, "git", "remote", "add", "origin", origin)
@@ -433,6 +476,17 @@ func TestPublish(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	t.Run("with a key that the last version does not know", func(t *testing.T) {
+		command(t, repo, "git", "tag", "v0.0.1", "HEAD^")
+		defer command(t, repo, "git", "tag", "-d", "v0.0.1")
+		fresh(t)
+		if err := try(t, "y\n\n", "key"); err == nil || !strings.Contains(err.Error(), "nothing was published") || public() {
+			t.Errorf("published it without asking again: %v", err)
+		}
+		if err := try(t, "y\ny\n", "key"); err != nil || !public() {
+			t.Errorf("public %v: %v", public(), err)
+		}
+	})
 	t.Run("from other source than the tag's", func(t *testing.T) {
 		fresh(t)
 		// A later commit, such as one that someone else just pushed.
@@ -466,7 +520,7 @@ func TestPublish(t *testing.T) {
 		{name: "a missing file", err: "is missing", change: func(t *testing.T) { os.Remove(filepath.Join(hub, "files", name)) }},
 		{name: "the tests failed", err: "have not passed", change: func(t *testing.T) { write(t, 0o644, `[{"conclusion":"failure"},{"conclusion":""}]`, hub, "runs") }},
 		{name: "public already", err: "public already", change: func(t *testing.T) { write(t, 0o644, "false\n", hub, "draft") }, public: true},
-		{name: "the answer is no", says: "\n", err: "nothing was signed"},
+		{name: "the answer is no", says: "\n", err: "nothing was published"},
 		{name: "a key that is not listed", key: "other", err: "signature is not by a key"},
 		{name: "a file changed after the comparison", err: "WARNING", change: func(t *testing.T) { write(t, 0o644, name, hub, "swap") }, public: true},
 	} {

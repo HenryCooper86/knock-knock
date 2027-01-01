@@ -202,6 +202,20 @@ func (h serviceHost) saysWhy() string {
 	return "see 'journalctl -u " + strings.TrimSuffix(filepath.Base(h.unit), ".service") + "'"
 }
 
+// stopped says whether somebody stopped the service. One that fails and is
+// started again and again is not.
+func (h serviceHost) stopped() bool {
+	if h.darwin {
+		return exec.Command("/bin/launchctl", "print", "system/"+launchdLabel).Run() != nil
+	}
+	out, err := exec.Command("systemctl", "show", "-p", "ActiveState", "--value", filepath.Base(h.unit)).Output()
+	state := strings.TrimSpace(string(out))
+	return err == nil && (state == "inactive" || state == "failed")
+}
+
+// alone keeps a program from being ended with this terminal.
+func alone(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
 // stop ends the service if it runs. That it did not run is not a failure.
 func (h serviceHost) stop(ctx context.Context) {
 	if h.darwin {

@@ -23,7 +23,7 @@ the files and that they come from that source. It does not say that the source h
 
 ## Check a release
 
-Put the archive, `SHA256SUMS` and `SHA256SUMS.sig` in one folder, with [`signers`](../release/signers), which lists the
+Put the archive, `SHA256SUMS` and `SHA256SUMS.sig` in one folder, with [`signers`](../internal/update/signers), which lists the
 release keys. macOS, Windows and nearly every Linux come with `ssh-keygen`; it has to be from OpenSSH 8.2 (2020) or newer:
 
     ssh-keygen -Y verify -f signers -I release@knock-knock -n knock-release -s SHA256SUMS.sig < SHA256SUMS
@@ -43,10 +43,15 @@ install them. `dnf` then says that it skipped its own check. On newer systems `r
 `dnf install ./<file>`.
 
 **Homebrew** checks the source that it gets against the formula, and the formula is in a repository on GitHub. Whoever takes
-over the account could change both. The formula is a file of the release too, `knk.rb`, so once you have checked that one,
-compare:
+over the account could change both. `knk update` checks the formula before Homebrew runs, so it needs nothing else. For the
+first install, check the release as above; the formula is a file of it, `knk.rb`. Then look at the repository before
+Homebrew does. It may have only these three files, since Homebrew could use any other one in place of the formula:
 
-    diff knk.rb "$(brew --repository HenryCooper86/knock-knock)/Formula/knk.rb" && echo same
+    git clone https://github.com/HenryCooper86/homebrew-knock-knock tap
+    git -C tap ls-files                        # Formula/knk.rb, LICENSE and README.md
+    diff knk.rb tap/Formula/knk.rb && echo same
+
+`brew install` gets the repository once more, so this says what it was a moment before, and not what is installed.
 
 To see that the files come from the source, build them yourself, with Git and the version of Go that `go.mod` names:
 
@@ -73,12 +78,17 @@ because the one Apple ships cannot use it:
 
     ssh-keygen -t ed25519-sk -O application=ssh:knock-release -O verify-required -C "release key 1" -f ~/.ssh/knock-release-1
 
-Then add a line for the key to `release/signers`:
+Then add a line for the key to `internal/update/signers`:
 
     release@knock-knock namespaces="knock-release" sk-... AAAA... release key 1
 
 and put its fingerprint (`ssh-keygen -lf ~/.ssh/knock-release-1.pub`) on the website, where people are told to compare
 it. Nobody else can see from a signature that a finger was there; that protects you, and proves nothing to others.
+
+**`knk update` knows only the keys that were in `signers` when that `knk` was built.** So a new key first needs a release that
+has it in `signers` and is signed with an old key. Devices that skip that release refuse the ones after it, and have to be updated by
+hand. That is a reason to have a second key in `signers` before it is needed. `publish` asks once more if the version before
+would refuse the release.
 
 **A second key** in another place, made in either way, is worth having: a key cannot be copied, and is gone with its computer.
 It can be added in any later release, as long as the first one still signs.
@@ -122,7 +132,8 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
    asks. Then it signs, publishes, and looks at the public files once more.
 
 5. Give Homebrew the new formula. Take `knk.rb` from the release and check it as above, then put it into the tap as
-   `Formula/knk.rb`, commit and push. Homebrew builds with its own Go, so that has to be at least the version in `go.mod`:
+   `Formula/knk.rb`, commit and push. Add no other file to it: `knk update` refuses a tap with anything but the formula,
+   `LICENSE` and `README.md`. Never rewrite what is there either, as with a forced push; correct a mistake with another commit. Homebrew builds with its own Go, so that has to be at least the version in `go.mod`:
    `brew info go` says which it is.
 
 A release that is public cannot be changed any more: GitHub locks its files and its tag. If something is wrong with
@@ -133,9 +144,11 @@ somebody changed something.
 
 ## If a release key is lost or stolen
 
-- **Lost,** as when its computer breaks: leave its line in `release/signers`, because the releases it signed need it. With a
-  second key, sign with that. Without one, make a new key, and say on the website that it is new: people who kept the
+- **Lost,** as when its computer breaks: leave its line in `internal/update/signers`, because the releases it signed need it. With a
+  second key, sign with that. Without one, `knk update` refuses every later release, so people have to install the next one by
+  hand. Make a new key, and say on the website that it is new: people who kept the
   old `signers` have to compare the fingerprint again.
-- **Stolen:** take its line out of `release/signers` at once, and say where people will see it that they should delete that line
-  from the `signers` they kept, because theirs still accepts it. The releases it signed no longer pass then, so make a new
+- **Stolen:** take its line out of `internal/update/signers` at once, and say where people will see it that they should delete that line
+  from the `signers` they kept, because theirs still accepts it. Every `knk` from before accepts it
+  too when it updates, until it is updated by hand. The releases it signed no longer pass then, so make a new
   one with another key.
