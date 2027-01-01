@@ -5,10 +5,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -148,6 +152,80 @@ func TestPackages(t *testing.T) {
 		}
 	}
 }
+
+// Everyone writes an address into this file. If a newer package then brings
+// another text, dpkg asks which one to keep, and an update that runs by itself
+// stops halfway there. So what the file says is final. A new setting gets its
+// default in knock-server.service, with Environment=, and is described in the guide.
+func TestSettingsFileIsFinal(t *testing.T) {
+	b, err := linux.ReadFile("linux/knock-server.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != "edb5f07762ade24c35b77220004e52526921553746973e703eba6b3c5c8987b0" {
+		t.Errorf("knock-server.conf has changed, which breaks updates on Debian and Ubuntu: %s", got)
+	}
+}
+
+// The notes are written by hand, and a release that is public cannot be changed.
+func TestReleaseNotes(t *testing.T) {
+	b, err := os.ReadFile("notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]bool{}
+	for _, x := range targets {
+		made[x.archive()] = true
+		if x.os == "linux" {
+			p := x.pkg(nil, nil)
+			made[p.debName()], made[p.rpmName()] = true, true
+		}
+	}
+	named := regexp.MustCompile(`kn(k|ock-server)[_-]\d[\w.-]*`).FindAllString(string(b), -1)
+	if len(named) == 0 {
+		t.Error("the notes name no file")
+	}
+	for _, n := range named {
+		if !made[n] {
+			t.Errorf("the notes name %s, which release %s does not have", n, version.Knock)
+		}
+	}
+	// On GitHub every line of the notes is one on the page.
+	for line := range strings.Lines(string(b)) {
+		if strings.HasPrefix(line, "  ") {
+			t.Errorf("a line that is broken by hand: %q", line)
+		}
+	}
+}
+
+// People are told to compare the key of a release with the website, which is not
+// on GitHub.
+func TestKeysAreOnTheWebsite(t *testing.T) {
+	list, err := os.ReadFile("signers")
+	page, err2 := os.ReadFile("../site/index.html")
+	if err := errorsOf(err, err2); err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(list)) {
+		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		var key []byte
+		for _, word := range strings.Fields(line) {
+			if strings.HasPrefix(word, "AAAA") {
+				key, err = base64.StdEncoding.DecodeString(word)
+			}
+		}
+		if err != nil || len(key) == 0 {
+			t.Fatalf("no key in %q: %v", line, err)
+		}
+		if print := fmt.Sprintf("SHA256:%s", base64.RawStdEncoding.EncodeToString(sum(key))); !strings.Contains(string(page), print) {
+			t.Errorf("the website does not show %s", print)
+		}
+	}
+}
+
+func sum(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
 
 // Nothing that this computer has set for Go may change what comes out.
 func TestSettings(t *testing.T) {

@@ -81,8 +81,11 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
 
 ## Each release
 
-1. Set the version in `internal/version/version.go`, in a pull request like any other. Everything
-   takes it from there, also `go install` with a version.
+1. Set the version in `internal/version/version.go` and write what is new in `release/notes.md`, in a pull request like
+   any other. Every program takes the version from there, also with `go install`. The phone apps have their own, in
+   `android/app/build.gradle.kts` and `ios/Knock.xcodeproj`. If `.github/workflows/release.yml` has changed since the last
+   release, rehearse it once that is merged: `gh workflow run release.yml`, look at the draft named `rehearsal`, and
+   delete it with `gh release delete rehearsal`.
 2. When it is merged and its tests have passed on `main`, **look at everything that is new** since the last release, also in
    `release/`, which gets to use the key. Then tag exactly that:
 
@@ -94,7 +97,9 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
 
    A version's tag cannot be moved or deleted on GitHub. If it was a mistake, use the next number.
 
-3. GitHub builds a draft, which is not public yet. Write on it what is new.
+3. GitHub builds a draft, which is not public yet, with the notes on it.
+   If that fails halfway, look for a draft it left and delete that before you run it again. Otherwise there are two
+   for the same tag.
 4. On the same computer, which has the tag from you and not from GitHub, and has the release key:
 
        git switch --detach v0.6.0

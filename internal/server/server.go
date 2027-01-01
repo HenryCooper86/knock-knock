@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -129,6 +131,9 @@ func Open(cfg Config) (*Server, error) {
 	if cfg.Heartbeat == 0 {
 		cfg.Heartbeat = time.Second
 	}
+	if err := noLinks(cfg.Path, snapshots(cfg.Path)); err != nil {
+		return nil, err
+	}
 	db, err := bolt.Open(cfg.Path, 0o600, &bolt.Options{Timeout: 2 * time.Second})
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", cfg.Path, err)
@@ -153,6 +158,24 @@ func Open(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("loading %s: %w", cfg.Path, err)
 	}
 	return s, nil
+}
+
+// noLinks refuses data with a link in it. The data may belong to a user with
+// fewer rights than this process has, as when root runs the server by hand on
+// what the service uses. A link there could have it write to any file.
+func noLinks(paths ...string) error {
+	for _, p := range paths {
+		err := filepath.WalkDir(p, func(name string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("%s is a link, and the server does not follow links in its data; put the file or folder itself there", name)
+			}
+			return err
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) load() error {

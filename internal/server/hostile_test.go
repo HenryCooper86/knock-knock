@@ -8,6 +8,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -708,4 +710,47 @@ func TestRejectedListIsNotMistaken(t *testing.T) {
 	c.nodes = rest
 	c.invite()
 	c.same(c.all[:3]...)
+}
+
+// The data belongs to the service's user. Whoever broke into the server could
+// leave links there, for the day that root runs it by hand on the same data.
+func TestLinksInTheDataAreNotFollowed(t *testing.T) {
+	c := newCluster(t, 1, nil)
+	n := c.nodes[0]
+	n.stop()
+	dir := filepath.Dir(n.path)
+	for _, name := range []string{"snapshots/permTest", "snapshots", filepath.Base(n.path)} {
+		for _, takeOver := range []bool{false, true} {
+			elsewhere := t.TempDir()
+			precious := filepath.Join(elsewhere, "precious")
+			c.ok(os.WriteFile(precious, []byte("precious"), 0o600))
+			c.ok(os.MkdirAll(filepath.Join(dir, "snapshots"), 0o700))
+			planted, aside := filepath.Join(dir, name), filepath.Join(elsewhere, "aside")
+			if name != "snapshots/permTest" {
+				c.ok(os.Rename(planted, aside))
+			}
+			to := map[string]string{"snapshots/permTest": precious, "snapshots": elsewhere, filepath.Base(n.path): filepath.Join(elsewhere, "made")}[name]
+			c.ok(os.Symlink(to, planted))
+			s, err := Open(Config{Path: n.path, Heartbeat: beat, TakeOver: takeOver})
+			if err == nil || !strings.Contains(err.Error(), "is a link") {
+				t.Errorf("%s, take over %v: %v", name, takeOver, err)
+			}
+			if s != nil {
+				s.Close()
+			}
+			if b, err := os.ReadFile(precious); string(b) != "precious" {
+				t.Errorf("%s, take over %v: a file elsewhere is now %q, %v", name, takeOver, b, err)
+			}
+			if _, err := os.Lstat(filepath.Join(elsewhere, "made")); err == nil {
+				t.Errorf("%s, take over %v: made a file elsewhere", name, takeOver)
+			}
+			os.Remove(planted)
+			if name != "snapshots/permTest" {
+				c.ok(os.Rename(aside, planted))
+			}
+		}
+	}
+	s, err := Open(Config{Path: n.path, Heartbeat: beat})
+	c.ok(err)
+	s.Close()
 }

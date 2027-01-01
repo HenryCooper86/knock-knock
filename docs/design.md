@@ -484,12 +484,13 @@ Updating: a server that meets an entry from a newer version stops and says so, b
 the network. Update the servers one at a time, then the admin's computer.
 
 **As a service.** The package for Linux has a systemd unit for the server. The server needs no rights on its
-machine, so it gets none: it runs as a user that exists only for it, may write to its own folder and nowhere
-else, sees no home folders and no devices, and may not become anyone else. Whoever breaks into the server can do
+machine, so it gets none: it runs as a user that exists only for it, may write to its own folder and to no other
+of the machine, sees no home folders and no devices, and may not become anyone else. Whoever breaks into the server can do
 [what is listed above](#what-a-compromised-server-can-do), and does not get the machine with it. The one thing it
 may do beyond that is listen on a port below 1024. It tells systemd when it answers, so a start that
 fails says so. An administrator may run the same program by hand on the same data; the unit gives the files back to
-the server's user before each start.
+the server's user before each start. The server refuses data with a link in it: whoever broke into it could otherwise
+leave one there, and have the administrator's run write to another file of the machine.
 
 **Packages.** `release/packages.go` writes the .deb and the .rpm itself, so that no library for it runs on the computer
 with the release key. Installing a newer `knk` updates the service as `knk service update` does, with the

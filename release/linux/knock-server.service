@@ -6,6 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=notify
+# For what the settings do not say. They go before this.
+Environment=LISTEN=:8443
 EnvironmentFile=/etc/knock-server.conf
 # When root ran it by hand, as for --take-over, there are files that it could not
 # use. This gives them back. The + means: with the rights to do so.
@@ -25,6 +27,8 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ProtectHome=yes
 PrivateDevices=yes
+# Every user may write to these.
+InaccessiblePaths=-/dev/shm -/dev/mqueue -/run/lock
 ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelTunables=yes
