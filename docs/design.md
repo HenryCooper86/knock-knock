@@ -496,6 +496,12 @@ with the release key. Installing a newer `knk` updates the service as `knk servi
 way back. Removing a package stops what it ran and never deletes keys or a network's data, not even when the settings
 are purged: for a network with one server, or one device with the admin's key, they may be the only copy.
 
+**Homebrew** builds `knk` from source on the computer that installs it. The source is an archive made by
+`release/homebrew.go`, with the formula that names its checksum, and both are on the signed list of the release. The
+archive that GitHub makes for each tag is on no such list. Homebrew runs without the administrator's rights, so it cannot
+update the service; the formula says which command does. A shortcut on the desktop opens `opt/knk`, which
+Homebrew keeps pointing at the newest version, and not the folder of one version, which it deletes.
+
 ## Transport
 
 HTTPS with TLS 1.3, both sides using self-signed Ed25519 certificates. The client pins the

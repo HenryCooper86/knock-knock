@@ -42,6 +42,12 @@ The packages for Linux are on the same list, and have no signature of their own,
 install them. `dnf` then says that it skipped its own check. On newer systems `rpm -i` refuses such a package; use
 `dnf install ./<file>`.
 
+**Homebrew** checks the source that it gets against the formula, and the formula is in a repository on GitHub. Whoever takes
+over the account could change both. The formula is a file of the release too, `knk.rb`, so once you have checked that one,
+compare:
+
+    diff knk.rb "$(brew --repository HenryCooper86/knock-knock)/Formula/knk.rb" && echo same
+
 To see that the files come from the source, build them yourself, with Git and the version of Go that `go.mod` names:
 
     git checkout v0.6.0
@@ -66,6 +72,13 @@ and put the fingerprints (`ssh-keygen -lf ~/.ssh/knock-release-1.pub`) on the we
 them. Nobody else can see from a signature that the PIN and the touch were given; that protects you, and proves nothing to
 others.
 
+## Once: make the tap
+
+Homebrew finds formulas that are not its own in a repository named `homebrew-…`, a tap. Make a public one,
+`HenryCooper86/homebrew-knock-knock`, with [`release/homebrew/README.md`](../release/homebrew/README.md) as its `README.md`
+and the [license](../LICENSE). It gets its formula with the first release. People then install with
+`brew install HenryCooper86/knock-knock/knk`.
+
 ## Each release
 
 1. Set the version in `internal/version/version.go`, in a pull request like any other. Everything
@@ -87,6 +100,10 @@ others.
    It refuses to run from any other source than the tag's. It makes sure that the tag is the same on GitHub and part of
    `main`, and that the tests passed. It builds everything again, compares it with the draft, lists what is new and
    asks. Then it signs, publishes, and looks at the public files once more.
+
+5. Give Homebrew the new formula. Take `knk.rb` from the release and check it as above, then put it into the tap as
+   `Formula/knk.rb`, commit and push. Homebrew builds with its own Go, so that has to be at least the version in `go.mod`:
+   `brew info go` says which it is.
 
 If it says that GitHub's files are different, do not publish. Either the two builds used different versions of Go, or
 somebody changed something.

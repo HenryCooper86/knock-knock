@@ -184,6 +184,9 @@ recovery, your log system and workflows.
     test/e2e/pocketid.sh   # signing in with a real Pocket ID; needs Docker, downloads its image
     test/e2e/service.sh    # knock as a systemd service, and updating it; needs Docker
     test/e2e/packages.sh   # the packages for Debian and Fedora, with systemd; needs Docker
+    test/e2e/homebrew.sh   # installing knk with Homebrew; changes the Homebrew it finds, and puts it back
+    test/e2e/macos.sh      # on a Mac: a device and its service with launchd; changes the computer it
+                           # runs on, so only on a machine made for tests
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 
