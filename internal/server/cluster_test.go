@@ -21,6 +21,7 @@ import (
 	"github.com/HenryCooper86/knock-knock/internal/relay"
 	"github.com/HenryCooper86/knock-knock/internal/transport"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 type testNode struct {
@@ -302,6 +303,93 @@ func TestClusterNeedsAMajority(t *testing.T) {
 	c.enlist(c.node())
 	c.settle()
 	c.same(c.nodes...)
+}
+
+// An update restarts a server only if the others can go on meanwhile.
+func TestSpare(t *testing.T) {
+	c := newCluster(t, 3, nil)
+	spare := func(n *testNode, want bool, says string) {
+		t.Helper()
+		c.eventually(fmt.Sprintf("it to say %v, %q", want, says), func() bool {
+			s, ok := n.srv.Spare()
+			return ok == want && strings.Contains(s, says)
+		})
+	}
+	c.same(c.nodes...)
+	for _, n := range c.nodes {
+		spare(n, true, "The other servers go on")
+	}
+	list, err := c.client(c.admin).Servers(t.Context())
+	c.ok(err)
+	for _, x := range list {
+		if x.Knock != version.Knock {
+			t.Errorf("%s runs %q", x.Addr, x.Knock)
+		}
+	}
+	lost := c.nodes[2]
+	c.crash(lost)
+	for _, n := range c.nodes[:2] {
+		spare(n, false, "needs 2 other servers that answer and have a complete copy, and there are 1")
+	}
+	c.start(lost, false)
+	for _, n := range c.nodes {
+		spare(n, true, "The other servers go on")
+	}
+}
+
+// The others can still need the vote of a server that is off the list.
+func TestSpareARemovedServer(t *testing.T) {
+	c := newCluster(t, 3, nil)
+	a, b, gone := c.nodes[0], c.nodes[1], c.nodes[2]
+	c.lead(a)
+	c.same(c.nodes...)
+	c.crash(b)
+	// What replaces it cannot be reached yet.
+	e, err := c.log.SignServers(c.admin, []trust.Server{a.Server, b.Server, {Addr: "127.0.0.1:1", Key: trust.Key{7}}})
+	c.ok(err)
+	c.ok(c.client(c.admin, a).Submit(t.Context(), e))
+	c.ok(c.log.Append(e))
+	says := func(what string, want bool) func() bool {
+		return func() bool {
+			s, ok := gone.srv.Spare()
+			return ok == want && strings.Contains(s, what)
+		}
+	}
+	c.eventually("it to know that it was removed", func() bool {
+		gone.srv.mu.Lock()
+		defer gone.srv.mu.Unlock()
+		return !gone.srv.listed()
+	})
+	for range 10 {
+		if !says("needs 2 other servers", false)() {
+			t.Fatal("a server whose vote is needed can restart")
+		}
+		time.Sleep(beat)
+	}
+	c.start(b, false)
+	c.eventually("the others to let it go", says("", true))
+}
+
+func TestSpareOneOfTwo(t *testing.T) {
+	two := newCluster(t, 2, nil)
+	two.same(two.nodes...)
+	active := two.active()
+	if s, ok := active.srv.Spare(); !ok || !strings.Contains(s, "No other server") {
+		t.Errorf("the active one of two: %q %v", s, ok)
+	}
+	if s, ok := two.others(active)[0].srv.Spare(); !ok || !strings.Contains(s, "does not need") {
+		t.Errorf("the other one of two: %q %v", s, ok)
+	}
+}
+
+func TestSpareTheOnlyOne(t *testing.T) {
+	one := newCluster(t, 1, nil)
+	if s, ok := one.nodes[0].srv.Spare(); !ok || !strings.Contains(s, "No other server") {
+		t.Errorf("the only one: %q %v", s, ok)
+	}
+	if s, ok := one.node().srv.Spare(); !ok || !strings.Contains(s, "no network yet") {
+		t.Errorf("a new one: %q %v", s, ok)
+	}
 }
 
 // Two servers cannot tell a dead one from a broken connection, so the second

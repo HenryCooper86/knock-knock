@@ -227,9 +227,9 @@ func TestLatest(t *testing.T) {
 			t.Errorf("says %q about itself", a)
 		}
 		switch r.URL.Path {
-		case "/latest/download/SHA256SUMS":
+		case "/latest/download/SHA256SUMS", "/download/v1.2.3/SHA256SUMS", "/download/v1.2.4/SHA256SUMS":
 			w.Write(list)
-		case "/latest/download/SHA256SUMS.sig":
+		case "/latest/download/SHA256SUMS.sig", "/download/v1.2.3/SHA256SUMS.sig", "/download/v1.2.4/SHA256SUMS.sig":
 			w.Write(by.sign(t, purpose, list))
 		case "/download/v1.2.3/knk_1.2.3_source.tar.gz":
 			w.Header().Set("Content-Length", fmt.Sprint(len(program)))
@@ -253,11 +253,16 @@ func TestLatest(t *testing.T) {
 	if b, err := r.Download(t.Context(), "swapped", nil); err == nil || b != nil || !strings.Contains(err.Error(), "not the file that was signed") {
 		t.Errorf("%q %v", b, err)
 	}
+	for v, want := range map[string]string{"1.2.3": "", "1.2.4": "in place of 1.2.4", "1.2.5": "404"} {
+		if r, err := At(t.Context(), v); want == "" && (err != nil || r.Version != v) || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %+v %v", v, r, err)
+		}
+	}
 	if _, err := r.Download(t.Context(), "another", nil); err == nil || !strings.Contains(err.Error(), "has no file") {
 		t.Error(err)
 	}
 	by = other
-	if _, err := Latest(t.Context()); err == nil || !strings.Contains(err.Error(), "not signed with a key that this knk knows") {
+	if _, err := Latest(t.Context()); err == nil || !strings.Contains(err.Error(), "not signed with a key that this program knows") {
 		t.Error(err)
 	}
 	base += "/nothing"

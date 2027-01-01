@@ -77,14 +77,26 @@ Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.exam
     sudo journalctl -u knock-server --no-pager -o cat          # shows a private claim link
 
 Everyone who may read the system's log can see that link, so use it right away; it works once. The server runs as
-a user of its own that may write to `/var/lib/knock-server` and to no other folder of the machine. A newer package
-restarts it. Removing the package keeps the data.
+a user of its own that may write to `/var/lib/knock-server` and to no other folder of the machine. Removing the package
+keeps the data.
+
+**To update the server,** run this on it:
+
+    knock-server update --check      # only says whether there is a newer one
+    sudo knock-server update         # installs it, and restarts the server
+
+It gets the newest release from GitHub, checks that it is signed with the release key, and asks before it installs
+anything. It also gets the release that runs now, before it changes anything: if the newer server does not keep running, that one is
+put back by itself. The server is away for a few seconds. Devices that are connected to each other directly do not notice.
+If the network has several servers, see [step 9](#9-survive-the-loss-of-a-server). `knk server list` and the dashboard's Servers page say
+which knock each server runs, and whether there is a newer one on another server or on your computer.
+Servers can do this since 0.8.0. From an older one go there by hand: install the newer package, which restarts the server.
 
 If you ran the server by hand before, with its data in that folder, stop it first, and the service goes on with the
 same network. The folder has to be a plain one, not a link or a disk of its own.
 
 **Without the package,** `sudo knock-server --advertise vpn.example.com:8443` runs the server until you stop it, and prints the
-claim link.
+claim link. `sudo knock-server update` then puts the newer program in place of this one, and you restart the server yourself.
 
 ## 2. Create the network
 
@@ -118,7 +130,7 @@ hand: install the newer `knk` as you did the first time, and then run `sudo knk 
 knock never looks for a newer version by itself. When you run `knk update`, GitHub sees your address and the name of the file, which
 says the kind of system and processor; with Homebrew it also sees which version you had. It does not see who you are. With Homebrew, use
 `knk update` and not `brew upgrade`: only the first checks the signature. `knk status` says when another of your devices runs a newer knock, which it knows from that device.
-`knk update` does not update `knock-server`: install its newer package.
+`knk update` does not update a server: run [`sudo knock-server update`](#1-start-a-server) on that.
 
 The service keeps its choices, such as `--router`. It has its own copy of the program, so a newer `knk` that came
 another way, as with `brew upgrade`, changes nothing until you run `sudo knk service update`; `knk status` says when the
@@ -308,7 +320,14 @@ prints its own claim link. All of them must be able to reach each other on their
 Any one of the three can now fail or restart. Devices learn the new servers by themselves. Update knock
 on every device before you add the first one. To replace a server for good: `knk server remove
 <address>`, then add a new one. If it is the only one, add the new one first. A server is not removed
-while none of those that stay has a complete copy of the network. To update the servers, do one at a time.
+while none of those that stay has a complete copy of the network.
+
+**To update the servers,** run `sudo knock-server update` on each, one after the other. With three or more, it makes sure before it restarts one that
+enough of the others answer and have a complete copy, so that the network goes on meanwhile. If they do not within a minute, it says so and asks
+what to do. With two, nothing can be changed for the few seconds that the first one restarts.
+With `--yes` it asks nothing, and changes nothing if the others cannot go on. So this updates all three, and stops at the first that fails:
+
+    for s in s1 s2 s3; do ssh -t $s sudo knock-server update --yes || break; done
 
 If two of three are lost for good, stop the last one, run `knock-server --take-over` with its usual
 `--data`, start it again, and remove the lost ones. With the package, those are `sudo systemctl stop knock-server`,

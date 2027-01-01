@@ -12,6 +12,7 @@ import (
 	"github.com/HenryCooper86/knock-knock/internal/api"
 	"github.com/HenryCooper86/knock-knock/internal/link"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // servers returns the network's servers: the admin's list, or the one that the
@@ -173,12 +174,85 @@ func (s *session) settle(ctx context.Context) error {
 // serverStates asks how the servers are doing. Their addresses come from the
 // signed log, because the answer is not to be trusted with more.
 func (s *session) serverStates(ctx context.Context) ([]api.ServerState, error) {
-	list, err := s.client.Servers(ctx)
-	list = slices.DeleteFunc(list, func(x api.ServerState) bool { _, ok := s.log.WasServer(x.Key); return !ok })
-	for i := range list {
-		list[i].Addr, _ = s.log.WasServer(list[i].Key)
+	said, err := s.client.Servers(ctx)
+	var list []api.ServerState
+	for _, x := range said {
+		addr, ok := s.log.WasServer(x.Key)
+		if len(s.log.Servers()) == 0 && x.Key == s.ServerKey { // the log has no list yet
+			addr, ok = s.Server, true
+		}
+		if !ok {
+			continue
+		}
+		x.Addr = addr
+		if !trust.PlainVersion(x.Knock) {
+			x.Knock = ""
+		}
+		list = append(list, x)
 	}
 	return list, err
+}
+
+// newestOf is the newest knock that a server or this program has. What a server
+// says about itself may be wrong, and decides nothing here.
+func newestOf(list []api.ServerState) string {
+	most := version.Knock
+	for _, x := range list {
+		if trust.AtLeast(x.Knock, most) {
+			most = x.Knock
+		}
+	}
+	return most
+}
+
+// olderThan leaves out a server that is on its way out: it must not be stopped,
+// and has no use for an update.
+func olderThan(x api.ServerState, most string) bool {
+	return !x.Leaving && trust.AtLeast(most, x.Knock) && !trust.AtLeast(x.Knock, most)
+}
+
+// silent is what stands in place of a version for servers that do not say it.
+const silent = "before 0.8.0"
+
+// isSilent reports whether a server answers and is from before they said their
+// version. Only the active one can tell about the others, if it can itself.
+func isSilent(list []api.ServerState, x api.ServerState) bool {
+	return x.Online && !x.Leaving && x.Knock == "" &&
+		(x.Active || slices.ContainsFunc(list, func(y api.ServerState) bool { return y.Active && y.Knock != "" }))
+}
+
+func knockOf(list []api.ServerState, x api.ServerState) string {
+	if isSilent(list, x) {
+		return silent
+	}
+	return x.Knock
+}
+
+// outdated says which servers run an older knock, and what to do about it.
+func outdated(list []api.ServerState) string {
+	most := newestOf(list)
+	var old, byHand []string
+	for _, x := range list {
+		if olderThan(x, most) {
+			old = append(old, x.Addr)
+		} else if isSilent(list, x) {
+			byHand = append(byHand, x.Addr)
+		}
+	}
+	var out []string
+	if len(old) == 1 {
+		out = append(out, fmt.Sprintf("%s runs an older knock than %s. To update it, run this on that machine: sudo knock-server update", old[0], most))
+	} else if len(old) > 1 {
+		out = append(out, fmt.Sprintf("%s run an older knock than %s. To update them, run this on each machine, one after the other: sudo knock-server update", strings.Join(old, ", "), most))
+	}
+	if len(byHand) > 0 {
+		each := ""
+		if len(list) > 1 {
+			each = ", on one machine after the other"
+		}
+		out = append(out, fmt.Sprintf("From %s, so without a command to update: %s. Install the newer package there%s.", silent, strings.Join(byHand, ", "), each))
+	}
+	return strings.Join(out, "\n")
 }
 
 func settled(list []api.ServerState) bool {
@@ -195,22 +269,32 @@ func settled(list []api.ServerState) bool {
 }
 
 func (s *session) listServers(ctx context.Context) error {
-	if len(s.log.Servers()) == 0 {
-		fmt.Printf("%s is the only server. Add two more with 'knk server add -' so that any one of them can fail.\n", s.Server)
-		return nil
-	}
 	list, err := s.serverStates(ctx)
 	if err != nil {
 		return err
 	}
+	if len(s.log.Servers()) == 0 {
+		if len(list) == 0 { // one from before 0.8.0 does not list itself
+			list = []api.ServerState{{Server: s.servers()[0], Active: true, Online: true}}
+		}
+		with := ", and runs knock " + list[0].Knock
+		if list[0].Knock == "" {
+			with = ", and runs a knock from " + silent
+		}
+		fmt.Printf("%s is the only server%s. Add two more with 'knk server add -' so that any one of them can fail.\n", s.Server, with)
+		if old := outdated(list); old != "" {
+			fmt.Println(old)
+		}
+		return nil
+	}
 	w := table()
-	fmt.Fprintln(w, "SERVER\tSTATE")
+	fmt.Fprintln(w, "SERVER\tSTATE\tKNOCK")
 	voters, current := 0, 0
 	leaving := 0
 	for _, x := range list {
 		if x.Leaving {
 			leaving++
-			fmt.Fprintf(w, "%s\tremoved, but still needed: do not stop it yet\n", x.Addr)
+			fmt.Fprintf(w, "%s\tremoved, but still needed: do not stop it yet\t%s\n", x.Addr, knockOf(list, x))
 			continue
 		}
 		if x.Voter {
@@ -219,11 +303,14 @@ func (s *session) listServers(ctx context.Context) error {
 		if x.Current && x.Voter {
 			current++
 		}
-		fmt.Fprintf(w, "%s\t%s\n", x.Addr, serverState(x))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", x.Addr, serverState(x), knockOf(list, x))
 	}
 	w.Flush()
 	fmt.Println()
 	fmt.Println(advice(len(list)-leaving, voters, current))
+	if old := outdated(list); old != "" {
+		fmt.Println(old)
+	}
 	return nil
 }
 

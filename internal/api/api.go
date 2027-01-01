@@ -44,6 +44,9 @@ type ServerState struct {
 	Current bool `json:"current"` // has a complete copy
 	Voter   bool `json:"voter"`   // counts towards the majority that must be online
 	Leaving bool `json:"leaving"` // removed from the list, but still needed for now
+	// Knock is the version that the server says it runs. Those from before
+	// 0.8.0 do not say it.
+	Knock string `json:"knock,omitempty"`
 }
 
 type ServersResponse struct {

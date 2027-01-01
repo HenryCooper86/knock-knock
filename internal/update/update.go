@@ -53,14 +53,27 @@ type Release struct {
 
 // Latest asks GitHub for the newest release, and checks its signature.
 func Latest(ctx context.Context) (*Release, error) {
+	return find(ctx, "the newest release", "/latest/download/")
+}
+
+// At finds the release of one version, as for going back to it.
+func At(ctx context.Context, version string) (*Release, error) {
+	r, err := find(ctx, "release "+version, "/download/v"+version+"/")
+	if err == nil && r.Version != version {
+		return nil, fmt.Errorf("GitHub gave release %s in place of %s", r.Version, version)
+	}
+	return r, err
+}
+
+func find(ctx context.Context, what, where string) (*Release, error) {
 	var sums, sig bytes.Buffer
 	for name, to := range map[string]*bytes.Buffer{"SHA256SUMS": &sums, "SHA256SUMS.sig": &sig} {
-		if err := get(ctx, base+"/latest/download/"+name, maxList, to, nil); err != nil {
-			return nil, fmt.Errorf("asking GitHub for the newest release: %w", err)
+		if err := get(ctx, base+where+name, maxList, to, nil); err != nil {
+			return nil, fmt.Errorf("asking GitHub for %s: %w", what, err)
 		}
 	}
 	if err := Verify(signers, sums.Bytes(), sig.Bytes()); err != nil {
-		return nil, fmt.Errorf("the newest release on GitHub is not signed with a key that this knk knows, so nothing was downloaded: %w; if the key was changed, https://knock.bionicloud.net says so", err)
+		return nil, fmt.Errorf("%s on GitHub is not signed with a key that this program knows, so nothing was downloaded: %w; if the key was changed, https://knock.bionicloud.net says so", what, err)
 	}
 	return read(sums.String())
 }

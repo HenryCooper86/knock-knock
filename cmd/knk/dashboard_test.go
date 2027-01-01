@@ -717,7 +717,7 @@ func TestDashboardShowsServers(t *testing.T) {
 func TestServerListIsMadeSafe(t *testing.T) {
 	key, admin := trust.NewSigningKey(), trust.NewSigningKey()
 	h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"servers":[{"addr":"\u001b[2Jevil:1","key":%q,"active":true},{"addr":"\u001b[2Jevil:2","key":%q}]}`, trust.PublicKey(key), trust.Key{1})
+		fmt.Fprintf(w, `{"servers":[{"addr":"\u001b[2Jevil:1","key":%q,"active":true,"knock":"99.0-\u001b[2J"},{"addr":"\u001b[2Jevil:2","key":%q}]}`, trust.PublicKey(key), trust.Key{1})
 	}))
 	h.TLS, _ = transport.ServerConfig(key)
 	h.StartTLS()
@@ -727,12 +727,18 @@ func TestServerListIsMadeSafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := trust.Server{Addr: h.Listener.Addr().String(), Key: trust.PublicKey(key)}
-	e, _ := l.SignServers(admin, []trust.Server{srv})
-	l.Append(e)
 	c, _ := api.NewClient(admin, srv)
-	list, err := (&session{client: c, log: l}).serverStates(t.Context())
-	if err != nil || len(list) != 1 || list[0].Server != srv {
-		t.Fatalf("got %+v, %v", list, err)
+	s := &session{client: c, log: l, adminState: adminState{Server: srv.Addr, ServerKey: srv.Key}}
+	for _, listed := range []bool{false, true} { // at first a network has no list of servers
+		if listed {
+			e, _ := l.SignServers(admin, []trust.Server{srv})
+			l.Append(e)
+			s.Server, s.ServerKey = "", trust.Key{}
+		}
+		list, err := s.serverStates(t.Context())
+		if err != nil || len(list) != 1 || list[0].Server != srv || list[0].Knock != "" {
+			t.Fatalf("got %+v, %v", list, err)
+		}
 	}
 	if a := advice(4, 3, 2); strings.Contains(a, "can fail without") {
 		t.Errorf("four servers, one voter down: %s", a)

@@ -29,6 +29,7 @@ import (
 	"github.com/HenryCooper86/knock-knock/internal/relay"
 	"github.com/HenryCooper86/knock-knock/internal/transport"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 // Several servers can hold the same log. Raft chooses one of them, which is
@@ -848,7 +849,8 @@ func (s *Server) shun(r *raft.Raft) {
 
 type health struct {
 	online  bool
-	current bool // has a complete copy
+	current bool   // has a complete copy
+	knock   string // the version it says it runs
 }
 
 // check asks other servers how far their copy of the log is.
@@ -864,7 +866,7 @@ func (s *Server) check(r *raft.Raft, list []trust.Server) map[trust.Key]health {
 	results := make(chan func(), len(list))
 	for _, x := range list {
 		if x.Key == s.self() {
-			out[x.Key] = health{true, true}
+			out[x.Key] = health{true, true, version.Knock}
 			results <- func() {}
 			continue
 		}
@@ -872,7 +874,7 @@ func (s *Server) check(r *raft.Raft, list []trust.Server) map[trust.Key]health {
 			var st stateResponse
 			err := s.ask(x, &st)
 			results <- func() {
-				out[x.Key] = health{err == nil, err == nil && st.Applied >= want && st.Entries >= have}
+				out[x.Key] = health{err == nil, err == nil && st.Applied >= want && st.Entries >= have, st.Knock}
 			}
 		}()
 	}
@@ -885,6 +887,7 @@ func (s *Server) check(r *raft.Raft, list []trust.Server) map[trust.Key]health {
 type stateResponse struct {
 	Applied uint64 `json:"applied"` // in Raft's log
 	Entries int    `json:"entries"` // in the network's log
+	Knock   string `json:"knock,omitempty"`
 }
 
 func (s *Server) ask(x trust.Server, out *stateResponse) error {
@@ -907,6 +910,53 @@ func (s *Server) ask(x trust.Server, out *stateResponse) error {
 		return errors.New(resp.Status)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1024)).Decode(out)
+}
+
+// Spare says what happens to the network while this server restarts, and whether
+// that is fine. Where no other could go on in its place it is, since waiting
+// would not change that.
+func (s *Server) Spare() (says string, ok bool) {
+	s.mu.Lock()
+	r, listed := s.raft, s.listed()
+	s.mu.Unlock()
+	if r == nil {
+		return "This server has no network yet.", true
+	}
+	var others []trust.Server
+	voters := 0
+	for _, m := range members(r) {
+		if m.Suffrage != raft.Voter {
+			continue
+		}
+		voters++
+		if k, err := trust.ParseKey(string(m.ID)); err == nil && k != s.self() {
+			x, _ := s.find(k)
+			others = append(others, x)
+		}
+	}
+	switch {
+	case len(others) == voters:
+		return "The network does not need this server to go on.", true
+	case len(others) == 0:
+		return "No other server can go on while this one restarts.", true
+	}
+	online, ready := 0, 0
+	for _, h := range s.check(r, others) {
+		if h.online {
+			online++
+		}
+		if h.current {
+			ready++
+		}
+	}
+	if !listed && online == 0 { // they let it go, and no longer answer it, or are gone themselves
+		return "This server was removed from the network.", true
+	}
+	// A removed server can still have a vote that the others need.
+	if need := voters/2 + 1; ready < need {
+		return fmt.Sprintf("The network cannot go on while this server restarts: that needs %d other servers that answer and have a complete copy, and there are %d.", need, ready), false
+	}
+	return "The other servers go on while this one restarts.", true
 }
 
 // await is for changes to the cluster. Raft does not always answer when it is
@@ -1108,7 +1158,7 @@ func (s *Server) handleState(who trust.Key, _ http.ResponseWriter, _ *http.Reque
 	if s.raft == nil {
 		return nil, fail(http.StatusServiceUnavailable, "not started")
 	}
-	out := stateResponse{Applied: s.raft.AppliedIndex()}
+	out := stateResponse{Applied: s.raft.AppliedIndex(), Knock: version.Knock}
 	if s.log != nil {
 		out.Entries = s.log.Len()
 	}
@@ -1129,12 +1179,17 @@ func (s *Server) handleServers(who trust.Key, _ http.ResponseWriter, _ *http.Req
 	out := api.ServersResponse{}
 	add := func(x trust.Server, leaving bool) {
 		h, me := state[x.Key], x.Key == s.self()
-		out.Servers = append(out.Servers, api.ServerState{Server: x, Active: me, Online: h.online || me, Current: h.current || me, Leaving: leaving})
+		knock := h.knock
+		if me {
+			knock = version.Knock
+		}
+		out.Servers = append(out.Servers, api.ServerState{Server: x, Active: me, Online: h.online || me, Current: h.current || me, Leaving: leaving, Knock: knock})
 	}
 	for _, x := range list {
 		add(x, false)
 	}
-	if len(list) == 0 {
+	if len(list) == 0 { // it is the only one, and only the admin knows its address
+		add(trust.Server{Key: s.self()}, false)
 		return out, nil
 	}
 	for _, m := range members(r) {
