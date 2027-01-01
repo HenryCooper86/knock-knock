@@ -985,6 +985,8 @@ h2 { letter-spacing: -.018em; }
 .versus th, .versus td { padding: .85rem 1.3rem .95rem; }
 .first { padding-bottom: 1.4rem; }
 .stepper li { padding-top: 1rem; padding-bottom: 1.1rem; }
+.stepper li::before { top: 1rem; }
+.print { overflow-wrap: anywhere; }
 .work p { margin-bottom: .6rem; }
 .ends .state { gap: .6rem; padding: 1.4rem 1.6rem 1.5rem; }
 .ends .state .runs li { padding: .4rem 0; }

@@ -27,13 +27,23 @@ And [when something does not work](#when-something-does-not-work).
 
 ## Before you start
 
-Build the programs. You need Go.
+There are two programs: `knk`, the command for devices and admins, and `knock-server`.
 
-    go build -o bin/ ./cmd/...
+- **On a Mac:** `brew install HenryCooper86/knock-knock/knk`. Homebrew builds it from the source of the release.
+- **On Linux:** packages for Debian, Ubuntu, Fedora, Red Hat and their relatives are with the
+  [newest release](https://github.com/HenryCooper86/knock-knock/releases/latest). Choose `amd64` or `x86_64` for Intel and AMD,
+  `arm64` or `aarch64` for ARM. For any other Linux there is a `.tar.gz` with just the program.
 
-This makes two programs: `knk`, the command for devices and admins, and `knock-server`. Without a
-copy of the repository, `go install github.com/HenryCooper86/knock-knock/cmd/...@latest` puts them
-where Go keeps programs; leave out `./bin/` below.
+      sudo apt install ./knk_0.6.0_amd64.deb            # Debian, Ubuntu
+      sudo dnf install ./knk-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
+
+- **On Windows:** the `.zip` from the same place; see [On Windows](#on-windows).
+
+[Check what you downloaded](releasing.md#check-a-release): every release is signed.
+
+**From the source** instead, with Go: `go build -o bin/ ./cmd/...` in a copy of the repository makes both programs in `bin/`;
+write `./bin/` in front of the commands below. Or run
+`go install github.com/HenryCooper86/knock-knock/cmd/...@latest`, which puts them where Go keeps programs.
 
 **If you used it before January 2027,** the command was `knock`. Delete the old `bin/knock`, and make
 the desktop shortcut again in Settings, since the old one opens the old program. A recovery kit from
@@ -41,14 +51,14 @@ then says `knock recover -`: type `knk recover -`. Everything else keeps its nam
 `knock://` links, the `KNOCK_` settings, the system service, and rules such as
 `require @staff: knock 0.4+`.
 
-**New to this? Draw it first.** `./bin/knk canvas` opens a drawing board in your browser, also
+**New to this? Draw it first.** `knk canvas` opens a drawing board in your browser, also
 before any network exists. Start from a blueprint (a family at home, a small office, a few servers)
 or from nothing: put your devices on it, sort them into groups, and draw a rule from who may open
 something to what they may open. Nothing is open unless a rule allows it. The list beside the drawing
 then builds it with you, one step at a time, with the command for each step. The steps below are
 what it walks you through.
 
-**Prefer buttons?** `./bin/knk dashboard` opens a page on your own computer that does everything
+**Prefer buttons?** `knk dashboard` opens a page on your own computer that does everything
 below except starting the server: start a network, connect this computer, add devices, write rules,
 add servers and admins. A secret, such as the claim link, is typed into a window of your own system
 and never into the page. Settings can put a shortcut on your desktop, so the terminal is needed once.
@@ -56,23 +66,15 @@ Each dialog also shows the command that does the same.
 
 ## 1. Start a server
 
-On a Linux machine that every device can reach, with TCP and UDP 8443 open:
+On a Linux machine that every device can reach, with TCP and UDP 8443 open, install the package:
 
-    sudo ./bin/knock-server --advertise vpn.example.com:8443
-
-It prints a private claim link.
-
-**To have it start with the machine, install the package.** There is no release to download yet, so make the packages
-yourself: `go run ./release build dist` puts those for Debian, Ubuntu, Fedora, Red Hat and their relatives in
-`dist/`. Choose the one for the machine: `amd64` or `x86_64` for Intel and AMD, `arm64` or `aarch64` for ARM.
-
-    sudo apt install ./dist/knock-server_0.6.0_amd64.deb            # Debian, Ubuntu
-    sudo dnf install ./dist/knock-server-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
+    sudo apt install ./knock-server_0.6.0_amd64.deb            # Debian, Ubuntu
+    sudo dnf install ./knock-server-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
 
 Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.example.com:8443`, then:
 
     sudo systemctl enable --now knock-server
-    sudo journalctl -u knock-server --no-pager -o cat          # shows the claim link
+    sudo journalctl -u knock-server --no-pager -o cat          # shows a private claim link
 
 Everyone who may read the system's log can see that link, so use it right away; it works once. The server runs as
 a user of its own that may write to `/var/lib/knock-server` and to no other folder of the machine. A newer package
@@ -81,12 +83,15 @@ restarts it. Removing the package keeps the data.
 If you ran the server by hand before, with its data in that folder, stop it first, and the service goes on with the
 same network. The folder has to be a plain one, not a link or a disk of its own.
 
+**Without the package,** `sudo knock-server --advertise vpn.example.com:8443` runs the server until you stop it, and prints the
+claim link.
+
 ## 2. Create the network
 
 On your computer:
 
-    ./bin/knk create -        # paste the claim link
-    ./bin/knk invite
+    knk create -        # paste the claim link
+    knk invite
 
 Back up the admin key file it names. Losing it means losing control of the network.
 
@@ -94,22 +99,19 @@ Back up the admin key file it names. Losing it means losing control of the netwo
 
 On each device:
 
-    sudo ./bin/knk join -     # paste the invite link
-    sudo ./bin/knk up
+    sudo knk join -     # paste the invite link
+    sudo knk up
 
-`sudo ./bin/knk service install` keeps it running and starts it with the computer; the
+`sudo knk service install` keeps it running and starts it with the computer; the
 dashboard's "This computer" page does the same with a button.
 
-On Linux there is a package for `knk` too, made and installed like the one of the server in step 1. The command is then
-`knk`, without `./bin/`.
-
-**To update knock on a device** that runs it as a service, get or build the newer `knk` and run
-`sudo ./bin/knk service update` with it. The service keeps its choices, such as `--router`. It has its own copy of
+**To update knock on a device** that runs it as a service, get the newer `knk` and run
+`sudo knk service update` with it. The service keeps its choices, such as `--router`. It has its own copy of
 the program, so a newer `knk` alone changes nothing; `knk status` says when the two differ. If the
 newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
 that also happens if the connection you came in on breaks, so you can do this on a computer that you reach only through
 knock. On Windows, leave the window open until it says how it went. To go back to an older knock, add `--downgrade`.
-Installing a newer package does this update by itself, unless you stopped the service. Removing the package also removes the service, and keeps the device's keys.
+On Linux, installing a newer package does this update by itself, unless you stopped the service. After `brew upgrade`, run the command. Removing the package also removes the service, and keeps the device's keys.
 
 No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
@@ -117,8 +119,8 @@ No ports need to be open on devices. If one has a port forward, use it with `--e
 
 **On Windows** (new, and so far tested by machines only; see below) there is no `sudo`: open a
 terminal as administrator for `knk join -`, `knk up` and `knk service install`, or let the
-dashboard ask Windows for an administrator. Build with `GOOS=windows go build -o bin/ ./cmd/...`;
-`knk.exe` carries the network driver it needs ([Wintun](../internal/netif/wintun/README.md)) and
+dashboard ask Windows for an administrator. Windows warns when you first run it, because no publisher
+signed it; check the download first. `knk.exe` carries the network driver it needs ([Wintun](../internal/netif/wintun/README.md)) and
 puts it next to itself. A Windows device is not a router or an exit and does not use an exit, as
 on macOS.
 
@@ -152,9 +154,9 @@ other.
 
 Then, on your computer:
 
-    ./bin/knk group nas servers
-    ./bin/knk policy apply access.txt     # shows what changes and asks first
-    ./bin/knk explain laptop nas tcp/22   # says which rule allows it
+    knk group nas servers
+    knk policy apply access.txt     # shows what changes and asks first
+    knk explain laptop nas tcp/22   # says which rule allows it
 
 To allow everything, use `allow * -> *: any`. To turn a rule off for a while and keep it, write
 `off` in front of the line, or press Turn off in the dashboard.
@@ -169,15 +171,15 @@ lines in `/etc/hosts` (on Windows, the `hosts` file of the system), removed when
 
 **Reach things that cannot run knock,** such as a printer or an office network, through a Linux device there:
 
-    ./bin/knk route add printer 192.168.1.20 nas
-    ./bin/knk route add office 192.168.1.0/24 nas
-    sudo ./bin/knk up --router            # on nas; needs iptables
+    knk route add printer 192.168.1.20 nas
+    knk route add office 192.168.1.0/24 nas
+    sudo knk up --router            # on nas; needs iptables
 
 Then allow them by name, for example `allow laptop -> printer: tcp/631`. `*` does not include them.
 
 Name a second device on the same network, and the office stays reachable while the first restarts:
 
-    ./bin/knk route through office nas bak     # for a new one: knk route add office 192.168.1.0/24 nas bak
+    knk route through office nas bak     # for a new one: knk route add office 192.168.1.0/24 nas bak
 
 Each device uses the first one it can reach, moves on within seconds when that one stops
 answering, and moves back when it has returned and stayed. Connections that were open through
@@ -189,8 +191,8 @@ it gets the same devices with the same command. `knk status` shows which is in u
 **Two devices that cannot reach each other directly** send through a server. A device of yours
 that the others can reach, such as one with a public address, can carry for them instead:
 
-    ./bin/knk relay add box
-    sudo ./bin/knk up --relay             # on box; any desktop system
+    knk relay add box
+    sudo knk up --relay             # on box; any desktop system
 
 That is often faster, and it goes on working when no server can be reached. The relay cannot
 read or change what it carries, and it opens nothing: the rules decide who may talk, as before.
@@ -198,7 +200,7 @@ It does see which devices talk, when and how much. `knk status` shows a path as 
 
 ## 7. The dashboard
 
-**Use the dashboard** for any of this: `./bin/knk dashboard` opens it in your browser. It runs on
+**Use the dashboard** for any of this: `knk dashboard` opens it in your browser. It runs on
 your computer, not on the server, because it uses your admin key. It shows what needs attention, a network
 diagram of who can open what, every signed change ever made, and answers "can laptop open tcp/22 on nas?".
 It walks you through adding a device, a network, an exit or an admin, and you can build a rule by
@@ -215,8 +217,8 @@ offers to remove every device they signed in with.
 
 **Let people sign in** when they add a device, so you see whose it is:
 
-    ./bin/knk sign-in set https://accounts.google.com CLIENT_ID --client-secret SECRET
-    ./bin/knk link                       # the command to run on new devices
+    knk sign-in set https://accounts.google.com CLIENT_ID --client-secret SECRET
+    knk link                       # the command to run on new devices
 
 Any OpenID Connect provider works. Register a desktop or public client that may redirect to
 `http://127.0.0.1` on any port. If yours needs a fixed port, use `knk join --sign-in-port N` and
@@ -236,7 +238,7 @@ tested against a real Pocket ID on every change (`test/e2e/pocketid.sh`, with ve
    the client, which is on for a new one: see "A device without a browser" below for why.
 2. Tell knock, with the address people open Pocket ID at and the client ID it shows:
 
-       ./bin/knk sign-in set https://id.example.com CLIENT_ID
+       knk sign-in set https://id.example.com CLIENT_ID
 
    In the dashboard it is under Settings, **Signing in**, which shows the same steps.
 3. See that each person's email address is verified in Pocket ID. A sign-in with an address that is
@@ -249,8 +251,8 @@ client's signing algorithm at RS256, its default, or ES256: knock reads no other
 `knk pending` lists them, and the dashboard shows them as chips to press when you let the device
 in. They put the device in nothing by themselves. It joins the groups you name:
 
-    ./bin/knk pending
-    ./bin/knk approve CODE --groups night-shift
+    knk pending
+    knk approve CODE --groups night-shift
 
 A group is written here in small letters with hyphens, so `Night_Shift` there is offered as
 `night-shift`, and a name that cannot be a group here is left out. Any provider that tells groups
@@ -258,7 +260,7 @@ when asked for the `groups` scope works the same way.
 
 **A device without a browser** can be signed in for from another one, if you allow it:
 
-    ./bin/knk sign-in set https://id.example.com CLIENT_ID --by-code
+    knk sign-in set https://id.example.com CLIENT_ID --by-code
 
 `knk join` then also shows a short code and an address. The device's owner opens the address on a
 phone or another computer, signs in there and types the code. In Pocket ID, turn **Allow device code
@@ -285,9 +287,9 @@ provider, and with no real Pocket ID or real phone yet.
 **Survive the loss of a server.** Start two more servers, on different machines, as in step 1. Each
 prints its own claim link. All of them must be able to reach each other on their port. Then, on your computer:
 
-    ./bin/knk server add -        # paste the second server's claim link
-    ./bin/knk server add -        # and the third's
-    ./bin/knk server list         # says what can fail
+    knk server add -        # paste the second server's claim link
+    knk server add -        # and the third's
+    knk server list         # says what can fail
 
 Any one of the three can now fail or restart. Devices learn the new servers by themselves. Update knock
 on every device before you add the first one. To replace a server for good: `knk server remove
@@ -303,8 +305,8 @@ If two of three are lost for good, stop the last one, run `knock-server --take-o
 **Give access that ends by itself.** A rule can stop on a date, and a device can expire:
 
     allow laptop -> db: tcp/5432 until 2027-01-10    # in the rules file
-    ./bin/knk invite --devices-expire 30d          # guests and contractors
-    ./bin/knk expire contractor-pc 2027-03-01      # or 90d, or never; also renews
+    knk invite --devices-expire 30d          # guests and contractors
+    knk expire contractor-pc 2027-03-01      # or 90d, or never; also renews
 
 Each device checks this with its own clock, so it works with the server down and the server cannot
 stretch it. An expired device stays enrolled but reaches nothing until you renew it. Update knock on
@@ -314,11 +316,11 @@ every device before you use this.
 
 **Share the work, and require two people for what matters.** Each admin has a key of their own:
 
-    ./bin/knk admin new 'LINK'                 # on the new admin's computer; LINK is from 'knk link'
-    ./bin/knk admin add KEY sam --role manager # on yours; check the key with them by voice
-    ./bin/knk two-person rules,admins          # one proposes, a different one approves
-    ./bin/knk changes                          # what waits for a second admin
-    ./bin/knk sign ID                          # shows what it changes, then signs
+    knk admin new 'LINK'                 # on the new admin's computer; LINK is from 'knk link'
+    knk admin add KEY sam --role manager # on yours; check the key with them by voice
+    knk two-person rules,admins          # one proposes, a different one approves
+    knk changes                          # what waits for a second admin
+    knk sign ID                          # shows what it changes, then signs
 
 An owner can do everything, a manager runs devices and access, and an enroller only lets devices in,
 into groups you name. Devices check this themselves, so a stolen key or a hostile server cannot do
@@ -329,9 +331,9 @@ one lost key does not lose the network. Update knock on every device before you 
 
 **Send a device's internet traffic through another one,** for example from a café through home:
 
-    ./bin/knk exit add home-internet nas          # on your computer
-    sudo ./bin/knk up --exit-node                 # on nas (Linux)
-    sudo ./bin/knk up --use-exit home-internet    # on the laptop (Linux)
+    knk exit add home-internet nas          # on your computer
+    sudo knk up --exit-node                 # on nas (Linux)
+    sudo knk up --use-exit home-internet    # on the laptop (Linux)
 
 and allow it in the policy: `allow laptop -> home-internet: any`. All three must agree. The rule opens
 the internet only, not private networks behind `nas`. If the exit cannot be used, the laptop's internet
@@ -341,8 +343,8 @@ traffic stops instead of going out directly, and `knk status` says why.
 
 **Choose DNS servers that no server can swap.** They are signed like everything else:
 
-    ./bin/knk dns set corp.example 192.168.1.53   # names under corp.example, on every device
-    ./bin/knk dns set . 9.9.9.9                   # every other name, on devices that use an exit
+    knk dns set corp.example 192.168.1.53   # names under corp.example, on every device
+    knk dns set . 9.9.9.9                   # every other name, on devices that use an exit
 
 The second line keeps the questions of a device that uses an exit away from the network it sits in.
 Devices that use systemd-resolved do not apply these yet.
@@ -370,7 +372,7 @@ the device's own word: it stops a forgotten, outdated device, not one that lies.
 
 **Share one device with someone outside.**
 
-    ./bin/knk share nas tcp/22 --for 7d
+    knk share nas tcp/22 --for 7d
 
 The link lets one device of theirs open SSH on `nas` and nothing else for a week. No rule applies
 to a guest and nothing on your network can open anything on it. It does see your devices' names.
@@ -380,20 +382,20 @@ to a guest and nothing on your network can open anything on it. It does see your
 **Prepare for losing the admin computer.** `knk create` wrote a recovery kit next to the admin
 key: a second owner key with instructions. Print it or move it to a USB stick and delete the file.
 
-    ./bin/knk recover -              # on another computer, with the line from the kit
-    ./bin/knk admin remove founder   # the lost computer's key signs nothing from now on
-    ./bin/knk recovery-kit           # a new kit, since the old one is now in use
-    ./bin/knk admin lock             # any time: put the admin key behind a passphrase
+    knk recover -              # on another computer, with the line from the kit
+    knk admin remove founder   # the lost computer's key signs nothing from now on
+    knk recovery-kit           # a new kit, since the old one is now in use
+    knk admin lock             # any time: put the admin key behind a passphrase
 
 ## 17. Events to your log system
 
 **Send what happens to your log system.** On a device that is always on:
 
-    sudo ./bin/knk logs add datadog --site datadoghq.eu          # asks for the API key, without showing it
-    sudo ./bin/knk logs add elastic --url https://es.example:9200
-    sudo ./bin/knk logs add wazuh --url udp://10.0.0.5:514
-    sudo ./bin/knk logs add http --url https://example.com/events --sign
-    ./bin/knk logs                                               # where events go, and how that is going
+    sudo knk logs add datadog --site datadoghq.eu          # asks for the API key, without showing it
+    sudo knk logs add elastic --url https://es.example:9200
+    sudo knk logs add wazuh --url udp://10.0.0.5:514
+    sudo knk logs add http --url https://example.com/events --sign
+    knk logs                                               # where events go, and how that is going
 
 The device sends every signed change after it verified it, what it refused, and alarms such as
 "another device has changes that the server did not give me". The server takes no part, so it
@@ -407,12 +409,12 @@ the same under This computer. These were tested against stand-ins, not the real 
 and prepare a change. In the dashboard, open Workflows and drag blocks into place. From a
 terminal:
 
-    sudo ./bin/knk workflows channel add slack                   # asks for the webhook address, without showing it
-    sudo ./bin/knk workflows channel add email --server smtp://mail.example.com:587 --from knock@example.com --to you@example.com
-    ./bin/knk workflows show > flows.json                        # edit, then:
-    sudo ./bin/knk workflows set --file flows.json
-    sudo ./bin/knk workflows test new-devices                    # once, with a made-up event
-    ./bin/knk workflows                                          # what runs, and what waits for you to sign
+    sudo knk workflows channel add slack                   # asks for the webhook address, without showing it
+    sudo knk workflows channel add email --server smtp://mail.example.com:587 --from knock@example.com --to you@example.com
+    knk workflows show > flows.json                        # edit, then:
+    sudo knk workflows set --file flows.json
+    sudo knk workflows test new-devices                    # once, with a made-up event
+    knk workflows                                          # what runs, and what waits for you to sign
 
 A workflow can tell a chat, a web address or a mailbox, and it can prepare a change for a device:
 remove it, renew it, or move it into or out of a group. It cannot make that change. What it
@@ -429,8 +431,8 @@ off, or traffic the rules refused.
 When a change is not confirmed, for example because the server went away while you made it, your
 computer keeps the signed change and makes no other until that one is settled. Repeat it, or:
 
-    ./bin/knk retry                  # send it again
-    ./bin/knk retry --give-up        # stop keeping it; asks first, and says what that means
+    knk retry                  # send it again
+    knk retry --give-up        # stop keeping it; asks first, and says what that means
 
 The dashboard shows it under Needs attention. The reason is in the design document, under
 [One entry for each position](design.md#one-entry-for-each-position).
