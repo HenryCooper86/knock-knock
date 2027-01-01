@@ -5,4 +5,4 @@ package version
 // the rules can ask for a least one. A release is tagged with it, so it is
 // changed here and nowhere else. It is a variable only for the tests that need
 // a program of another version.
-var Knock = "0.7.0"
+var Knock = "0.8.0"
