@@ -191,7 +191,22 @@ The commands stay, and each dialog shows the one that does the same.
   again, which takes no room on the disk. On Linux and macOS the update goes on when its terminal is gone. Windows
   ends a program with its window; it still starts the service again by itself, with the new program, but nobody is left
   to put the old one back. Only one such command runs at a time, and an older program has to be asked for.
-  Nothing updates by itself.
+- **Getting a newer knk** (`knk update`) happens only when somebody runs it. Nothing updates by itself, and
+  nothing looks for updates by itself. It reads the list of files of the newest release, checks the signature of the
+  list with the release keys that are built into the `knk` that is running (`internal/update/signers`), and
+  takes only files whose checksum is on that list. So neither GitHub nor the network in between can
+  have something else installed this way. It refuses a release that is not newer, and one whose version is not the one in the
+  signed list.
+  With Homebrew there is more to look at, because it builds what a second repository tells it to, and no signature covers
+  that one. `knk update` fetches it with Git, which runs nothing in it, and goes on only if it has the signed formula and no
+  other file that Homebrew could use instead: Homebrew itself would also follow a second `knk.rb` in another folder, an alias or
+  a list of new names. Only then does Homebrew run. **Homebrew by itself has no such check.** `brew update`, `brew upgrade` and
+  every command that updates Homebrew first, such as installing something else, run what the repository says by then, with the
+  rights of the user. That holds for every tap. Whoever wants no part of it installs the program from the release without
+  Homebrew; `knk update` works there too.
+  What it cannot notice is that a newer release is being kept from it: then it says that there is
+  nothing to install. Another device that runs the newer one shows it, since `knk status` compares the versions that
+  devices tell each other.
 - **The code of this computer** is the one exception to "the page never shows a code": while this
   computer itself waits to be let in, its page is the device's own screen, and shows the code for
   an admin elsewhere to type. It never shows the code of another device.

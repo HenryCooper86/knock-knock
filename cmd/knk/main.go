@@ -124,6 +124,9 @@ Device commands:
                                              and again if it stops; 'sudo knk service remove' undoes it
   sudo knk service update                    after you got a newer knk: make the service run it, with
                                              the choices it has; if it does not work, the old one is back
+  knk update [--check] [--yes]               install the newest release, after checking its signature, the
+                                             way this knk was installed; --check only says if there is one.
+                                             knock never looks for a newer version by itself
   knk status [--json]
   knk version
   knk whois <address or name> [--json]       who that is, by the signed log: the device, who signed in
@@ -173,7 +176,7 @@ var commands = map[string]command{
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand}, "retry": {0, retryCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
 	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
-	"join": {1, join}, "up": {0, up}, "status": {0, status}, "version": {0, versionCommand}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand},
+	"join": {1, join}, "up": {0, up}, "status": {0, status}, "version": {0, versionCommand}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand}, "update": {0, updateCommand},
 	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }
 

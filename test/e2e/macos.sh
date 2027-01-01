@@ -16,11 +16,13 @@ state=/var/lib/knock-knock
 for p in "$unit" "$own" "$state"; do if sudo test -e "$p"; then echo "$p is there already: this Mac is a device, and this test would take its place" >&2; exit 1; fi; done
 work=$(mktemp -d)
 server=
+hub=
 cleanup() {
   code=$?
   if [ $code -ne 0 ]; then tail -40 /var/log/knock-knock.log "$work/server.txt" 2>/dev/null || true; fi
   sudo "$work/knk" service remove >/dev/null 2>&1 || true
   if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+  if [ -n "$hub" ]; then kill "$hub" 2>/dev/null || true; fi
   sudo rm -rf "$own" "$state" /var/log/knock-knock.log
   rm -rf "$work"
 }
@@ -83,6 +85,31 @@ echo "== a service that was taken out of launchd by hand"
 sudo launchctl bootout system/net.bionicloud.knock
 sudo "$work/newer" service update --downgrade
 runs 9.9.1 || fail "it does not run"
+same
+
+echo "== knk update"
+# A release as GitHub would have it, signed with a key made for this test.
+mkdir "$work/tool"
+ssh-keygen -q -t ed25519 -N '' -f "$work/key"
+echo "release@knock-knock namespaces=\"knock-release\" $(cat "$work/key.pub")" >"$work/signers"
+printf '{"Replace": {"%s/internal/update/signers": "%s/signers"}}' "$PWD" "$work" >"$work/overlay.json"
+place=github.com/HenryCooper86/knock-knock/internal/update.base=http://127.0.0.1:8099
+go build -overlay "$work/overlay.json" -ldflags "-X $version=9.9.1 -X $place" -o "$work/tool/knk" ./cmd/knk
+name=knk_9.9.4_darwin_$(go env GOARCH)
+mkdir -p "$work/hub/latest/download" "$work/hub/download/v9.9.4" "$work/$name"
+go build -overlay "$work/overlay.json" -ldflags "-X $version=9.9.4 -X $place" -o "$work/$name/knk" ./cmd/knk
+tar -czf "$work/hub/download/v9.9.4/$name.tar.gz" -C "$work" "$name"
+echo source >"$work/hub/download/v9.9.4/knk_9.9.4_source.tar.gz"
+(cd "$work/hub/download/v9.9.4" && shasum -a 256 ./* | sed 's#\./##' >"$work/hub/latest/download/SHA256SUMS")
+ssh-keygen -q -Y sign -n knock-release -f "$work/key" "$work/hub/latest/download/SHA256SUMS"
+python3 -m http.server 8099 --bind 127.0.0.1 --directory "$work/hub" >/dev/null 2>&1 & hub=$!
+wait_for "the place with the release" curl -fs http://127.0.0.1:8099/latest/download/SHA256SUMS
+"$work/tool/knk" update --check | grep 'sudo knk update' || fail "does not say how to install it"
+if "$work/tool/knk" update --yes; then fail "updated a service without being root"; fi
+sudo "$work/tool/knk" update --yes
+[ "$("$work/tool/knk" version)" = "knk 9.9.4" ] || fail "the command is $("$work/tool/knk" version)"
+runs 9.9.4 || fail "the service does not run it"
+[ "$(ls -A "$work/tool")" = knk ] || fail "left behind: $(ls -A "$work/tool")"
 same
 
 echo "== remove"

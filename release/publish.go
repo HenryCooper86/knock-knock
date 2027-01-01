@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -14,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/HenryCooper86/knock-knock/internal/update"
 )
 
 const (
@@ -23,7 +24,7 @@ const (
 	// to check one, so they never change.
 	purpose = "knock-release"
 	signer  = "release@knock-knock"
-	signers = "release/signers"
+	signers = "internal/update/signers"
 )
 
 var tagName = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
@@ -92,7 +93,8 @@ func publish(ctx context.Context, tag, key string) error {
 	fmt.Println("\nGitHub built exactly the same files.")
 
 	since := "everything"
-	if last, err := tell(ctx, nil, "git", "describe", "--tags", "--abbrev=0", "--match", "v*", commit+"^"); err == nil {
+	last, err := tell(ctx, nil, "git", "describe", "--tags", "--abbrev=0", "--match", "v*", commit+"^")
+	if err == nil {
 		since = last + ".." + commit
 		changes, err := tell(ctx, nil, "git", "log", "--oneline", "--no-merges", since)
 		if err != nil {
@@ -112,6 +114,11 @@ func publish(ctx context.Context, tag, key string) error {
 	if err := check(ctx, filepath.Join(source, signers), ours); err != nil {
 		return fmt.Errorf("%w\nNothing was published. If the fingerprint was not recognized, run this again", err)
 	}
+	if last != "" {
+		if err := knownTo(ctx, last, ours); err != nil {
+			return err
+		}
+	}
 	if _, err := tell(ctx, nil, "gh", "release", "upload", tag, "-R", repository, "--clobber", filepath.Join(ours, sigFile)); err != nil {
 		return err
 	}
@@ -126,6 +133,26 @@ func publish(ctx context.Context, tag, key string) error {
 		return fmt.Errorf("WARNING: %s is public, and its files are not the ones that were signed. Take it back, and find out who has access to the account: %w", tag, err)
 	}
 	fmt.Printf("%s is public, signed, and the same as what was built here.\n", tag)
+	return nil
+}
+
+// knownTo looks whether 'knk update' in the last version takes this release. It
+// knows only the keys that it was built with, so one signed with a new key cuts
+// everyone off who has it. That can be wanted, if the old key is gone.
+func knownTo(ctx context.Context, last, dir string) error {
+	keys, err := tell(ctx, nil, "git", "show", last+":"+signers)
+	if err != nil {
+		return nil // from before there was 'knk update'
+	}
+	sums, err := os.ReadFile(filepath.Join(dir, sumsFile))
+	sig, err2 := os.ReadFile(filepath.Join(dir, sigFile))
+	if err := errors.Join(err, err2); err != nil {
+		return err
+	}
+	if err := update.Verify([]byte(keys), sums, sig); err != nil {
+		fmt.Printf("\n'knk update' in %s will refuse this release: %v.\nEveryone who has that version must install this one by hand. docs/releasing.md says how a new key comes in without that.\n", last, err)
+		return confirm("Publish it all the same?")
+	}
 	return nil
 }
 
@@ -281,6 +308,15 @@ func check(ctx context.Context, signers, dir string) error {
 	if out, err := c.CombinedOutput(); err != nil {
 		return fmt.Errorf("the signature is not by a key in %s at that version: %w\n%s", filepath.Base(signers), err, bytes.TrimSpace(out))
 	}
+	// 'knk update' looks by itself, without ssh-keygen.
+	keys, err := os.ReadFile(signers)
+	sig, err2 := os.ReadFile(filepath.Join(dir, sigFile))
+	if err := errors.Join(err, err2); err != nil {
+		return err
+	}
+	if err := update.Verify(keys, sums, sig); err != nil {
+		return fmt.Errorf("'knk update' would refuse the signature: %w", err)
+	}
 	listed := 0
 	for line := range strings.Lines(string(sums)) {
 		sum, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "  ")
@@ -305,9 +341,10 @@ func check(ctx context.Context, signers, dir string) error {
 
 func confirm(question string) error {
 	fmt.Printf("%s [y/N] ", question)
-	answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+	var answer string
+	_, err := fmt.Fscanln(os.Stdin, &answer) // reads no further than this line
+	if a := strings.ToLower(answer); err == nil && (a == "y" || a == "yes") {
 		return nil
 	}
-	return errors.New("nothing was signed or published")
+	return errors.New("nothing was published")
 }

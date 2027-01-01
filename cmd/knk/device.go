@@ -253,8 +253,10 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 		}
 		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
 		// A new program that was only downloaded changes nothing by itself.
-		if _, ok := theHost().installed(); ok && s.Report.Knock != "" && s.Report.Knock != version.Knock && trust.AtLeast(version.Knock, s.Report.Knock) {
-			fmt.Printf("The service here runs knock %s, and this program is newer, %s. To make the service run it: %sknk service update\n\n", s.Report.Knock, version.Knock, sudo)
+		if old := behind(); old != "" {
+			fmt.Println(old)
+		} else if who, v := newest(s.Peers); v != "" {
+			fmt.Printf("%s says that it runs knock %s, which is newer than the one here, %s. To get it: knk update\n\n", who, v, version.Knock)
 		}
 		if !s.Expires.IsZero() && !time.Now().Before(s.Expires) {
 			fmt.Printf("This device expired on %s, so it is disconnected. An admin can run 'knk expire %s <when>'.\n\n", s.Expires.Format("2 Jan 2006 15:04"), s.Name)
