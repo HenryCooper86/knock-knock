@@ -38,6 +38,10 @@ list.
 could change `signers` with it, and the check would still say "Good". From then on keep that `signers` and
 use it for the next releases too. Only files named on the list are checked, so use nothing else that was with them.
 
+The packages for Linux are on the same list, and have no signature of their own, so check them the same way before you
+install them. `dnf` then says that it skipped its own check. On newer systems `rpm -i` refuses such a package; use
+`dnf install ./<file>`.
+
 To see that the files come from the source, build them yourself, with Git and the version of Go that `go.mod` names:
 
     git checkout v0.6.0

@@ -70,11 +70,13 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "build":
-		return build(ctx, args[1])
+		return build(ctx, args[1], targets)
+	case len(args) == 3 && args[0] == "build": // to try something
+		return build(ctx, args[1], slices.DeleteFunc(slices.Clone(targets), func(t target) bool { return t.os+"/"+t.arch != args[2] }))
 	case len(args) == 4 && args[0] == "publish" && args[2] == "--key":
 		return publish(ctx, args[1], args[3])
 	}
-	return errors.New("use 'go run ./release build <new folder>' or 'go run ./release publish <tag> --key <file>'")
+	return errors.New("use 'go run ./release build <new folder> [<system>/<arch>]' or 'go run ./release publish <tag> --key <file>'")
 }
 
 // tell runs a program and returns what it printed.
@@ -118,9 +120,10 @@ func (t target) settings(toolchain string) []string {
 		"GOOS="+t.os, "GOARCH="+t.arch, "GOAMD64=v1", "GOARM64=v8.0")
 }
 
-// build makes every archive, and the list of their checksums, in a new folder.
+// build makes every archive and package, and the list of their checksums, in a
+// new folder.
 // The same source gives the same bytes on every computer.
-func build(ctx context.Context, dir string) error {
+func build(ctx context.Context, dir string, targets []target) error {
 	tool, err := toolchain(".")
 	if err != nil {
 		return err
@@ -203,7 +206,10 @@ func (t target) build(ctx context.Context, tool, work, dir string, at time.Time)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, t.archive()), b, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, t.archive()), b, 0o644); err != nil || t.os != "linux" {
+		return err
+	}
+	return t.packages(dir, at, program, slices.Concat(ours, []byte("\n"), others))
 }
 
 type file struct {
@@ -220,7 +226,11 @@ func packTar(folder string, at time.Time, files []file) ([]byte, error) {
 	}
 	w := tar.NewWriter(z)
 	for _, f := range files {
-		err = errors.Join(err, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: folder + "/" + f.name, Mode: int64(f.mode), Size: int64(len(f.data)), ModTime: at}))
+		h := &tar.Header{Typeflag: tar.TypeReg, Name: folder + "/" + f.name, Mode: int64(f.mode.Perm()), Size: int64(len(f.data)), ModTime: at}
+		if f.mode.IsDir() {
+			h.Typeflag, h.Name = tar.TypeDir, h.Name+"/"
+		}
+		err = errors.Join(err, w.WriteHeader(h))
 		_, werr := w.Write(f.data)
 		err = errors.Join(err, werr)
 	}

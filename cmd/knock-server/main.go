@@ -25,6 +25,23 @@ func main() {
 	}
 }
 
+// ready tells systemd, if that started this server, that it answers now. So
+// "systemctl start" says when one does not. See sd_notify(3).
+func ready() {
+	socket := os.Getenv("NOTIFY_SOCKET")
+	if socket == "" {
+		return
+	}
+	c, err := net.Dial("unixgram", socket)
+	if err == nil {
+		_, err = c.Write([]byte("READY=1"))
+		c.Close()
+	}
+	if err != nil {
+		slog.Warn("telling systemd that this server answers", "err", err)
+	}
+}
+
 func run() error {
 	data := flag.String("data", "/var/lib/knock-server", "directory for the server database")
 	listen := flag.String("listen", ":8443", "address to listen on")
@@ -73,6 +90,7 @@ func run() error {
 		return err
 	}
 	slog.Info("listening", "addr", ln.Addr(), "advertise", *advertise)
+	ready()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go server.ServeSTUN(ctx, pc)
