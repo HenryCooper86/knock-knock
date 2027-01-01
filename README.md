@@ -89,7 +89,7 @@ server that you have taken over, to try to break in with.
 ## Status
 
 **Version 0.5.0. It works, and it is not ready for production.** It has had no independent
-security review, and there are no releases or installers: you build it with Go, as below. The end of
+security review, and there is no release to download yet: you build it with Go, as below. The end of
 the design document lists what else is missing.
 
 | Runs on | As | How far it is |
@@ -183,6 +183,7 @@ recovery, your log system and workflows.
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
     test/e2e/pocketid.sh   # signing in with a real Pocket ID; needs Docker, downloads its image
     test/e2e/service.sh    # knock as a systemd service, and updating it; needs Docker
+    test/e2e/packages.sh   # the packages for Debian and Fedora, with systemd; needs Docker
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 

@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +79,73 @@ func TestArchives(t *testing.T) {
 	zr, err := zip.NewReader(bytes.NewReader(a), int64(len(a)))
 	if err != nil || len(zr.File) != 2 || zr.File[0].Name != "knk_1/knk" || zr.File[0].Mode() != 0o755 || !zr.File[0].Modified.Equal(at) {
 		t.Fatalf("%+v %v", zr.File, err)
+	}
+}
+
+// What is in a .deb, and that the same files give the same packages. Whether
+// dpkg, apt, rpm and dnf take them is for test/e2e/packages.sh.
+func TestPackages(t *testing.T) {
+	at := time.Unix(1_800_000_000, 0).UTC()
+	for _, c := range []struct {
+		program        string
+		control, files []string
+	}{
+		{"knk", []string{"./control", "./postinst", "./prerm"}, []string{
+			"./usr/", "./usr/bin/", "./usr/bin/knk", "./usr/share/", "./usr/share/doc/", "./usr/share/doc/knk/", "./usr/share/doc/knk/copyright",
+		}},
+		{"knock-server", []string{"./control", "./conffiles", "./postinst", "./prerm", "./postrm"}, []string{
+			"./etc/", "./etc/knock-server.conf", "./usr/", "./usr/bin/", "./usr/bin/knock-server", "./usr/lib/", "./usr/lib/systemd/", "./usr/lib/systemd/system/", "./usr/lib/systemd/system/knock-server.service",
+			"./usr/share/", "./usr/share/doc/", "./usr/share/doc/knock-server/", "./usr/share/doc/knock-server/copyright",
+		}},
+	} {
+		p := target{c.program, "linux", "arm64"}.pkg([]byte("the program"), []byte("terms"))
+		for _, make := range []func(time.Time) ([]byte, error){p.deb, p.rpm} {
+			a, err := make(at)
+			b, err2 := make(at)
+			if err := errorsOf(err, err2); err != nil || !bytes.Equal(a, b) {
+				t.Fatalf("two packages of the same files differ: %v", err)
+			}
+		}
+		b, _ := p.deb(at)
+		rest, ok := strings.CutPrefix(string(b), "!<arch>\n")
+		var parts []string
+		for ok && rest != "" {
+			size, err := strconv.Atoi(strings.TrimSpace(rest[48:58]))
+			if err != nil || rest[58:60] != "`\n" {
+				t.Fatalf("%q", rest[:60])
+			}
+			parts = append(parts, strings.TrimSpace(rest[:16]), rest[60:60+size])
+			rest = rest[60+size+size%2:]
+		}
+		if len(parts) != 6 || parts[0] != "debian-binary" || parts[1] != "2.0\n" || parts[2] != "control.tar.gz" || parts[4] != "data.tar.gz" {
+			t.Fatalf("%q", parts)
+		}
+		list := func(archive string) (names []string, data map[string]string) {
+			z, err := gzip.NewReader(strings.NewReader(archive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = map[string]string{}
+			for r := tar.NewReader(z); ; {
+				h, err := r.Next()
+				if err == io.EOF {
+					return names, data
+				}
+				if err != nil || h.Uid != 0 || h.Gid != 0 || h.Mode&0o022 != 0 || !h.ModTime.Equal(at) {
+					t.Fatalf("%+v %v", h, err)
+				}
+				text, _ := io.ReadAll(r)
+				names, data[h.Name] = append(names, h.Name), string(text)
+			}
+		}
+		about, text := list(parts[3])
+		files, _ := list(parts[5])
+		if !slices.Equal(about, c.control) || !slices.Equal(files, c.files) {
+			t.Errorf("%s has %q and %q", c.program, about, files)
+		}
+		if want := "Package: " + c.program + "\nVersion: " + version.Knock + "\nArchitecture: arm64\n"; !strings.HasPrefix(text["./control"], want) {
+			t.Error(text["./control"])
+		}
 	}
 }
 
@@ -187,7 +256,8 @@ func TestPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"main.go", "publish.go", "go-license.txt"} {
+	parts, _ := filepath.Glob("linux/*")
+	for _, f := range append(parts, "main.go", "publish.go", "packages.go", "go-license.txt") {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -226,11 +296,11 @@ func TestPublish(t *testing.T) {
 	commit := command(t, repo, "git", "rev-parse", "HEAD")
 	fresh := func(t *testing.T) {
 		os.RemoveAll(hub)
-		for _, f := range []string{name, sumsFile} {
-			b, err := os.ReadFile(filepath.Join(built, f))
-			if err != nil {
-				t.Fatal(err)
-			}
+		files, err := contents(built)
+		if err != nil || len(files) != 4 { // an archive, two packages and the list
+			t.Fatalf("%d files: %v", len(files), err)
+		}
+		for f, b := range files {
 			write(t, 0o644, string(b), hub, "files", f)
 		}
 		write(t, 0o644, "true\n", hub, "draft")
@@ -311,6 +381,9 @@ func TestPublish(t *testing.T) {
 		public               bool
 	}{
 		{name: "a changed file", err: "nothing was signed", change: func(t *testing.T) { write(t, 0o644, "evil", hub, "files", name) }},
+		{name: "a changed package", err: "knk-" + version.Knock + "-1.x86_64.rpm is different", change: func(t *testing.T) {
+			write(t, 0o644, "evil", hub, "files", "knk-"+version.Knock+"-1.x86_64.rpm")
+		}},
 		{name: "one more file", err: "should not be there", change: func(t *testing.T) { write(t, 0o644, "evil", hub, "files", "install.sh") }},
 		{name: "a missing file", err: "is missing", change: func(t *testing.T) { os.Remove(filepath.Join(hub, "files", name)) }},
 		{name: "the tests failed", err: "have not passed", change: func(t *testing.T) { write(t, 0o644, `[{"conclusion":"failure"},{"conclusion":""}]`, hub, "runs") }},

@@ -483,6 +483,19 @@ keep, and the network could lose them. Remove it, delete its data and add it as 
 Updating: a server that meets an entry from a newer version stops and says so, because it could not follow
 the network. Update the servers one at a time, then the admin's computer.
 
+**As a service.** The package for Linux has a systemd unit for the server. The server needs no rights on its
+machine, so it gets none: it runs as a user that exists only for it, may write to its own folder and nowhere
+else, sees no home folders and no devices, and may not become anyone else. Whoever breaks into the server can do
+[what is listed above](#what-a-compromised-server-can-do), and does not get the machine with it. The one thing it
+may do beyond that is listen on a port below 1024. It tells systemd when it answers, so a start that
+fails says so. An administrator may run the same program by hand on the same data; the unit gives the files back to
+the server's user before each start.
+
+**Packages.** `release/packages.go` writes the .deb and the .rpm itself, so that no library for it runs on the computer
+with the release key. Installing a newer `knk` updates the service as `knk service update` does, with the
+way back. Removing a package stops what it ran and never deletes keys or a network's data, not even when the settings
+are purged: for a network with one server, or one device with the admin's key, they may be the only copy.
+
 ## Transport
 
 HTTPS with TLS 1.3, both sides using self-signed Ed25519 certificates. The client pins the

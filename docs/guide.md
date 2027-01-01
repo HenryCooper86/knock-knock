@@ -62,6 +62,23 @@ On a Linux machine that every device can reach, with TCP and UDP 8443 open:
 
 It prints a private claim link.
 
+**To have it start with the machine, install the package.** There is no release to download yet, so make the packages
+yourself: `go run ./release build dist` puts those for Debian, Ubuntu, Fedora, Red Hat and their relatives in
+`dist/`. Choose the one for the machine: `amd64` or `x86_64` for Intel and AMD, `arm64` or `aarch64` for ARM.
+
+    sudo apt install ./knock-server_0.5.0_amd64.deb            # Debian, Ubuntu
+    sudo dnf install ./knock-server-0.5.0-1.x86_64.rpm         # Fedora, Red Hat
+
+Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.example.com:8443`, then:
+
+    sudo systemctl enable --now knock-server
+    sudo journalctl -u knock-server                            # shows the claim link
+
+Everyone who may read the system's log can see that link, so use it right away; it works once. The server runs as
+a user of its own that may write to `/var/lib/knock-server` and nowhere else. If you ran the server by hand
+before, with its data in that folder, stop it first, and the service goes on with the same network. A newer package
+restarts it. Removing the package keeps the data.
+
 ## 2. Create the network
 
 On your computer:
@@ -81,12 +98,16 @@ On each device:
 `sudo ./bin/knk service install` keeps it running and starts it with the computer; the
 dashboard's "This computer" page does the same with a button.
 
+On Linux there is a package for `knk` too, made and installed like the one of the server in step 1. The command is then
+`knk`, without `./bin/`.
+
 **To update knock on a device** that runs it as a service, get or build the newer `knk` and run
 `sudo ./bin/knk service update` with it. The service keeps its choices, such as `--router`. It has its own copy of
 the program, so a newer `knk` alone changes nothing; `knk status` says when the two differ. If the
 newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
 that also happens if the connection you came in on breaks, so you can do this on a computer that you reach only through
 knock. On Windows, leave the window open until it says how it went. To go back to an older knock, add `--downgrade`.
+Installing a newer package does this update by itself. Removing the package also removes the service, and keeps the device's keys.
 
 No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
@@ -272,7 +293,8 @@ on every device before you add the first one. To replace a server for good: `knk
 while none of those that stay has a complete copy of the network. To update the servers, do one at a time.
 
 If two of three are lost for good, stop the last one, run `knock-server --take-over` with its usual
-`--data`, start it again, and remove the lost ones. Never do this while the others might still be running: there would be two networks.
+`--data`, start it again, and remove the lost ones. With the package, those are `sudo systemctl stop knock-server`,
+`sudo knock-server --take-over` and `sudo systemctl start knock-server`. Never do this while the others might still be running: there would be two networks.
 
 ## 10. Access that ends by itself
 
