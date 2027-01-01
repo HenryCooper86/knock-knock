@@ -113,11 +113,42 @@ func (s *session) removeServer(ctx context.Context, addr string) error {
 		if len(rest) == 0 {
 			return trust.Signed{}, errors.New("this is the only server; add another one first")
 		}
+		if err := s.keepsCopy(ctx, rest); err != nil {
+			return trust.Signed{}, err
+		}
 		return g.SignServers(s.key, rest)
 	}); err != nil {
 		return err
 	}
 	return nil
+}
+
+// copyWait is how long a server that was just added gets to receive its copy.
+// The active server looks every two seconds.
+var copyWait = 10 * time.Second
+
+// keepsCopy makes sure that a server which stays has the complete log. A new
+// server takes nothing from one that is off the list, so without this the
+// network could be left to servers that never get a copy, and nobody could
+// change it any more.
+func (s *session) keepsCopy(ctx context.Context, stay []trust.Server) error {
+	for start := time.Now(); ; {
+		list, err := s.serverStates(ctx)
+		if err == nil && slices.ContainsFunc(list, func(x api.ServerState) bool {
+			return x.Current && slices.ContainsFunc(stay, func(y trust.Server) bool { return y.Key == x.Key })
+		}) {
+			return nil
+		}
+		if time.Since(start) > copyWait {
+			if err != nil {
+				return err
+			}
+			return errors.New("none of the servers that would stay has a complete copy of the network yet, so nothing was changed; wait until one has, or check that the servers can reach each other")
+		}
+		if !sleepFor(ctx, 250*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
 }
 
 // settle waits a moment for the servers to follow the new list, then shows it.

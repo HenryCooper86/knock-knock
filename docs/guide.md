@@ -261,7 +261,8 @@ prints its own claim link. All of them must be able to reach each other on their
 
 Any one of the three can now fail or restart. Devices learn the new servers by themselves. Update knock
 on every device before you add the first one. To replace a server for good: `knk server remove
-<address>`, then add a new one. To update the servers, do one at a time.
+<address>`, then add a new one. If it is the only one, add the new one first. A server is not removed
+while none of those that stay has a complete copy of the network. To update the servers, do one at a time.
 
 If two of three are lost for good, stop the last one, run `knock-server --take-over` with its usual
 `--data`, start it again, and remove the lost ones. Never do this while the others might still be running: there would be two networks.

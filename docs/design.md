@@ -427,7 +427,9 @@ complete copy of the log. Raft, from a library, keeps the copies in agreement an
   the same reason a removed server must run until `knk server list` no longer shows it, unless it is lost.
 - **A removed server that is active hands over first,** to one that stays, and keeps its vote until it is no
   longer needed. A new server accepts nothing from one that is not on the list, so it could never get
-  its copy from the removed one.
+  its copy from the removed one. For the same reason the admin's computer removes a server only if one of
+  those that stay has a complete copy. This prevents mistakes, not attacks: it goes by what the active server
+  says, which could refuse the change anyway.
 - **An unclear answer is resolved, not repeated.** If a server fails while a change is submitted, the same
   signed entry is sent again. It cannot be added twice, and no second one is signed in its place; see
   "One entry for each position" above.
