@@ -4,9 +4,14 @@ name: Release
 # computer that has the release key, which is not kept here. Until then nobody
 # is offered these files, though what one job hands to the next can be seen by
 # anyone who is signed in to GitHub. See docs/releasing.md.
+#
+# Started by hand it is a rehearsal: the same steps, without a tag, for a draft
+# named "rehearsal". A tag of a version cannot be taken back, so a change to this
+# file is tried like that first. Delete the draft afterwards.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -27,6 +32,7 @@ jobs:
           go-version-file: go.mod
           cache: false # other runs can write to it
       - name: The tag is the version in the source
+        if: github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
         run: test "$TAG" = "v$(go run ./cmd/knk version | cut -d' ' -f2)"
@@ -36,6 +42,12 @@ jobs:
         with:
           name: dist
           path: dist
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: release/notes.md
           if-no-files-found: error
           retention-days: 1
 
@@ -54,6 +66,10 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
       - name: Record where the files were built
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -62,13 +78,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          NOTES: |
-            What is new:
-
-            -
-
-            **It works, and it is not ready for production.** It has had no independent security review. The Windows program is a preview: it is not signed by a publisher, so Windows warns when it is first run.
-
-            [How to check what you downloaded](https://github.com/HenryCooper86/knock-knock/blob/main/docs/releasing.md#check-a-release)
-        run: gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --notes "$NOTES"
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'rehearsal' }}
+          VERIFY: ${{ github.ref_type == 'tag' && '--verify-tag' || '' }}
+        run: gh release create "$TAG" dist/* --draft ${VERIFY:+"$VERIFY"} --title "$TAG" --notes-file notes/notes.md

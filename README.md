@@ -88,7 +88,7 @@ server that you have taken over, to try to break in with.
 
 ## Status
 
-**Version 0.5.0. It works, and it is not ready for production.** It has had no independent
+**Version 0.6.0. It works, and it is not ready for production.** It has had no independent
 security review, and there is no release to download yet: you build it with Go, as below. The end of
 the design document lists what else is missing.
 

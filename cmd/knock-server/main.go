@@ -59,6 +59,10 @@ func run() error {
 	if !*takeOver && !trust.ValidAddr(*advertise) {
 		return fmt.Errorf("--advertise is required, for example --advertise vpn.example.com:8443")
 	}
+	// Without a port the system would choose one, which no device knows.
+	if _, port, err := net.SplitHostPort(*listen); err != nil || port == "" {
+		return fmt.Errorf("--listen needs a port, for example --listen :8443")
+	}
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		return err
 	}

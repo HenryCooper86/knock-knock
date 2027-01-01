@@ -170,7 +170,7 @@ func (s *Server) startRaft() error {
 	store := raftStore{s.db}
 	snaps, err := raft.NewFileSnapshotStoreWithLogger(filepath.Dir(s.cfg.Path), 2, c.Logger)
 	if err == nil {
-		err = os.Chmod(s.snapshots(), 0o700)
+		err = os.Chmod(snapshots(s.cfg.Path), 0o700)
 	}
 	if err != nil {
 		return err
@@ -486,7 +486,8 @@ func (s *Server) save() error {
 	return err
 }
 
-func (s *Server) snapshots() string { return filepath.Join(filepath.Dir(s.cfg.Path), "snapshots") }
+// snapshots is where Raft keeps its snapshots, beside the database.
+func snapshots(path string) string { return filepath.Join(filepath.Dir(path), "snapshots") }
 
 // takeOver forgets the cluster but not the log, so that startRaft makes a new
 // cluster of this server alone.
@@ -514,7 +515,7 @@ func (s *Server) takeOver() error {
 			return err
 		}
 	}
-	if err := errors.Join(s.save(), s.checkRoster(), os.RemoveAll(s.snapshots())); err != nil {
+	if err := errors.Join(s.save(), s.checkRoster(), os.RemoveAll(snapshots(s.cfg.Path))); err != nil {
 		return err
 	}
 	s.planted, s.agreed = false, 0

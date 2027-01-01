@@ -66,18 +66,20 @@ It prints a private claim link.
 yourself: `go run ./release build dist` puts those for Debian, Ubuntu, Fedora, Red Hat and their relatives in
 `dist/`. Choose the one for the machine: `amd64` or `x86_64` for Intel and AMD, `arm64` or `aarch64` for ARM.
 
-    sudo apt install ./knock-server_0.5.0_amd64.deb            # Debian, Ubuntu
-    sudo dnf install ./knock-server-0.5.0-1.x86_64.rpm         # Fedora, Red Hat
+    sudo apt install ./dist/knock-server_0.6.0_amd64.deb            # Debian, Ubuntu
+    sudo dnf install ./dist/knock-server-0.6.0-1.x86_64.rpm         # Fedora, Red Hat
 
 Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.example.com:8443`, then:
 
     sudo systemctl enable --now knock-server
-    sudo journalctl -u knock-server                            # shows the claim link
+    sudo journalctl -u knock-server --no-pager -o cat          # shows the claim link
 
 Everyone who may read the system's log can see that link, so use it right away; it works once. The server runs as
-a user of its own that may write to `/var/lib/knock-server` and nowhere else. If you ran the server by hand
-before, with its data in that folder, stop it first, and the service goes on with the same network. A newer package
+a user of its own that may write to `/var/lib/knock-server` and to no other folder of the machine. A newer package
 restarts it. Removing the package keeps the data.
+
+If you ran the server by hand before, with its data in that folder, stop it first, and the service goes on with the
+same network. The folder has to be a plain one, not a link or a disk of its own.
 
 ## 2. Create the network
 
@@ -107,7 +109,7 @@ the program, so a newer `knk` alone changes nothing; `knk status` says when the 
 newer one does not start or does not reach the server, the one before is put back by itself. On Linux and macOS
 that also happens if the connection you came in on breaks, so you can do this on a computer that you reach only through
 knock. On Windows, leave the window open until it says how it went. To go back to an older knock, add `--downgrade`.
-Installing a newer package does this update by itself. Removing the package also removes the service, and keeps the device's keys.
+Installing a newer package does this update by itself, unless you stopped the service. Removing the package also removes the service, and keeps the device's keys.
 
 No ports need to be open on devices. If one has a port forward, use it with `--endpoint PUBLIC_IP:PORT --port PORT`.
 
