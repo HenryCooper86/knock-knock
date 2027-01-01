@@ -78,6 +78,45 @@ try {
   Stop-Process -Id (Get-CimInstance Win32_Service -Filter "Name='knock'").ProcessId -Force
   WaitFor 'the service to come back' { (Get-Service knock).Status -eq 'Running' -and (Status) -match 'Server: connected' }
 
+  Write-Host '== a newer knk'
+  $installed = Join-Path $env:ProgramFiles 'knock-knock\knock.exe'
+  $variable = 'github.com/HenryCooper86/knock-knock/internal/version.Knock'
+  function Runs($version) { (& $knk status --json | ConvertFrom-Json).report.knock -eq $version -and (Status) -match 'Server: connected' }
+  function Same {
+    $now = Get-CimInstance Win32_Service -Filter "Name='knock'"
+    if ($now.PathName -ne $command -or $now.StartMode -ne 'Auto') { throw "FAILED: the service runs $($now.PathName), $($now.StartMode)" }
+    if (Test-Path "$installed.before") { throw 'FAILED: the program from before was left behind' }
+  }
+  $newer = Join-Path $work 'newer.exe'
+  go build -ldflags "-X $variable=9.9.1" -o $newer ./cmd/knk
+  Check 'building a newer one'
+  & $newer service update
+  Check 'updating the service'
+  if (-not (Runs '9.9.1')) { throw 'FAILED: the service does not run the newer one' }
+  Same
+
+  Write-Host '== one that does not start'
+  $source = Join-Path $work 'broken.go'
+  Set-Content $source "package main`n`nimport `"os`"`n`nfunc init() {`n`tif len(os.Args) > 1 && os.Args[1] == `"up`" {`n`t`tos.Exit(1)`n`t}`n}`n"
+  @{ Replace = @{ (Join-Path $PWD 'cmd\knk\broken.go') = $source } } | ConvertTo-Json | Set-Content (Join-Path $work 'overlay.json')
+  $broken = Join-Path $work 'broken.exe'
+  go build -overlay (Join-Path $work 'overlay.json') -ldflags "-X $variable=9.9.3" -o $broken ./cmd/knk
+  Check 'building a broken one'
+  & $broken service update
+  if ($LASTEXITCODE -eq 0) { throw 'FAILED: said that a broken one works' }
+  if (-not (Runs '9.9.1')) { throw 'FAILED: the one before does not run again' }
+  Same
+
+  Write-Host '== the window is gone as soon as the newer one is in place'
+  $newest = Join-Path $work 'newest.exe'
+  go build -ldflags "-X $variable=9.9.2" -o $newest ./cmd/knk
+  Check 'building the newest one'
+  $hash = (Get-FileHash $newest).Hash
+  $update = Start-Process $newest -ArgumentList 'service', 'update' -PassThru -NoNewWindow
+  WaitFor 'the newest one to be in place' { (Get-FileHash $installed).Hash -eq $hash }
+  Stop-Process -Id $update.Id -Force -ErrorAction SilentlyContinue
+  WaitFor 'the newest one to run' { Runs '9.9.2' }
+
   Write-Host '== remove the service'
   & $knk service remove
   Check 'removing the service'

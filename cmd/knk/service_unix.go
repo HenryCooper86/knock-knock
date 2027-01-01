@@ -177,6 +177,31 @@ func (h serviceHost) install(ctx context.Context, self string, o upOptions, chec
 	return h.run(ctx, "systemctl", "enable", "--now", filepath.Base(h.unit))
 }
 
+// swapIn puts a program that is in the same folder in the service's place.
+func (h serviceHost) swapIn(program string) error { return os.Rename(program, h.bin) }
+
+// restart ends the service and starts it again. The system does that in one
+// step, so it also happens if this program is stopped meanwhile, as when the
+// terminal it runs in came through the network.
+func (h serviceHost) restart(ctx context.Context) error {
+	if !h.darwin {
+		return h.run(ctx, "systemctl", "restart", filepath.Base(h.unit))
+	}
+	err := h.run(ctx, "/bin/launchctl", "kickstart", "-k", "system/"+launchdLabel)
+	if err != nil && h.run(ctx, "/bin/launchctl", "bootstrap", "system", h.unit) == nil {
+		return nil // it was not loaded
+	}
+	return err
+}
+
+// saysWhy is where to read what the service said.
+func (h serviceHost) saysWhy() string {
+	if h.darwin {
+		return "see " + h.log
+	}
+	return "see 'journalctl -u " + strings.TrimSuffix(filepath.Base(h.unit), ".service") + "'"
+}
+
 // stop ends the service if it runs. That it did not run is not a failure.
 func (h serviceHost) stop(ctx context.Context) {
 	if h.darwin {

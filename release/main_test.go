@@ -1,0 +1,372 @@
+package main
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HenryCooper86/knock-knock/internal/version"
+)
+
+func write(t *testing.T, mode os.FileMode, text string, path ...string) string {
+	t.Helper()
+	p := filepath.Join(path...)
+	if err := errorsOf(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), mode)); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func errorsOf(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func command(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	c := exec.Command(args[0], args[1:]...)
+	c.Dir = dir
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// What is in an archive, and that the same files give the same bytes.
+func TestArchives(t *testing.T) {
+	at := time.Unix(1_800_000_000, 0).UTC()
+	files := []file{{"knk", 0o755, []byte("the program")}, {"LICENSE.txt", 0o644, []byte("terms")}}
+	a, err := packTar("knk_1", at, files)
+	b, err2 := packTar("knk_1", at, files)
+	if err := errorsOf(err, err2); err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("two archives of the same files differ: %v", err)
+	}
+	z, err := gzip.NewReader(bytes.NewReader(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := tar.NewReader(z)
+	for _, f := range files {
+		h, err := r.Next()
+		if err != nil || h.Name != "knk_1/"+f.name || h.Mode != int64(f.mode) || !h.ModTime.Equal(at) || h.Uid != 0 || h.Uname != "" {
+			t.Fatalf("%+v %v", h, err)
+		}
+		if got, _ := io.ReadAll(r); !bytes.Equal(got, f.data) {
+			t.Errorf("%s has %q", f.name, got)
+		}
+	}
+	a, err = packZip("knk_1", at, files)
+	b, err2 = packZip("knk_1", at, files)
+	if err := errorsOf(err, err2); err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("two archives of the same files differ: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(a), int64(len(a)))
+	if err != nil || len(zr.File) != 2 || zr.File[0].Name != "knk_1/knk" || zr.File[0].Mode() != 0o755 || !zr.File[0].Modified.Equal(at) {
+		t.Fatalf("%+v %v", zr.File, err)
+	}
+}
+
+// Nothing that this computer has set for Go may change what comes out.
+func TestSettings(t *testing.T) {
+	for _, v := range []string{"GOFLAGS", "GOEXPERIMENT", "GOAMD64", "CGO_ENABLED", "CGO_CFLAGS", "GOFIPS140", "GOWORK", "GODEBUG"} {
+		t.Setenv(v, "set-by-hand")
+	}
+	t.Setenv("GOMODCACHE", "/where/modules/are")
+	env := strings.Join(target{"knk", "linux", "amd64"}.settings("go1.2.3"), "\n")
+	if strings.Contains(env, "set-by-hand") || !strings.Contains(env, "GOMODCACHE=/where/modules/are") || !strings.Contains(env, "GOTOOLCHAIN=go1.2.3") {
+		t.Error(env)
+	}
+}
+
+func TestNotices(t *testing.T) {
+	t.Chdir("..")
+	tool, err := toolchain(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		t        target
+		has, not []string
+	}{
+		{target{"knk", "windows", "amd64"}, []string{"Go standard library", "golang.zx2c4.com/wireguard ", "Wintun", "Lucide", "Inter", "golang.org/x/crypto "}, []string{"hashicorp/raft"}},
+		{target{"knock-server", "linux", "arm64"}, []string{"Go standard library", "github.com/hashicorp/raft ", "Mozilla Public License", "go.etcd.io/bbolt "}, []string{"Wintun", "Lucide"}},
+	} {
+		b, err := x.t.notices(t.Context(), x.t.settings(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range x.has {
+			if !strings.Contains(string(b), s) {
+				t.Errorf("%v: nothing on %s", x.t, s)
+			}
+		}
+		for _, s := range x.not {
+			if strings.Contains(string(b), s) {
+				t.Errorf("%v: has %s, which is not in it", x.t, s)
+			}
+		}
+	}
+}
+
+func TestSame(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, d := range []string{a, b} {
+		write(t, 0o644, "1", d, "one")
+		write(t, 0o644, "2", d, "two")
+	}
+	if err := same(a, b); err != nil {
+		t.Fatal(err)
+	}
+	write(t, 0o644, "changed", b, "one")
+	write(t, 0o644, "3", b, "three")
+	os.Remove(filepath.Join(b, "two"))
+	err := same(a, b)
+	for _, want := range []string{"one is different", "two is missing", "three should not be there"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not say %q", err, want)
+		}
+	}
+}
+
+// fakeHub stands in for GitHub: "gh" on the path is a script that keeps the
+// release in a folder.
+const fakeHub = `#!/bin/sh
+case " $* " in *" -R HenryCooper86/knock-knock "*) ;; *) echo "which repository?" >&2; exit 1 ;; esac
+case "$1 $2" in
+"run list") case " $* " in *" --workflow test.yml --branch main --commit $(cat "$HUB/commit") "*) cat "$HUB/runs" ;; *) exit 1 ;; esac ;;
+"release "*) [ "$3" = "$(cat "$HUB/tag")" ] || { echo "release not found" >&2; exit 1; } ;;
+esac
+case "$1 $2" in
+"release view") cat "$HUB/draft" ;;
+"release download") while [ "$1" != -D ]; do shift; done; mkdir -p "$2" && cp "$HUB"/files/* "$2"/ ;;
+"release upload") for f; do :; done
+	case " $* " in *" --clobber "*) ;; *) [ ! -e "$HUB/files/$(basename "$f")" ] || { echo "it is there already" >&2; exit 1; } ;; esac
+	cp "$f" "$HUB/files/"; if [ -f "$HUB/swap" ]; then echo evil > "$HUB/files/$(cat "$HUB/swap")"; fi ;;
+"release edit") case " $* " in *" --draft=false "*) echo false > "$HUB/draft" ;; *) exit 1 ;; esac ;;
+esac
+`
+
+// A whole release, in a small repository with the release program of this one.
+func TestPublish(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for GitHub is a shell script")
+	}
+	for _, p := range []string{"git", "ssh-keygen"} {
+		if _, err := exec.LookPath(p); err != nil {
+			t.Skip(err)
+		}
+	}
+	top := t.TempDir()
+	hub, origin, repo := filepath.Join(top, "hub"), filepath.Join(top, "origin.git"), filepath.Join(top, "repo")
+	write(t, 0o755, fakeHub, top, "bin", "gh")
+	t.Setenv("PATH", filepath.Join(top, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HUB", hub)
+	t.Setenv("GIT_CONFIG_GLOBAL", write(t, 0o644, "[user]\nname = test\nemail = test@example.com\n[init]\ndefaultBranch = main\n", top, "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, k := range []string{"key", "other"} {
+		command(t, top, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", k)
+	}
+	pub, _ := os.ReadFile(filepath.Join(top, "key.pub"))
+
+	// The real release program, with one small target in place of eight.
+	tool, err := toolchain("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"main.go", "publish.go", "go-license.txt"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		if f == "main.go" {
+			from, to := strings.Index(text, "var targets = "), strings.Index(text, "func (t target) folder()")
+			text = text[:from] + "var targets = []target{{\"knk\", \"linux\", \"amd64\"}}\n\n" + text[to:]
+		}
+		write(t, 0o644, text, repo, "release", f)
+	}
+	write(t, 0o644, "module github.com/HenryCooper86/knock-knock\n\ngo "+strings.TrimPrefix(tool, "go")+"\n", repo, "go.mod")
+	write(t, 0o644, "package version\n\nvar Knock = \""+version.Knock+"\"\n", repo, "internal", "version", "version.go")
+	write(t, 0o644, "package main\n\nfunc main() { println(\"hello\") }\n", repo, "cmd", "knk", "main.go")
+	for _, f := range []string{"LICENSE", "cmd/knk/web/lucide-license.txt", "cmd/knk/web/fonts/inter-license.txt"} {
+		write(t, 0o644, "terms\n", repo, f)
+	}
+	write(t, 0o644, signer+" namespaces=\""+purpose+"\" "+string(pub), repo, signers)
+	tag := "v" + version.Knock
+	command(t, top, "git", "init", "-q", "--bare", origin)
+	command(t, repo, "git", "init", "-q")
+	command(t, repo, "git", "add", ".")
+	command(t, repo, "git", "commit", "-qm", "first")
+	command(t, repo, "git", "remote", "add", "origin", origin)
+	command(t, repo, "git", "tag", tag)
+	command(t, repo, "git", "push", "-q", "origin", "main", tag)
+	t.Chdir(repo)
+
+	// What GitHub's side does: the same program, in another copy.
+	elsewhere := filepath.Join(top, "elsewhere")
+	command(t, top, "git", "clone", "-q", origin, elsewhere)
+	built := filepath.Join(top, "built")
+	command(t, elsewhere, "go", "run", "./release", "build", built)
+	name := target{"knk", "linux", "amd64"}.archive()
+
+	commit := command(t, repo, "git", "rev-parse", "HEAD")
+	fresh := func(t *testing.T) {
+		os.RemoveAll(hub)
+		for _, f := range []string{name, sumsFile} {
+			b, err := os.ReadFile(filepath.Join(built, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, 0o644, string(b), hub, "files", f)
+		}
+		write(t, 0o644, "true\n", hub, "draft")
+		write(t, 0o644, tag, hub, "tag")
+		write(t, 0o644, commit, hub, "commit")
+		write(t, 0o644, `[{"conclusion":"success"}]`, hub, "runs")
+	}
+	try := func(t *testing.T, says, key string) error {
+		t.Helper()
+		in, err := os.Open(write(t, 0o644, says, top, "answer"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		was := os.Stdin
+		os.Stdin = in
+		defer func() { os.Stdin = was }()
+		err = publish(t.Context(), tag, filepath.Join(top, key))
+		if left := command(t, repo, "git", "worktree", "list"); strings.Count(left, "\n") != 0 {
+			t.Errorf("left a copy behind: %s", left)
+		}
+		return err
+	}
+	public := func() bool { b, _ := os.ReadFile(filepath.Join(hub, "draft")); return string(b) == "false\n" }
+
+	t.Run("as it should be", func(t *testing.T) {
+		fresh(t)
+		if err := try(t, "y\n", "key"); err != nil || !public() {
+			t.Fatalf("public %v: %v", public(), err)
+		}
+		if err := check(t.Context(), signers, filepath.Join(hub, "files")); err != nil {
+			t.Error(err)
+		}
+		// Somebody who downloads it finds out about any change.
+		write(t, 0o644, "evil", hub, "files", name)
+		if err := check(t.Context(), signers, filepath.Join(hub, "files")); err == nil || !strings.Contains(err.Error(), "not the file on the list") {
+			t.Errorf("a changed file: %v", err)
+		}
+		sums, _ := checksums(filepath.Join(hub, "files"))
+		write(t, 0o644, sums, hub, "files", sumsFile)
+		if err := check(t.Context(), signers, filepath.Join(hub, "files")); err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("a changed list: %v", err)
+		}
+	})
+	t.Run("again after one that was broken off", func(t *testing.T) {
+		fresh(t)
+		write(t, 0o644, "half a signature", hub, "files", sigFile)
+		if err := try(t, "y\n", "key"); err != nil || !public() {
+			t.Fatalf("public %v: %v", public(), err)
+		}
+		if err := check(t.Context(), signers, filepath.Join(hub, "files")); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("from other source than the tag's", func(t *testing.T) {
+		fresh(t)
+		// A later commit, such as one that someone else just pushed.
+		command(t, repo, "git", "commit", "-q", "--allow-empty", "-m", "later")
+		if err := try(t, "y\n", "key"); err == nil || !strings.Contains(err.Error(), "switch --detach") || public() {
+			t.Errorf("from a later commit: %v", err)
+		}
+		command(t, repo, "git", "switch", "-q", "--detach", tag)
+		if err := try(t, "y\n", "key"); err != nil || !public() {
+			t.Errorf("from the tag: %v", err)
+		}
+		command(t, repo, "git", "switch", "-q", "main")
+		command(t, repo, "git", "reset", "-q", "--hard", tag)
+		fresh(t)
+		more := write(t, 0o644, "package main\n", repo, "release", "more.go")
+		if err := try(t, "y\n", "key"); err == nil || !strings.Contains(err.Error(), "more.go") || public() {
+			t.Errorf("with another file: %v", err)
+		}
+		os.Remove(more)
+	})
+	for _, c := range []struct {
+		name, says, key, err string
+		change               func(*testing.T)
+		public               bool
+	}{
+		{name: "a changed file", err: "nothing was signed", change: func(t *testing.T) { write(t, 0o644, "evil", hub, "files", name) }},
+		{name: "one more file", err: "should not be there", change: func(t *testing.T) { write(t, 0o644, "evil", hub, "files", "install.sh") }},
+		{name: "a missing file", err: "is missing", change: func(t *testing.T) { os.Remove(filepath.Join(hub, "files", name)) }},
+		{name: "the tests failed", err: "have not passed", change: func(t *testing.T) { write(t, 0o644, `[{"conclusion":"failure"},{"conclusion":""}]`, hub, "runs") }},
+		{name: "public already", err: "public already", change: func(t *testing.T) { write(t, 0o644, "false\n", hub, "draft") }, public: true},
+		{name: "the answer is no", says: "\n", err: "nothing was signed"},
+		{name: "a key that is not listed", key: "other", err: "signature is not by a key"},
+		{name: "a file changed after the comparison", err: "WARNING", change: func(t *testing.T) { write(t, 0o644, name, hub, "swap") }, public: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fresh(t)
+			if c.change != nil {
+				c.change(t)
+			}
+			if c.says == "" {
+				c.says = "y\n"
+			}
+			if c.key == "" {
+				c.key = "key"
+			}
+			if err := try(t, c.says, c.key); err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("got %v", err)
+			}
+			if public() != c.public {
+				t.Errorf("public: %v", public())
+			}
+			if _, err := os.Stat(filepath.Join(hub, "files", sigFile)); err == nil && !c.public {
+				t.Error("a signature was uploaded")
+			}
+		})
+	}
+	t.Run("the tag is elsewhere on GitHub", func(t *testing.T) {
+		fresh(t)
+		write(t, 0o644, "more", elsewhere, "more")
+		command(t, elsewhere, "git", "add", ".")
+		command(t, elsewhere, "git", "commit", "-qm", "second")
+		command(t, elsewhere, "git", "tag", "-f", tag)
+		command(t, elsewhere, "git", "push", "-qf", "origin", "main", tag)
+		if err := try(t, "y\n", "key"); err == nil || !strings.Contains(err.Error(), "on GitHub") || public() {
+			t.Errorf("got %v", err)
+		}
+	})
+	t.Run("a commit that is not on main", func(t *testing.T) {
+		fresh(t)
+		command(t, repo, "git", "commit", "-q", "--allow-empty", "-m", "aside")
+		command(t, repo, "git", "tag", "-f", tag)
+		command(t, repo, "git", "push", "-qf", "origin", tag)
+		if err := try(t, "y\n", "key"); err == nil || !strings.Contains(err.Error(), "not part of main") || public() {
+			t.Errorf("got %v", err)
+		}
+	})
+}
+
+func TestPublishTakesVersionsOnly(t *testing.T) {
+	for _, tag := range []string{"main", "v1", "v1.2.3-rc1", "--help", "0.6.0", "v1.2.3\n"} {
+		if err := publish(t.Context(), tag, "main.go"); err == nil || !strings.Contains(err.Error(), "not a version") {
+			t.Errorf("%q: %v", tag, err)
+		}
+	}
+}

@@ -151,6 +151,7 @@ recovery, your log system and workflows.
 | [The guide](docs/guide.md) | Every step, with its commands. |
 | [Zero trust](docs/zero-trust.md) | What zero trust asks for, what knock-knock covers and what it does not, and how to set up a network that follows it. |
 | [Design](docs/design.md) | How it works, its limits, and what is still missing before production use. |
+| [Releases](docs/releasing.md) | How a release is made and signed, and how to check one. There has been none yet. |
 | [Comparison](docs/comparison.md) | knock-knock next to NetBird, Tailscale, Nebula, innernet and others: what they have, what we built and what we left out. |
 | [knock.bionicloud.net](https://knock.bionicloud.net) | The website. |
 
@@ -181,6 +182,7 @@ recovery, your log system and workflows.
     test/e2e/relay.sh      # a device as a relay between two NAT routers; needs Docker
     test/e2e/exit.sh       # exits and signed DNS servers; needs Docker
     test/e2e/pocketid.sh   # signing in with a real Pocket ID; needs Docker, downloads its image
+    test/e2e/service.sh    # knock as a systemd service, and updating it; needs Docker
     test/e2e/windows.ps1   # on Windows: a device and a service with a real adapter; changes the
                            # computer it runs on, so only on a machine made for tests
 

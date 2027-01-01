@@ -22,6 +22,7 @@ import (
 	"github.com/HenryCooper86/knock-knock/internal/netif"
 	"github.com/HenryCooper86/knock-knock/internal/node"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
+	"github.com/HenryCooper86/knock-knock/internal/version"
 )
 
 func stateDir() node.Dir {
@@ -77,7 +78,7 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err := noteOperator(invoker()); err != nil {
 			return err
 		}
-		fmt.Printf("Enrolled as %s (%s). Start it with: %sknock up\n", d.Name, d.IP, sudo)
+		fmt.Printf("Enrolled as %s (%s). Start it with: %sknk up\n", d.Name, d.IP, sudo)
 		return nil
 	}
 }
@@ -251,6 +252,10 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			}
 		}
 		fmt.Printf("%s (%s) on %s\nServer: %s\n\n", s.Name, s.IP, s.Network, server)
+		// A new program that was only downloaded changes nothing by itself.
+		if _, ok := theHost().installed(); ok && s.Report.Knock != "" && s.Report.Knock != version.Knock && trust.AtLeast(version.Knock, s.Report.Knock) {
+			fmt.Printf("The service here runs knock %s, and this program is newer, %s. To make the service run it: %sknk service update\n\n", s.Report.Knock, version.Knock, sudo)
+		}
 		if !s.Expires.IsZero() && !time.Now().Before(s.Expires) {
 			fmt.Printf("This device expired on %s, so it is disconnected. An admin can run 'knk expire %s <when>'.\n\n", s.Expires.Format("2 Jan 2006 15:04"), s.Name)
 		} else if !s.Expires.IsZero() {
@@ -304,7 +309,7 @@ func status(_ context.Context, fs *flag.FlagSet) func([]string) error {
 			case r.Signed && r.On:
 				fmt.Printf("This device is a relay: it carries packets between devices that cannot reach each other directly.\nIn the last half minute for %d of them; %d packets since it started.\n", r.Devices, r.Packets)
 			case r.Signed:
-				fmt.Printf("An admin made this device a relay, and it was not started to be one, so it carries nothing.\nStart it with '%sknock up --relay', or tick it under This computer in the dashboard.\n", sudo)
+				fmt.Printf("An admin made this device a relay, and it was not started to be one, so it carries nothing.\nStart it with '%sknk up --relay', or tick it under This computer in the dashboard.\n", sudo)
 			}
 			if len(r.Others) > 0 {
 				var names []string
