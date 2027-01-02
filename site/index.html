@@ -46,7 +46,7 @@
 <main id="main">
 <section class="hero">
   <div class="pitch">
-    <p class="new"><a href="#updates"><b>New in 0.8</b>Update a server with one command</a></p>
+    <p class="new"><a href="#lost"><b>New in 0.9</b>Bring back a lost server</a></p>
     <h1>A private network whose server cannot let anyone in.</h1>
     <p class="lead"><b>A zero trust network over WireGuard for your laptops, phones and servers.</b> You run the server and you do not have to trust it: an admin signs every change, and every device checks.</p>
     <p class="links"><a class="button main" href="#setup">Set it up</a><a class="button" href="#tour">Watch it work</a></p>
@@ -246,7 +246,7 @@
       <li><h4>Hide a new change, such as a removed device</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices notice when another device has a newer list than the server gave them, and warn. A server that also hides those announcements avoids this.</p></li>
       <li><h4>Show some devices a different history</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It takes two signed changes for one place in the list: from two admins, or with an invite. One admin's computer signs a second only if told to give up the first. Devices compare lists and warn, unless the server hides that.</p></li>
       <li><h4>See who talks to whom</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>It sees names, addresses inside the network, where devices connect from, and when. Where people sign in, it also sees their email address and their groups there.</p></li>
-      <li><h4>Stop working</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail.</p></li>
+      <li><h4>Stop working</h4><p class="says"><svg class="sign" viewBox="0 0 36 16" aria-hidden="true"><path class="w" d="M1 8H10M26 8H35"/><path class="g" d="M10 3V13M26 3V13"/></svg>Not prevented</p><p>Devices that are connected stay connected and keep enforcing the rules they have. With three servers, any one may fail, and if none is left, <a href="#lost">a new one takes over</a>.</p></li>
     </ul></div>
   </div>
 </section>
@@ -271,7 +271,7 @@
     <div><dt>Share one device with a guest</dt><dd>One service on one device for someone outside. It ends by itself.</dd></div>
     <div><dt>Several admins, with limits</dt><dd>Owners, managers and enrollers each sign with a key of their own.</dd></div>
     <div><dt>A plan for a lost computer</dt><dd>A recovery kit to keep offline takes over and removes the lost key.</dd></div>
-    <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature.</dd></div>
+    <div><dt>Three servers, any one may fail</dt><dd>And you decide which machines are servers, by signature. If all of them are lost, <a href="#lost">a new one takes over</a>.</dd></div>
     <div><dt>A blocked connection says so at once</dt><dd>A program that tries what no rule allows is refused there and then. Nobody waits for a timeout to learn that there is no rule.</dd></div>
     <div><dt>No address is given twice</dt><dd>A new device gets an address that no device had before, while there are any, so firewalls and logs outside knock stay right.</dd></div>
     <div><dt>Sign in with a passkey</dt><dd>At a Pocket ID of your own, or at another sign-in service. A new device then shows you whose it is. <a href="#signin">How signing in works</a></dd></div>
@@ -437,12 +437,30 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
   </div>
 </section>
 
+<section id="lost" class="band">
+  <div class="head"><h2>If the server is lost</h2><p class="lede"><b>Your network is not on the server.</b> It is a signed list, and your computer and every device have all of it. A new server gets it from there.</p></div>
+  <div class="setup updates">
+    <div class="work">
+      <div class="first"><h3>Start a new server</h3><p>On any Linux machine that your devices can reach, best under the same name as before. It prints a private link.</p><code>sudo knock-server --advertise vpn.example.com:8443</code></div>
+      <div class="first"><h3>Bring the network back</h3><p>In the dashboard, under Servers. It says what it found, and signs only what you agree to. In a terminal:</p><code>knk server restore -</code></div>
+      <p class="more">Servers and devices need 0.9.0 for this. An older device can still be updated after the loss, because that needs no server. Every step is in <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/guide.md#9-survive-the-loss-of-a-server">the guide</a>.</p>
+    </div>
+    <ul class="upkeep">
+      <li><h3>Connected devices stay connected</h3><p>And the rules keep working. Changes have to wait for a server, and so do devices that still have to find each other.</p></li>
+      <li><h3>Devices change over by themselves</h3><p>If the new server has the address of the old one. They follow only a server that an owner signed for. With another address, each device needs one command.</p></li>
+      <li><h3>Your computer may be gone too</h3><p>Then the recovery kit from the day you made the network, and a copy of the list from any device, bring it back.</p></li>
+      <li><h3>What it cannot notice</h3><p>An old server that still runs where your computer does not reach it. Make sure that it is off, or there are two networks.</p></li>
+    </ul>
+  </div>
+</section>
+
 <section id="questions" class="band">
   <div class="head"><h2>Questions people ask first</h2></div>
   <div class="ends">
   <div class="asks">
     <details><summary>Do I need a server?</summary><p>Yes, one: a small Linux machine that every device can reach on port 8443, such as the cheapest machine a cloud offers. It helps devices find each other and passes signed changes on. It holds no key and decides nothing. Run three if one must be able to fail.</p></details>
     <details><summary>Can whoever runs the server get in?</summary><p>No. A device is added by an admin's signature, and the server has no admin key. It cannot change the rules or read what devices send each other either. What it can still do is <a href="#server">listed in full</a>.</p></details>
+    <details><summary>What if I lose the server?</summary><p>Devices that are connected stay connected, and the rules keep working. You start a new server, and your computer puts the network on it: the same devices, addresses, names and rules. <a href="#lost">How that goes</a></p></details>
     <details><summary>What if I lose my admin computer?</summary><p>Creating a network also makes a recovery kit: a second key, to keep on paper or a USB stick. With it you take over from another computer and remove the lost key, so that it signs nothing from then on. Without the kit and without a second admin, nobody can change the network again. The devices keep working with the rules they have.</p></details>
     <details><summary>Do people need an account?</summary><p>No. A new device shows a code on its own screen, and an admin types it in. Signing in is an extra: with it the device also shows whose it is. <a href="#signin">How signing in works</a></p></details>
     <details><summary>Does it work behind a home router?</summary><p>Behind most, two devices connect straight to each other. When they cannot, a device of yours that you made a relay carries the packets, or else the server does. Neither can read them.</p></details>
