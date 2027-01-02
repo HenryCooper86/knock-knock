@@ -34,8 +34,8 @@ There are two programs: `knk`, the command for devices and admins, and `knock-se
   [newest release](https://github.com/HenryCooper86/knock-knock/releases/latest). Choose `amd64` or `x86_64` for Intel and AMD,
   `arm64` or `aarch64` for ARM. For any other Linux there is a `.tar.gz` with just the program.
 
-      sudo apt install ./knk_0.8.0_amd64.deb            # Debian, Ubuntu
-      sudo dnf install ./knk-0.8.0-1.x86_64.rpm         # Fedora, Red Hat
+      sudo apt install ./knk_0.9.0_amd64.deb            # Debian, Ubuntu
+      sudo dnf install ./knk-0.9.0-1.x86_64.rpm         # Fedora, Red Hat
 
 - **On Windows:** the `.zip` from the same place; see [On Windows](#on-windows).
 
@@ -68,8 +68,8 @@ Each dialog also shows the command that does the same.
 
 On a Linux machine that every device can reach, with TCP and UDP 8443 open, install the package:
 
-    sudo apt install ./knock-server_0.8.0_amd64.deb            # Debian, Ubuntu
-    sudo dnf install ./knock-server-0.8.0-1.x86_64.rpm         # Fedora, Red Hat
+    sudo apt install ./knock-server_0.9.0_amd64.deb            # Debian, Ubuntu
+    sudo dnf install ./knock-server-0.9.0-1.x86_64.rpm         # Fedora, Red Hat
 
 Write the server's address into `/etc/knock-server.conf`, as `ADVERTISE=vpn.example.com:8443`, then:
 

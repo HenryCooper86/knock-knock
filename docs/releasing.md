@@ -55,7 +55,7 @@ Homebrew does. It may have only these three files, since Homebrew could use any 
 
 To see that the files come from the source, build them yourself, with Git and the version of Go that `go.mod` names:
 
-    git checkout v0.8.0
+    git checkout v0.9.0
     go run ./release build dist
     cat dist/SHA256SUMS
 
@@ -112,9 +112,9 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
 
        git switch main && git pull
        go run ./cmd/knk version         # the number for the tag
-       git log -p v0.7.0..main
-       git tag v0.8.0
-       git push origin v0.8.0
+       git log -p v0.8.0..main
+       git tag v0.9.0
+       git push origin v0.9.0
 
    A version's tag cannot be moved or deleted on GitHub. If it was a mistake, use the next number.
 
@@ -123,9 +123,9 @@ and the [license](../LICENSE). It gets its formula with the first release. Peopl
    for the same tag.
 4. On the same computer, which has the tag from you and not from GitHub, and has the release key:
 
-       git switch --detach v0.8.0
+       git switch --detach v0.9.0
        export SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib      # only for a key in the chip of a Mac
-       go run ./release publish v0.8.0 --key ~/.ssh/knock-release-1
+       go run ./release publish v0.9.0 --key ~/.ssh/knock-release-1
 
    It refuses to run from any other source than the tag's. It makes sure that the tag is the same on GitHub and part of
    `main`, and that the tests passed. It builds everything again, compares it with the draft, lists what is new and
