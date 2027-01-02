@@ -98,6 +98,13 @@ func TestAskedWhetherItForwards(t *testing.T) {
 	if took := time.Since(began); took > time.Second {
 		t.Fatalf("a router that said it was leaving was waited for, %s", took)
 	}
+	// It can take a while to end. It is asked again meanwhile, and "I am here
+	// and do not forward" would take back what it said.
+	for end := time.Now().Add(askEvery + time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if got := device.Asked(routerID); got != Left && got != Silent {
+			t.Fatalf("a router that said it was leaving is %v", got)
+		}
+	}
 	router.Forwarding(true)
 	becomes(Ready)
 	var at txID
