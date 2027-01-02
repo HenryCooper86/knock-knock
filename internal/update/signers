@@ -1,3 +1,4 @@
 # The keys that sign releases of knock-knock, one on each line. Compare the
 # fingerprint with the one on https://knock.bionicloud.net before you trust it.
 release@knock-knock namespaces="knock-release" sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBOHl9l/nRhpP3iD8HFwXCg5kRko5ERJ2t3fvwZS+CfNrgNP9uOaXnyruHD4RQbrzAI8TLoptzQjTmggSRDnROIIAAAAEc3NoOg== release key 1
+release@knock-knock namespaces="knock-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDgR8BYExvMBiYO3FkurGLiekZnJcTOh21EhNgH//HN7 release key 2

@@ -2,12 +2,14 @@
 //
 //	go run ./release build dist
 //	go run ./release publish v0.6.0 --key ~/.ssh/knock-release-1
+//	go run ./release key /Volumes/STICK/knock-release-2
 //
 // GitHub runs the first for a new tag and keeps the result as a draft. The
 // second runs on the computer that has the release key: it builds the same
 // again, compares every file with the draft, signs and publishes. So nobody
 // who takes over the account on GitHub can make a release that passes for a
-// real one. See docs/releasing.md.
+// real one. The third makes another release key, or tries one. See
+// docs/releasing.md.
 package main
 
 import (
@@ -61,6 +63,7 @@ func (t target) archive() string {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	context.AfterFunc(ctx, stop) // a second Ctrl-C ends it at once, as at a question
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
 		os.Exit(1)
@@ -75,8 +78,10 @@ func run(ctx context.Context, args []string) error {
 		return build(ctx, args[1], slices.DeleteFunc(slices.Clone(targets), func(t target) bool { return t.os+"/"+t.arch != args[2] }))
 	case len(args) == 4 && args[0] == "publish" && args[2] == "--key":
 		return publish(ctx, args[1], args[3])
+	case len(args) == 2 && args[0] == "key":
+		return addKey(ctx, args[1])
 	}
-	return errors.New("use 'go run ./release build <new folder> [<system>/<arch>]' or 'go run ./release publish <tag> --key <file>'")
+	return errors.New("use 'go run ./release build <new folder> [<system>/<arch>]', 'go run ./release publish <tag> --key <file>' or 'go run ./release key <file>'")
 }
 
 // tell runs a program and returns what it printed.

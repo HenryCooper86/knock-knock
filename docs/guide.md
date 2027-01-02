@@ -85,7 +85,7 @@ keeps the data.
     knock-server update --check      # only says whether there is a newer one
     sudo knock-server update         # installs it, and restarts the server
 
-It gets the newest release from GitHub, checks that it is signed with the release key, and asks before it installs
+It gets the newest release from GitHub, checks that it is signed with a release key, and asks before it installs
 anything. It also gets the release that runs now, before it changes anything: if the newer server does not keep running, that one is
 put back by itself. The server is away for a few seconds. Devices that are connected to each other directly do not notice.
 If the network has several servers, see [step 9](#9-survive-the-loss-of-a-server). `knk server list` and the dashboard's Servers page say
@@ -122,7 +122,7 @@ dashboard's "This computer" page does the same with a button.
     knk update --check      # only says whether there is a newer one
     sudo knk update         # installs it; with Homebrew without sudo
 
-It gets the newest release from GitHub, checks that it is signed with the release key, and asks before it installs
+It gets the newest release from GitHub, checks that it is signed with a release key, and asks before it installs
 anything. It uses the way this `knk` was installed: the package on Linux, Homebrew on a Mac, or else the program in
 place of the old one. The service gets the new one too. `knk` can do this since 0.7.0. From 0.6.0 go there by
 hand: install the newer `knk` as you did the first time, and then run `sudo knk service update`.
