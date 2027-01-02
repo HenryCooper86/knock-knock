@@ -1,6 +1,6 @@
 # Plan: bring back a lost server
 
-The first two of its three parts are built: server and devices, and the commands. The dashboard is next. Meant for 0.9.0.
+All three parts are built: server and devices, the commands, and the dashboard. Meant for 0.9.0.
 
 ## The problem
 
@@ -115,7 +115,7 @@ The computers of other admins do not follow by themselves. `knk server follow` s
 | `internal/node/join.go` | `join` with a link of the network that the device is in already. |
 | `internal/trust/servers.go` | One function for the four checks above, next to `OpenServers`. |
 | `cmd/knk/restore.go`, `history.go`, `recovery.go` | `server restore`, `server follow`, `--from`, the search for the newest copy, `history save`. |
-| `cmd/knk/dashboard.go`, `web/app.js` | Servers page: when no server has answered for a while, "Bring it back" with the same steps and the same refusals. |
+| `cmd/knk/away.go`, `dashboard.go`, `web/setup.js` | The page works without a server, from this computer's own copy. Servers: "Bring the network back" with the same steps and the same refusals, and "An owner brought it back already" for other admins. The recovery kit takes a file. |
 | Phones | Nothing of their own: they run the same code, and the link can be scanned. |
 
 No new kind of entry, so older devices can read the history. They only cannot follow by themselves: a device with 0.8.0 or older keeps
@@ -141,11 +141,16 @@ looking for the old key until it is updated. `knk update` needs no server, so th
 
 Each is a pull request of its own. 0.9.0 comes after the third.
 
+Decided differently while building the dashboard: the button is there as soon as no server answers, and not only after a while. A wait
+would not tell a server that restarts from one that is lost, and a person can. The page says so first, and nothing is signed before
+the second step.
+
 ## Assumptions
 
 - The new server starts alone, also if there were three. More are added afterwards with `knk server add`, as today.
-- There is no way to force it while an old server still answers. If somebody else holds that machine and you cannot switch it
-  off, this plan does not help yet.
+- It can be forced while an old server still answers, with `--anyway` or a tick in the dashboard. That is for a machine that
+  somebody else holds and you cannot switch off. The name then has to lead to the new server, and a device that is connected
+  stays with the old one until knk is started again on it.
 - Devices do not pass the new list on to each other. That would save the link for a new address, and it is a new kind of
   message between devices. It can come later without changing anything here.
 - The server's key is not backed up. Restoring with the same key would be simpler for devices, but it helps only those who made a copy

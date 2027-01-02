@@ -176,7 +176,11 @@ func recoverCommand(ctx context.Context, fset *flag.FlagSet) func([]string) erro
 		if err != nil {
 			return err
 		}
-		s, away, err := recoverFrom(ctx, raw, *from, *anyway)
+		file, err := readSaving(*from)
+		if err != nil {
+			return err
+		}
+		s, away, err := recoverFrom(ctx, raw, file, *anyway)
 		if err != nil {
 			return err
 		}
@@ -206,16 +210,10 @@ func (s *session) otherOwners() (names []string) {
 	return names
 }
 
-// recoverNetwork takes the key from raw, the long line of a recovery kit, and
-// makes it this computer's admin key.
-func recoverNetwork(ctx context.Context, raw string) (*session, error) {
-	s, _, err := recoverFrom(ctx, raw, "", false)
-	return s, err
-}
-
-// recoverFrom is recoverNetwork with the network's history from a file, if there
-// is one. Then no server has to answer, and away is why none does.
-func recoverFrom(ctx context.Context, raw, file string, anyway bool) (s *session, away error, err error) {
+// recoverFrom takes the key from raw, the long line of a recovery kit, and makes
+// it this computer's admin key. With the network's history from a file no server
+// has to answer, and away is why none does.
+func recoverFrom(ctx context.Context, raw string, file *saving, anyway bool) (s *session, away error, err error) {
 	l, err := link.Parse(raw)
 	if err != nil || l.Kind != link.Recover {
 		return nil, nil, errors.New("this needs the long line at the end of a recovery kit; check that it was copied completely")
@@ -226,12 +224,12 @@ func recoverFrom(ctx context.Context, raw, file string, anyway bool) (s *session
 	}
 	key := ed25519.NewKeyFromSeed(l.Secret[:])
 	var log *trust.Log
-	if file != "" {
-		if log, err = readHistory(file, l.Network); err != nil {
+	if file != nil {
+		if log, err = file.log(l.Network); err != nil {
 			return nil, nil, err
 		}
 		if !log.IsAdmin(trust.PublicKey(key)) {
-			return nil, nil, fmt.Errorf("in the history from %s the kit's key is no admin: the file is older than the kit, or an owner removed that key", file)
+			return nil, nil, fmt.Errorf("in the history from %s the kit's key is no admin: the file is older than the kit, or an owner removed that key", file.from)
 		}
 	}
 	unlock, err := dir.Lock()
@@ -248,7 +246,7 @@ func recoverFrom(ctx context.Context, raw, file string, anyway bool) (s *session
 	}
 	state := adminState{Server: l.Servers[0].Addr, ServerKey: l.Servers[0].Key, Network: l.Network, Seed: key.Seed()}
 	if log != nil {
-		return recoverWith(ctx, dir, state, log, file, anyway)
+		return recoverWith(ctx, dir, state, log, file.from, anyway)
 	}
 	// The kit lists every server of the day it was made. Any one that
 	// answers will do.
@@ -303,7 +301,8 @@ func recoverWith(ctx context.Context, dir node.Dir, state adminState, log *trust
 		err = s.merge()
 		unlock()
 	} else if err != nil {
-		err = fmt.Errorf("the network's servers answer, but they do not accept the kit's key together with %s, so nothing was saved: %w. If somebody took those servers over, add --anyway, and bring the network back on a new one after that", file, err)
+		said := fmt.Errorf("the network's servers answer, but they do not accept the kit's key together with %s, so nothing was saved: %w. If somebody took those servers over, ", file, err)
+		err = &worded{fmt.Errorf("%wadd --anyway, and bring the network back on a new one after that", said), said.Error() + "switch them off and do this again. If you cannot, a terminal can go on without their word: knk recover - --from FILE --anyway"}
 	}
 	if err == nil {
 		err = dir.Save(adminFile, state)

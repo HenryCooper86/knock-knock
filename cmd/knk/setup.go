@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/HenryCooper86/knock-knock/internal/api"
 	"github.com/HenryCooper86/knock-knock/internal/link"
 	"github.com/HenryCooper86/knock-knock/internal/netif"
 	"github.com/HenryCooper86/knock-knock/internal/node"
@@ -52,7 +54,8 @@ func (d *dash) askPhrase(prompt string) (string, error) {
 func (d *dash) unlock(ctx context.Context, _ *session, _ []byte) (any, error) {
 	d.held.Store(false)
 	s, err := open(ctx)
-	if err != nil && !notYet(err) {
+	// Without a server the key is open all the same.
+	if err != nil && !notYet(err) && !errors.As(err, new(*noServer)) {
 		return nil, err
 	}
 	if s != nil {
@@ -89,15 +92,26 @@ func startNetwork(ctx context.Context, _ *session, body []byte) (any, error) {
 }
 
 func takeOver(ctx context.Context, _ *session, body []byte) (any, error) {
-	if _, err := read[struct{}](body); err != nil {
+	in, err := read[struct {
+		// History is what 'knk history save' wrote on a device, for when the
+		// kit's servers are gone as well.
+		History string
+	}](body)
+	if err != nil {
 		return nil, err
 	}
 	raw, err := askWindow(ctx, "Paste the long line from the end of your recovery kit.\n\nIt is a key to the whole network, which is why this window asks for it and the page does not.", "Take over", true)
 	if err != nil {
 		return nil, instead(err, "knk recover -")
 	}
-	s, err := recoverNetwork(ctx, strings.TrimSpace(raw))
-	if err != nil {
+	var file *saving
+	if in.History != "" {
+		file = &saving{"the file you chose", []byte(in.History)}
+	}
+	s, away, err := recoverFrom(ctx, strings.TrimSpace(raw), file, false)
+	if file == nil && api.Silent(err) {
+		return nil, errors.New("none of the servers in the kit can be used now. If they are gone or were replaced, save the history on a device, open \u201cThe servers in the kit are gone as well\u201d and choose the file there")
+	} else if err != nil {
 		return nil, err
 	}
 	defer s.client.Close()
@@ -105,7 +119,8 @@ func takeOver(ctx context.Context, _ *session, body []byte) (any, error) {
 		Network string   `json:"network"`
 		Me      string   `json:"me"`
 		Others  []string `json:"others"`
-	}{s.log.Name(), s.me().Name, append([]string{}, s.otherOwners()...)}, nil
+		Away    bool     `json:"away"` // no server answers, so the next step is a new one
+	}{s.log.Name(), s.me().Name, append([]string{}, s.otherOwners()...), away != nil}, nil
 }
 
 func becomeAdmin(_ context.Context, _ *session, body []byte) (any, error) {
@@ -278,6 +293,10 @@ var asRoot = func(ctx context.Context, why string, args ...string) error {
 // into 'knk join' instead of being read from one.
 func byHand(args []string) string {
 	var keep, join []string
+	if slices.Contains(args, "--page") && args[0] == "history" {
+		// The page's own file is gone by then.
+		return sudo + "knk history save history.json (then choose that file in the page)"
+	}
 	if len(args) > 2 && (args[0] == "logs" || args[0] == "workflows") {
 		// A key is typed where the command asks for it, and the address of
 		// an endpoint was in a file too.

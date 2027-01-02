@@ -159,6 +159,15 @@ func write(t *testing.T, v any) string {
 	return f
 }
 
+func readHistory(t *testing.T, file string, network trust.Hash) (*trust.Log, error) {
+	t.Helper()
+	f, err := readSaving(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.log(network)
+}
+
 // inviting makes one that somebody can use later, without this computer
 // hearing of it.
 func (n *testNet) inviting() link.Link {
@@ -562,7 +571,7 @@ func TestHistorySave(t *testing.T) {
 	fails(t, save(), "in no network")
 	n := newTestNet(t)
 	n.ok(save())
-	l, err := readHistory(f, n.link.Network)
+	l, err := readHistory(t, f, n.link.Network)
 	n.ok(err)
 	if l.Head() != n.admin().log.Head() {
 		t.Fatal("another history was saved")
@@ -1135,7 +1144,7 @@ func TestRestoredAlreadyBySomebodyElse(t *testing.T) {
 	// Somebody with a change that this new server lacks is told of it as well.
 	s := &session{dir: node.Dir(mine)}
 	n.ok(s.dir.Load(adminFile, &s.adminState))
-	l, err := readHistory(file, s.Network)
+	l, err := readHistory(t, file, s.Network)
 	n.ok(err)
 	key := ed25519.NewKeyFromSeed(s.Seed)
 	for i := range 3 {
@@ -1309,6 +1318,57 @@ func TestFinishingOnAnEarlierServer(t *testing.T) {
 		fails(t, s.submit(t.Context(), s.grouping("laptop", "office")), second)
 		n.ok(dispatch(t.Context(), "retry", []string{"--give-up", "--yes"}))
 		n.ok(s.submit(t.Context(), s.grouping("laptop", "office")))
+	}
+}
+
+// If the network went on from there, the second one is out, and a person has to
+// make sure that it is off.
+func TestFinishingOnAServerThatWentOn(t *testing.T) {
+	alone(t)
+	n := newTestNet(t)
+	inv := n.inviting()
+	n.admin()
+	n.lose()
+	p, q := newSpare(t, "127.0.0.1:0"), newSpare(t, "127.0.0.1:0")
+	p.cutOff(true)
+	fails(t, n.restore(p), "Run the same command again")
+	p.silence()
+	q.cutOff(false)
+	fails(t, n.restore(q), "Run the same command again")
+	q.silence()
+	p.back()
+	inv.Servers = p.claim.Servers
+	n.joins(inv, "phone")
+	// Only the second one: nobody is to switch off the server of the network.
+	want := "on the server at " + q.claim.Servers[0].Addr + ", and the network went on without it."
+	said := heard(t, func() { n.ok(n.restore(p)) })
+	if !strings.Contains(said, want) || !strings.Contains(said, "'knk retry --give-up'") {
+		t.Fatal(said)
+	}
+	n.dash = &dash{host: "127.0.0.1:1", token: "TOKEN"}
+	if r := n.state().Restoring; r == nil || !r.Lost || !strings.Contains(r.Says, want) {
+		t.Fatalf("%+v", r)
+	}
+	// It may also be made part of the network, and then there is nothing to do.
+	q.back()
+	n.ok(dispatch(t.Context(), "server", []string{"add", "--yes", q.claim.String()}))
+	if r := n.state().Restoring; r != nil {
+		t.Fatalf("%+v", r)
+	}
+	n.ok(dispatch(t.Context(), "retry", nil))
+}
+
+func TestWhichServersToSwitchOff(t *testing.T) {
+	at := func(addr string, k byte) trust.Server { return trust.Server{Addr: addr, Key: trust.Key{k}} }
+	a, b, c := at("a:1", 1), at("b:1", 2), at("c:1", 3)
+	for want, x := range map[string]comeback{
+		"on the server at c:1, and":                                 {Tried: []trust.Server{a}, Server: c, now: []trust.Server{a}},
+		"on the servers at a:1 and c:1, and":                        {Tried: []trust.Server{a, b}, Server: c, now: []trust.Server{b}},
+		"on the server at a:1 (not the one that is there now), and": {Server: a, now: []trust.Server{at("a:1", 4)}},
+	} {
+		if said := x.left(); !strings.Contains(said, want) {
+			t.Error(said)
+		}
 	}
 }
 

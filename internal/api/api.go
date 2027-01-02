@@ -218,6 +218,30 @@ func Silent(err error) bool {
 	return errors.As(err, new(*noContact)) || IsStatus(err, http.StatusServiceUnavailable)
 }
 
+// fromServer is what came of asking one of several servers.
+type fromServer struct {
+	addr string
+	err  error
+}
+
+func (f *fromServer) Error() string { return f.addr + ": " + f.err.Error() }
+func (f *fromServer) Unwrap() error { return f.err }
+
+// Waiting returns which of several servers are there, by an error for which
+// Silent is true, and only miss the others: more than half have to run.
+func Waiting(err error) (addrs []string) {
+	var u *unreachable
+	if !errors.As(err, &u) {
+		return nil
+	}
+	for _, e := range u.errs {
+		if f := new(fromServer); errors.As(e, &f) && IsStatus(f.err, http.StatusServiceUnavailable) {
+			addrs = append(addrs, f.addr)
+		}
+	}
+	return addrs
+}
+
 // noContact means that a request had no answer, or not from that server.
 type noContact struct{ err error }
 
@@ -257,7 +281,7 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 		if len(targets) == 1 || ctx.Err() != nil {
 			return err
 		}
-		errs = append(errs, fmt.Errorf("%s: %w", t.Addr, err))
+		errs = append(errs, &fromServer{t.Addr, err})
 	}
 	return &unreachable{errs}
 }

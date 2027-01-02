@@ -130,6 +130,9 @@ could be changed to steal the admin key, which would undo the whole design.
 - Whether a device is online comes from announcements it signed. The server can hide these but not
   invent them. The page warns if a device was given a different history, or has changes that this
   computer was not given.
+- While no server answers, it shows this computer's own copy of the history, which it checked, and says so. Who is online, what
+  devices run and who waits for approval is then not known, and it says that too. It does the same while servers answer that are too few to go on, and names them. If a server refuses this computer or shows
+  another history, the page says what is wrong and shows nothing in its place.
 - The dashboard and other commands can run at once. The saved log only ever grows, so a server
   cannot use one of them to make this computer forget a removed device.
 
@@ -531,6 +534,12 @@ after all, what was signed for the second stays open until a person gives it up.
 `knk retry --give-up` ends it. The admin's own copy gets nothing of all this before a server has it, so a false file leaves no trace.
 If the network goes on without the new server, that one may still have it. The command line and the dashboard say so until the person says that it
 is off.
+
+**In the dashboard** it is the same code with the same refusals, in two steps. The first looks and signs nothing. It shows from when the copy is, where it
+comes from, which servers leave the list, and every doubt. The second is a yes to exactly that: the program keeps what it showed,
+looks again right before it signs, and refuses if anything is different by then. Going on in spite of a doubt takes a tick, and only for
+the doubts that were shown. The claim link is typed into a window of the operating system, as everywhere. A file with the history
+does go through the page: no admin's key is in it, only what every device has, which can include the client secret of a sign-in provider.
 
 **An admin's computer** does not follow by itself, unlike a device. An admin signs changes on top of what the server says, so a
 person looks first: `knk server follow` says who signed for the new server and when, and asks. It takes the new server's link, and asks

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"time"
@@ -16,7 +18,8 @@ import (
 // Every device and every admin's computer has the network's whole signed
 // history. So any of them can bring back a network that lost its servers.
 
-func historyCommand(_ context.Context, _ *flag.FlagSet) func([]string) error {
+func historyCommand(_ context.Context, fset *flag.FlagSet) func([]string) error {
+	page := fset.Bool("page", false, "the dashboard reads the file, from a folder that only its user can reach")
 	return func(args []string) error {
 		if args[0] != "save" {
 			return errors.New("use 'knk history save FILE'")
@@ -38,8 +41,14 @@ func historyCommand(_ context.Context, _ *flag.FlagSet) func([]string) error {
 		if err != nil {
 			return err
 		}
-		giveToInvoker(f) // some disks know no owners, and the file is good without
-		_, err = f.Write(append(b, '\n'))
+		if *page {
+			err = f.Chmod(0o644)
+		} else {
+			giveToInvoker(f) // some disks know no owners, and the file is good without
+		}
+		if err == nil {
+			_, err = f.Write(append(b, '\n'))
+		}
 		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 			os.Remove(args[1])
 			return err
@@ -72,22 +81,52 @@ func historyHere() (*trust.Log, error) {
 	return nil, err
 }
 
-// readHistory reads a file from 'knk history save' and checks every entry.
-func readHistory(file string, network trust.Hash) (*trust.Log, error) {
+// saving is what 'knk history save' wrote, and what to call it.
+type saving struct {
+	from string
+	data []byte
+}
+
+// readSaving is nil if no file is named.
+func readSaving(file string) (*saving, error) {
+	if file == "" {
+		return nil, nil
+	}
 	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
+	return &saving{file, b}, err
+}
+
+// log checks every entry before it reads the next, so that a file that is not
+// what it should be costs nothing.
+func (f *saving) log(network trust.Hash) (*trust.Log, error) {
+	other := fmt.Errorf("%s is not a file from 'knk history save'", f.from)
+	d := json.NewDecoder(bytes.NewReader(f.data))
+	if t, err := d.Token(); err != nil || t != json.Delim('[') {
+		return nil, other
 	}
-	var all []trust.Signed
-	if err := json.Unmarshal(b, &all); err != nil || len(all) == 0 {
-		return nil, fmt.Errorf("%s is not a file from 'knk history save'", file)
+	var l *trust.Log
+	for d.More() {
+		var e trust.Signed
+		err := d.Decode(&e)
+		if err != nil {
+			return nil, other
+		}
+		if l != nil {
+			err = l.Append(e)
+		} else if trust.EntryHash(e) != network {
+			return nil, fmt.Errorf("%s is the history of another network", f.from)
+		} else {
+			l, err = trust.Load(network, []trust.Signed{e})
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.from, err)
+		}
 	}
-	if trust.EntryHash(all[0]) != network {
-		return nil, fmt.Errorf("%s is the history of another network", file)
+	if _, err := d.Token(); err != nil || l == nil {
+		return nil, other
 	}
-	l, err := trust.Load(network, all)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+	if _, err := d.Token(); err != io.EOF {
+		return nil, other
 	}
 	return l, nil
 }

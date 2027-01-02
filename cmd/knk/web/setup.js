@@ -3,7 +3,7 @@
 // A secret for any of these is typed into a window that the operating system
 // shows. This page never receives one and never sends one.
 export function makeSetup(t) {
-  const { h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, refresh } = t;
+  const { h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, refresh, forPhone } = t;
   const st = () => t.state();
   const windowNote = (what) => h("p", { className: "fact yes" }, icon("lock"), h("span", {}, `A knock window opens and asks for ${what}. It belongs to your computer, not to this page, so no browser ever holds what you type there. Look behind the browser if you do not see it.`));
   // wait shows that the window is open, for as long as it is.
@@ -53,10 +53,17 @@ export function makeSetup(t) {
   }
 
   function takeOverDialog() {
+    const old = historyField();
     const go = async (b) => {
       try {
-        const v = await windowed(b, "Waiting for the kit's key", "network-recover", {});
+        const v = await windowed(b, "Waiting for the kit's key", "network-recover", { history: await old.read() });
         await refresh(true);
+        if (v.away) {
+          next(`This computer now manages ${v.network}`, lede(`It signs as ${v.me}, the key from the kit. No server of the network answers yet, so the next step is a new one.`),
+            v.others.length > 0 && h("p", { className: "banner warn" }, `If the old admin computer may be in someone else's hands, remove its key under Admins as soon as a server answers: ${v.others.join(", ")}.`),
+            actions(h("button", { className: "main", onclick: () => { t.dialog().close(); location.hash = "servers"; } }, "Go to servers")));
+          return;
+        }
         next(`This computer now manages ${v.network}`, lede(`It signs as ${v.me}, the key from the kit.`),
           v.others.length > 0 && h("p", { className: "banner warn" }, `If the old admin computer may be in someone else's hands, remove its key now: ${v.others.join(", ")}. From then on no device accepts anything it signs.`),
           h("p", {}, "The kit is now a key in daily use. Make a new one to keep, under Admins."),
@@ -64,7 +71,10 @@ export function makeSetup(t) {
       } catch (e) { fail(e); }
     };
     ask("Take over with a recovery kit", lede("For when the computer that managed the network is lost, broken or stolen. The kit is the page you printed, or the file you moved to a USB stick, when the network was made."),
-      windowNote("the long line at the end of the kit"), problem(),
+      windowNote("the long line at the end of the kit"),
+      h("details", {}, h("summary", {}, "The servers in the kit are gone as well"),
+        h("p", {}, "Then the network's history comes from any device that was on it. Save it there, and bring the file to this computer."), command(saveCommand), old.field),
+      problem(),
       actions(h("button", { className: "main", type: "button", onclick: (e) => go(e.target) }, "Take over"), cancel()));
   }
 
@@ -112,6 +122,156 @@ export function makeSetup(t) {
     return [h("div", { className: "empty locked" }, icon("lock"), h("h3", {}, "The admin key is locked"),
       h("p", {}, "It needs its passphrase before this page can show or change anything. knock asks for it in a window of its own, so the page never sees it."),
       actions(h("button", { className: "main", type: "button", onclick: (e) => go(e.target) }, "Unlock"), h("span", { className: "quiet", role: "status" }, message === "that is not the passphrase" ? "That was not the passphrase." : "")))];
+  }
+
+  // --- When no server is left --------------------------------------------------
+  // Two steps each: one looks and changes nothing, and a button says yes to
+  // exactly what that found.
+
+  const saveCommand = "sudo knk history save history.json";
+  // A copy of the history from another device. It has no key in it, so it may
+  // pass through this page.
+  function historyField() {
+    const input = h("input", { type: "file", accept: ".json,application/json", name: "history" });
+    return { field: h("label", {}, h("span", {}, "The file from that device"), input), read: async () => (input.files[0] ? input.files[0].text() : "") };
+  }
+  const list = (items) => items.join(", ");
+  const canRestore = () => st().me.founding && st().me.role === "owner";
+
+  // awayCard is what the Servers page says first while no server answers.
+  function awayCard() {
+    const { other, since, problem: why, waiting } = st().away, some = !other && waiting?.length > 0;
+    const follow = h("button", { type: "button", className: other ? "main" : "", onclick: () => (other ? followCheck("") : followDialog()) }, other ? "See who signed for it" : "An owner brought it back already");
+    const bring = canRestore() && h("button", { type: "button", className: other || some ? "" : "main", onclick: restoreDialog }, "Bring the network back");
+    const only = !canRestore() && h("p", { className: "banner note" }, `Only an owner's key from the day the network was created can bring it back on a new server: ${list(st().admins.filter((a) => a.founding && a.role === "owner").map((a) => a.name)) || "nobody has one any more"}.`);
+    if (some && st().servers.length === 1) {
+      return card("The server is not ready",
+        h("p", {}, "It answers, and cannot take changes yet. After a start that takes a moment, and this page notices by itself. If it stays like that, its log says why:"),
+        command("sudo journalctl -u knock-server -n 50"),
+        h("p", { className: "quiet" }, "Noticed ", ago(since), ". If it cannot be repaired, a new server can take its place:"), only, actions([bring, follow]));
+    }
+    if (some) {
+      return card("Too few servers answer",
+        h("p", {}, `${list(waiting)} ${waiting.length === 1 ? "answers" : "answer"}, but nothing can be changed unless more than half of the network's servers run and reach each other. If the others come back, this page notices by itself.`),
+        h("p", {}, "If the others are lost for good, one that is left can go on alone. That loses less than a new server, because it has everything. Run these on it, and never while the others might still run: there would be two networks."),
+        ["systemctl stop knock-server", "knock-server --take-over", "systemctl start knock-server"].map((c) => command("sudo " + c)),
+        h("p", { className: "quiet" }, "Noticed ", ago(since), ". If none of them can be used any more, a new server can take their place:"), only,
+        actions([bring, follow]));
+    }
+    return card(other ? "Another server is here now" : "No server answers",
+      other ? h("p", {}, "It has another key than the one this computer knows. If an owner brought the network back on it, they signed for it, and this computer can use it. Anybody else who put a server there cannot show that.")
+        : h("p", {}, "If the server only restarts or is out of reach for a while, wait: this page notices by itself when it is back. If it will not come back, a new one can take its place. This computer and every device have the whole signed history, so nothing else is lost."),
+      h("p", { className: "quiet" }, "Noticed ", ago(since), ". The last try: ", why, "."),
+      only,
+      actions(other ? [follow, bring] : [bring, follow]));
+  }
+
+  async function restoreCheck(b) {
+    try { review(await windowed(b, "Waiting for the link, then looking", "restore-check", {})); } catch (e) { fail(e); }
+  }
+  function restoreDialog() {
+    const old = st().servers.map((s) => s.addr), at = old[0] ?? "vpn.example.com:8443", up = st().away?.waiting ?? [];
+    ask("Bring the network back on a new server", lede("For when no server of the network will come back. Devices stay connected to each other meanwhile, and they keep their addresses, names and rules."),
+      up.length > 0 && h("p", { className: "banner warn" }, `${list(up)} still ${up.length === 1 ? "answers and has" : "answer and have"} the network's data. Do not switch that off for this. Going on alone there loses less than a new server: see Servers. Go on here only if it cannot be used.`),
+      steps([[old.length > 1 ? "Make sure that the old servers are off" : "Make sure that the old server is off", `Off, and not only out of reach from here: ${list(old)}. If it still runs somewhere, there will be two networks.`],
+        ["Start a new server", "With the address of the old one, devices change over by themselves. So let the same name lead to the new machine if you can. It needs version 0.9.0 or newer.", command("sudo knock-server --advertise " + at)],
+        ["Copy the claim link it prints", "It is a secret until it is used."],
+        ["Look at what would happen", "Nothing is changed yet. This looks for the newest copy of the history and for servers that still answer, which takes up to half a minute.",
+          [windowNote("the claim link"), problem(), actions(h("button", { className: "main", type: "button", onclick: (e) => restoreCheck(e.target) }, "Paste the claim link"), cancel())]]]));
+    t.dialog().classList.add("wide");
+  }
+
+  // review shows what was found, and is where somebody decides.
+  function review(v) {
+    if (v.back) return isBack(v.back);
+    const other = historyField();
+    const again = async (b, label, body) => {
+      try { review(await windowed(b, label, "restore-check", { again: v.id, ...body })); } catch (e) { fail(e); }
+    };
+    const yes = h("button", { type: "button", className: "main arming", disabled: true, onclick: async (e) => {
+      try {
+        const got = await windowed(e.target, "Bringing it back", "restore", { id: v.id, anyway: v.doubts.length > 0 });
+        await refresh(true);
+        isBack(got);
+      } catch (err) {
+        fail(err);
+        yes.replaceWith(h("button", { type: "button", className: "main", onclick: (x) => again(x.target, "Looking", {}) }, "Look again"));
+        refresh();
+      }
+    } }, "Bring it back");
+    const sureOf = v.doubts.length > 0 && h("label", { className: "check" }, h("input", { type: "checkbox", onchange: (e) => { yes.disabled = !e.target.checked; } }), h("span", {}, "I know all that, and want to go on in spite of it"));
+    setTimeout(() => { yes.classList.remove("arming"); if (!sureOf) yes.disabled = false; }, 700);
+    const newer = v.doubts.some((d) => d.newer);
+    ask(v.doubts.length ? "Look at this first" : `Bring ${v.network} back?`,
+      v.doubts.map((d) => h("div", { className: "banner bad", role: "alert" }, h("p", {}, d.text), d.do && h("p", {}, d.do),
+        d.link && actions(h("button", { type: "button", className: "small", onclick: () => followCheck(d.link) }, "See who signed for that one")),
+        d.here && actions(h("button", { type: "button", className: "small", onclick: (e) => again(e.target, "Waiting for the administrator's password", { here: true }) }, "Take the copy of this computer's device")))),
+      h("dl", { className: "facts wide" }, h("dt", {}, "New server"), h("dd", {}, h("span", { className: "num" }, v.addr), h("small", {}, v.same ? "The address is the same as before, so devices change over by themselves." : "The address is new, so each device has to be told once where the server is now.")),
+        h("dt", {}, "Newest copy"), h("dd", {}, `${v.up_to}.`, h("small", {}, `From ${v.from}. ${v.heard ?? ""}`)),
+        v.more.length > 0 && [h("dt", {}, "Goes in as well"), h("dd", {}, `${v.more.join("; ")}.`, h("small", {}, "From when this computer began to bring the network back before."))],
+        v.change && [h("dt", {}, "Goes in with it"), h("dd", {}, `${v.change}.`, h("small", {}, "You signed this, and no server confirmed it. If you do not want it, close this and give it up under Needs attention."))],
+        v.dropped && [h("dt", {}, "Not made"), h("dd", {}, `${v.dropped}.`, h("small", {}, "You signed this, and another change came first. Make it again afterwards if you still want it."))]),
+      v.old.length > 0 && h("p", { className: "banner warn" }, `No longer part of the network: ${list(v.old)}. If it still runs somewhere, switch it off first.`),
+      h("details", { open: newer }, h("summary", {}, "Did anybody join or change something after that?"),
+        h("p", {}, "Then get the history from a device that was connected until the end. One that knows something newer than the new server cannot follow it, and has to join again."),
+        command(saveCommand), other.field,
+        actions(h("button", { type: "button", onclick: async (e) => { const history = await other.read(); if (history) again(e.target, "Looking", { history }); else fail(new Error("Choose the file first.")); } }, "Look again with this file"))),
+      sureOf, problem(), actions(yes, cancel()));
+    t.dialog().classList.add("wide");
+  }
+
+  // isBack says what is left to do.
+  function isBack(v) {
+    // The list of what is left to do stays open.
+    const told = h("button", { type: "button", onclick: async () => {
+      told.disabled = true;
+      try {
+        await api("here-moved");
+        told.replaceWith(h("p", { className: "quiet" }, "Your computer asks for the administrator's password. How it went is under This computer."));
+      } catch (e) {
+        told.disabled = false;
+        fail(e);
+      }
+    } }, "Tell this computer's device");
+    next(`${v.network} is back, on ${v.addr}`,
+      v.also.length > 0 && h("p", { className: "banner bad", role: "alert" }, `${list(v.also)} answers as well, and has the network or may have it. Switch it off now, or there are two networks.`),
+      v.notes.map((n) => h("p", { className: "banner warn" }, n)),
+      steps([v.same ? ["Devices change over by themselves", "Within a minute, because the address is the same. One with a knock from before 0.9.0 has to be updated first; that needs no server."]
+        : ["Tell each device where the server is now", "Once on each. It joins nothing again. One with a knock from before 0.9.0 has to be updated first; that needs no server.", command("sudo knk join " + v.link), forPhone(v.link), v.here && actions(told)],
+      ["Make new links and invites", "Those from before lead to the old server. Cancel the old invites under Invites."],
+      ["Tell the other admins", "They open their own dashboard, which shows them who signed for the new server.", !v.same && h("p", {}, "They need the link above, or the one under Settings.")],
+      ["Keep your recovery kit", "It names the old server, so to use it you now need a file with the history from a device as well."],
+      ["Add two more servers", "This is the only one now. With three, any one of them can fail."]]),
+      problem(), actions(h("button", { className: "main", onclick: () => t.dialog().close() }, "Done")));
+    t.dialog().classList.add("wide");
+  }
+
+  // For an admin whose network was brought back by somebody else.
+  function followDialog() {
+    ask("Use the network's new server", lede("An owner who brought the network back signed for the new server. This looks up who it was, and changes nothing yet."),
+      form("follow", (v, b) => followCheck(v.link, b), field("The network's join link", "link", { required: true, className: "code", placeholder: "knock://…" }, "From an owner: it is under Settings in their dashboard, and not a secret."),
+        problem(), actions(h("button", { className: "main" }, "Look"), cancel())));
+  }
+  async function followCheck(link, button) {
+    if (!button) ask("Who signed for it?", h("p", { className: "waiting" }, h("span", { className: "pulse", "aria-hidden": "true" }), "Asking that server."), problem(), actions(cancel("Close")));
+    else button.disabled = true;
+    try {
+      const v = await api("follow-check", { link });
+      if (v.fine) {
+        t.dialog().close();
+        await refresh(true);
+        say(`The servers that this computer knows answer: ${list(v.servers.length ? v.servers : v.before)}.`);
+        return;
+      }
+      sure(`Use ${list(v.servers)}?`, "Use it", "main", (b) => run(b, "follow", { id: v.id }, `This computer uses ${list(v.servers)} from now on.`),
+        h("p", {}, h("strong", {}, v.by), ` signed on ${when(v.at)} that the server of ${v.network} is now ${list(v.servers)}. Before, it was ${list(v.before)}.`),
+        h("p", {}, `If you did not expect this, ask ${v.who} first, by voice or in person.`));
+    } catch (e) {
+      t.dialog().querySelector(".waiting")?.remove();
+      fail(e);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   // --- Servers ---------------------------------------------------------------
@@ -410,5 +570,5 @@ export function makeSetup(t) {
     const p = here?.running && here.status?.peers.find((x) => x.name === name);
     return p && p.connected ? (p.path === "direct" ? `Direct${p.rtt_ms ? ", " + p.rtt_ms.toFixed(1) + " ms" : ""}` : p.path === "through" ? `Through ${p.through}` : p.path === "relay" ? "Through a server" : null) : null;
   };
-  return { startView, hereView, lockedView, createDialog, serverCard, serverActs, signInCard, keyActs, programCard, pathTo };
+  return { startView, hereView, lockedView, createDialog, windowNote, awayCard, restoreCheck, serverCard, serverActs, signInCard, keyActs, programCard, pathTo };
 }

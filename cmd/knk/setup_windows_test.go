@@ -86,6 +86,7 @@ func TestCommandByHand(t *testing.T) {
 		{"service remove", "knk service remove"},
 		{"service install --port 41820 --join-file C:\\x\\link --name laptop --operator S-1-5-21-1-2-3-1001 --progress C:\\x\\progress",
 			"knk join - --name laptop (and paste the link), then: knk service install --port 41820"},
+		{"history save --page C:\\x\\history.json", "knk history save history.json (then choose that file in the page)"},
 	} {
 		if got := byHand(strings.Fields(c.args)); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.args, got, c.want)

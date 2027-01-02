@@ -66,6 +66,9 @@ type session struct {
 	// said is what each device last announced that it runs. Requirements
 	// go by it, so previews of who can open what do too.
 	said map[trust.Key]trust.Report
+	// away is why no server could be asked, where this computer's own copy of the
+	// history does as well.
+	away error
 }
 
 // hear asks for every device's last announcement and keeps what each says
