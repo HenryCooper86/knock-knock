@@ -63,8 +63,10 @@ func (s *session) unsent() (e trust.Signed, fate trust.Fate, ok bool, err error)
 
 // forget drops the held entry. Unless a person gave it up, the log that shows
 // what became of it must be saved first, or a server could hide that again.
-func (s *session) forget() error {
-	if err := os.Remove(filepath.Join(string(s.dir), unsentFile)); !errors.Is(err, fs.ErrNotExist) {
+func (s *session) forget() error { return s.remove(unsentFile) }
+
+func (s *session) remove(file string) error {
+	if err := os.Remove(filepath.Join(string(s.dir), file)); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -121,12 +123,23 @@ func (s *session) send(ctx context.Context, sign func(*trust.Log) (trust.Signed,
 			return none, err
 		}
 		s.log = l
+		// What is signed next goes on from this, so this computer must still have
+		// it if every server is lost in the next moment.
+		if err := s.merge(); err != nil {
+			if last != nil {
+				return none, &held{err}
+			}
+			return none, err
+		}
 		old, fate, holds, err := s.unsent()
 		if err != nil {
 			return none, err
 		}
 		if holds && fate == trust.Apart {
 			return none, errForked
+		}
+		if err := s.noRestore(); err != nil {
+			return none, err
 		}
 		if holds && fate != trust.Open {
 			if last != nil && fate == trust.Made {
@@ -197,36 +210,90 @@ func retryCommand(ctx context.Context, fset *flag.FlagSet) func([]string) error 
 	yes := fset.Bool("yes", false, "do not ask")
 	return func([]string) error {
 		s, err := open(ctx)
+		if *giveUp && err != nil && ctx.Err() == nil {
+			// What is given up need not be sent, so no server has a say in it.
+			if here, lerr := load(); lerr == nil && here.log != nil {
+				s, err = here, nil
+			}
+		}
 		if err != nil {
 			return err
 		}
+		defer s.client.Close()
+		var shown trust.Hash
 		if *giveUp && !*yes {
-			if e, fate, ok, err := s.unsent(); err != nil {
+			if c, fate, ok, err := s.restoring(s.log); err != nil {
+				return err
+			} else if ok && fate != trust.Made {
+				shown = c.id()
+				if err := confirm(fmt.Sprintf("This is given up: bringing the network back on the server at %s.\nIf that server has the network already, there are two of it now, so switch it off. Give it up?", c.Server.Addr)); err != nil {
+					return err
+				}
+			} else if e, fate, ok, err := s.unsent(); err != nil {
 				return err
 			} else if ok && fate == trust.Open {
+				shown = trust.EntryHash(e)
 				if err := confirm(fmt.Sprintf("This is given up: %s.\n%s Give it up?", s.log.InWords(e), giveUpMeans)); err != nil {
 					return err
 				}
 			}
 		}
-		said, err := s.retry(ctx, *giveUp)
-		if err == nil {
-			fmt.Println(said)
+		said, err := s.retry(ctx, *giveUp, shown)
+		if err != nil {
+			return err
 		}
-		return err
+		fmt.Println(said)
+		if e, _, ok, err := s.unsent(); err != nil {
+			return err
+		} else if ok {
+			fmt.Printf("This is still not settled: %s. See to it with 'knk retry' as well.\n", s.log.InWords(e))
+		}
+		return nil
 	}
 }
 
 const giveUpMeans = "A server that has it can still add it. One that is dishonest could keep it and show some devices a different history; devices warn when they notice."
 
-// retry sends the held change again, or gives it up, and says how it ended.
-func (s *session) retry(ctx context.Context, giveUp bool) (string, error) {
+var errOtherWaits = errors.New("something else is waiting to be settled now than what was shown; look again")
+
+// retry sends the held change again, or gives it up, and says how it ended. If
+// shown is not zero, it is what the person saw, and nothing else is given up.
+// Bringing the network back comes first, because it may hold the change.
+func (s *session) retry(ctx context.Context, giveUp bool, shown trust.Hash) (string, error) {
+	c, back, ok, err := s.restoring(s.log)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+	case back == trust.Open && !giveUp:
+		return "", unrestored{c.Server.Addr}
+	case giveUp && back != trust.Made && (back == trust.Open || shown.IsZero() || shown == c.id()):
+		unlock, err := s.dir.LockLog(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer unlock()
+		// It may have been finished, or begun again, while somebody was asked.
+		now, _, ok, err := s.restoring(s.log)
+		if err != nil {
+			return "", err
+		}
+		if !ok || now.id() != c.id() || !shown.IsZero() && shown != c.id() {
+			return "", errOtherWaits
+		}
+		return "Given up: bringing the network back on the server at " + c.Server.Addr + ".", s.remove(restoreFile)
+	case back == trust.Lost:
+		fmt.Fprintln(os.Stderr, c.lost())
+	}
 	e, fate, ok, err := s.unsent()
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return "No change is waiting to be sent again.", nil
+	}
+	if !shown.IsZero() && shown != trust.EntryHash(e) {
+		return "", errOtherWaits
 	}
 	text := s.log.InWords(e)
 	if fate == trust.Apart && !giveUp {
@@ -246,6 +313,17 @@ func (s *session) retry(ctx context.Context, giveUp bool) (string, error) {
 	defer unlock()
 	if err := s.merge(); err != nil {
 		return "", err
+	}
+	// Bringing the network back may have begun, and then it has the change.
+	if _, back, ok, err := s.restoring(s.log); err != nil {
+		return "", err
+	} else if ok && back == trust.Open {
+		return "", errOtherWaits
+	}
+	if now, _, ok, err := s.unsent(); err != nil {
+		return "", err
+	} else if ok && trust.EntryHash(now) != trust.EntryHash(e) {
+		return "", errOtherWaits
 	}
 	if err := s.forget(); err != nil {
 		return "", err

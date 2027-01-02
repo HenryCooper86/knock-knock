@@ -44,6 +44,15 @@ Admin commands (run as yourself; the admin key stays on this computer):
   knk server add - [--yes]                   add one, so that the network survives a failure;
                                              asks for the claim link the new server printed
   knk server remove <address>
+  knk server restore - [--from FILE] [--anyway] [--yes]
+                                             when every server is lost: bring the network back on a new
+                                             one, from the copy that this computer and each device have;
+                                             asks for the claim link the new server printed
+  knk server follow [<link>]                 on another admin's computer, after that: say who signed for
+                                             the new server, and use it
+  sudo knk history save FILE                 on any device: save its copy of the network's history, for
+                                             --from. It has names, addresses and rules in it, so keep
+                                             it private
 
   knk dashboard [--port N] [--no-open]       do all of this in your browser, also what comes before a
                                              network: create one, take one over, connect this computer.
@@ -55,8 +64,10 @@ Admin commands (run as yourself; the admin key stays on this computer):
 When the admin computer is lost or stolen:
   knk recovery-kit                           make a second owner key to keep offline; 'knk create'
                                              makes the first one
-  knk recover -                              on another computer: take over with the kit's key, then
-                                             remove the lost one with 'knk admin remove'
+  knk recover - [--from FILE]                on another computer: take over with the kit's key, then
+                                             remove the lost one with 'knk admin remove'. If the kit's
+                                             servers are gone, use a file from 'knk history save';
+                                             --anyway does so against what a server says that was taken over
 
 More than one admin (each has a key of their own, on their own computer):
   knk admin list
@@ -175,7 +186,7 @@ var commands = map[string]command{
 	"approve": {1, approve}, "devices": {0, devices}, "revoke": {1, revoke}, "expire": {2, expire},
 	"admin": {-1, adminCommand}, "recovery-kit": {0, recoveryKit}, "recover": {1, recoverCommand}, "share": {2, shareCommand}, "two-person": {-1, twoPerson}, "changes": {0, changesCommand}, "sign": {1, signCommand}, "reject": {1, rejectCommand}, "retry": {0, retryCommand},
 	"invites": {0, invites}, "revoke-invite": {1, revokeInvite},
-	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand},
+	"group": {2, setGroups}, "policy": {-1, policyCommand}, "explain": {-1, explain}, "route": {-1, routeCommand}, "relay": {-1, relayCommand}, "exit": {-1, exitCommand}, "dns": {-1, dnsCommand}, "dashboard": {0, dashboard}, "canvas": {0, canvas}, "sign-in": {-1, signInCommand}, "server": {-1, serverCommand}, "history": {2, historyCommand},
 	"join": {1, join}, "up": {0, up}, "status": {0, status}, "version": {0, versionCommand}, "whois": {1, whois}, "doctor": {-1, doctor}, "service": {-1, serviceCommand}, "update": {0, updateCommand},
 	"logs": {-1, logsCommand}, "workflows": {-1, workflowsCommand},
 }

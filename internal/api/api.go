@@ -207,6 +207,23 @@ func Unclear(err error) bool {
 	return err != nil && (errors.As(err, &u) || !errors.As(err, &e) || e.Status == http.StatusServiceUnavailable)
 }
 
+// Silent reports whether err says nothing about the network, because no server
+// of it answered, or only that there is no majority. It is false for an answer
+// that cannot be used, and for an error on this computer.
+func Silent(err error) bool {
+	var u *unreachable
+	if errors.As(err, &u) {
+		return !slices.ContainsFunc(u.errs, func(e error) bool { return !Silent(e) && !IsStatus(e, http.StatusGone) })
+	}
+	return errors.As(err, new(*noContact)) || IsStatus(err, http.StatusServiceUnavailable)
+}
+
+// noContact means that a request had no answer, or not from that server.
+type noContact struct{ err error }
+
+func (n *noContact) Error() string { return "contacting server: " + n.err.Error() }
+func (n *noContact) Unwrap() error { return n.err }
+
 // do sends a request to the current server and, while there is no useful
 // answer, to each other one. Requests must therefore be safe to repeat.
 func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
@@ -274,7 +291,7 @@ func (t target) do(ctx context.Context, method, path string, q url.Values, in []
 		if errors.As(err, &u) {
 			err = u.Err // without the long address
 		}
-		return "", fmt.Errorf("contacting server: %w", err)
+		return "", &noContact{err}
 	}
 	defer resp.Body.Close()
 	date = resp.Header.Get("Date")
@@ -328,6 +345,12 @@ func (c *Client) Enlist(ctx context.Context, code trust.Key, genesis, servers tr
 
 // restorePage is about how much of a history goes into one request.
 const restorePage = 512 << 10
+
+// CanRestore asks a server whether Restore would work with this code, before
+// anything is signed for it. The server keeps nothing.
+func (c *Client) CanRestore(ctx context.Context, code trust.Key, genesis trust.Signed) error {
+	return c.do(ctx, "POST", "/v1/restore", nil, RestoreRequest{Code: code, Network: trust.EntryHash(genesis), Entries: []trust.Signed{genesis}}, nil)
+}
 
 // Restore gives a new server the whole history of a network that has lost its
 // servers. Doing it again after an interruption is safe.

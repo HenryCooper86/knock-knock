@@ -333,6 +333,38 @@ If two of three are lost for good, stop the last one, run `knock-server --take-o
 `--data`, start it again, and remove the lost ones. With the package, those are `sudo systemctl stop knock-server`,
 `sudo knock-server --take-over` and `sudo systemctl start knock-server`. Never do this while the others might still be running: there would be two networks.
 
+**If every server is lost,** also if you had only one, nothing but the server is gone. Your computer and every device have the
+whole signed history, and devices that are connected stay connected. Start a new server as in step 1, and on your computer:
+
+    knk server restore -    # paste the new server's claim link
+
+Before that, **make sure that the old server is off**, and not only out of reach from where you are. If it still runs somewhere,
+there will be two networks. The command stops if an old server answers, but it cannot see one that it does not reach.
+
+It says what it will bring back, asks, and says what is left to do. If it is cut off, run the same command again with the
+same claim link. With the address of the old server, devices change over by themselves within a minute. With another address,
+each device needs the link that the command prints, once: `sudo knk join <link>`. So give your server a name of your own,
+such as `vpn.example.com`, and not only an IP address.
+
+The command needs the **newest** copy of the history. A device that knows a change which is missing in it cannot follow the
+new server, and has to join again. If a device joined, or somebody changed something, since you last used `knk` on your
+computer, take the history from a device first:
+
+    sudo knk history save history.json           # on a device that was connected until the end
+    knk server restore - --from history.json     # on your computer, with that file
+
+If the device on your computer has heard of a newer copy, or of another one, the command says so and stops. With `--anyway`
+it goes on, for example if that device is gone for good. The file has names, addresses and rules in it, and the client secret
+of a sign-in provider if you use one, so keep it private. Afterwards make new links and invites, since those from before lead
+to the old server, and cancel the old invites with `knk revoke-invite`. Keep the recovery kit from `knk create`: only its key
+and yours can change the servers. It works together with a file from `knk history save`, see step 16. Other admins run
+`knk server follow <link>` on their computers, with the link that `knk link` prints. It says who signed for the new server,
+and asks. Devices and servers need version 0.9.0 for all of this; `knk update` works without a server.
+
+If a server was taken over and not lost, switch it off first and do the same. If you cannot switch it off, have its name lead
+to the new server before you run the command, and start knk again on each device afterwards, because one that is connected
+stays with the old server. That is one more reason for a name of your own.
+
 ## 10. Access that ends by itself
 
 **Give access that ends by itself.** A rule can stop on a date, and a device can expire:
@@ -418,6 +450,13 @@ key: a second owner key with instructions. Print it or move it to a USB stick an
     knk recover -              # on another computer, with the line from the kit
     knk admin remove founder   # the lost computer's key signs nothing from now on
     knk recovery-kit           # a new kit, since the old one is now in use
+
+If the servers are gone as well, or were replaced since the kit was made, take the history from any device with
+`sudo knk history save history.json` and run `knk recover - --from history.json`. (If somebody took the servers over and they refuse
+the kit, add `--anyway`.) Then bring the network back with
+`knk server restore -`, as in step 9. This needs the kit that `knk create` made, because only a key from that day can
+change the servers.
+
     knk admin lock             # any time: put the admin key behind a passphrase
 
 ## 17. Events to your log system

@@ -89,6 +89,10 @@ func invoker() string { return me() }
 // Windows writes a user.
 const fileOperator = "operator.json"
 
+// giveToInvoker does nothing: a file belongs to who made it, also in a terminal
+// that was opened as administrator.
+func giveToInvoker(*os.File) error { return nil }
+
 // operatorID checks the user who may see this device's status. The device's
 // own record has room for a user id only, which Windows does not have, so
 // nobody is named in the record and noteOperator keeps the user beside it.

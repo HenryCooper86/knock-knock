@@ -23,6 +23,7 @@ import (
 // Status is what `knk status` shows.
 type Status struct {
 	Network string     `json:"network"`
+	ID      trust.Hash `json:"network_id"`
 	Name    string     `json:"name"`
 	IP      netip.Addr `json:"ip"`
 	// Who says who this device is in the signed log: its key, who signed in
@@ -32,6 +33,8 @@ type Status struct {
 	Server      string `json:"server"` // address of the one in use
 	ServerError string `json:"server_error,omitempty"`
 	Entries     int    `json:"entries"`
+	// Head is the last of those entries.
+	Head trust.Hash `json:"head"`
 	// Expires is when this device stops being a member unless it is renewed.
 	Expires time.Time `json:"expires,omitzero"`
 	// Report is what this device tells the others it runs, and Unmet what
@@ -139,6 +142,9 @@ type PeerStatus struct {
 	Handshake time.Time `json:"handshake,omitzero"`
 	Rx        int64     `json:"rx"`
 	Tx        int64     `json:"tx"`
+	// Entries is how many log entries the peer said it has, and Head the last.
+	Entries uint64     `json:"entries,omitempty"`
+	Head    trust.Hash `json:"head,omitzero"`
 	// Ahead means the peer has log entries this device has not been given. If
 	// it persists, the server may be hiding something, such as a revocation.
 	Ahead bool `json:"ahead"`
@@ -156,7 +162,7 @@ func (a *Agent) Status() (Status, error) {
 	a.flows.Refresh()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := Status{Network: a.log.Name(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
+	s := Status{Network: a.log.Name(), ID: a.log.ID(), Name: a.self.Name, IP: a.self.IP, Connected: a.connected, Server: a.client.Server().Addr, ServerError: a.lastErr, Entries: a.log.Len(), Head: a.log.Head(), Peers: []PeerStatus{}, Routes: []RouteStatus{},
 		Policy: a.log.Policy() != nil, Blocked: a.filter.Blocks()}
 	self, _ := a.log.Device(a.id.ID())
 	s.Expires, s.Who = self.Expires, who(self)
@@ -168,6 +174,8 @@ func (a *Agent) Status() (Status, error) {
 			In: a.open(a.log.Policy(), p.device, policy.Target{Device: self}).String(), Out: a.open(a.log.Policy(), self, policy.Target{Device: p.device}).String(), Unmet: policy.Unmet(a.log.Policy(), p.device, a.said(p.device)), Rx: st.Rx, Tx: st.Tx,
 			Connected: time.Since(st.Handshake) < sessionLife,
 			Knock:     a.said(p.device).Knock,
+			Entries:   p.announced.Entries,
+			Head:      p.announced.Head,
 			Ahead:     p.announced.Entries > uint64(a.log.Len()),
 			Forked:    p.signed.Payload != nil && a.log.Conflicts(p.announced.Entries, p.announced.Head),
 		}

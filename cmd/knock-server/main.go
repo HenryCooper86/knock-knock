@@ -70,7 +70,7 @@ func run() error {
 		return err
 	}
 	if code, unclaimed := s.ClaimCode(); unclaimed {
-		fmt.Printf("This server has no network yet. On your own computer, run 'knk create -' and paste this link.\nTo add the server to a network you have, run 'knk server add -' instead.\n\n  %s\n\nKeep it private: whoever uses it first owns the server.\n\n",
+		fmt.Printf("This server has no network yet. On your own computer, run 'knk create -' and paste this link.\nTo add the server to a network you have, run 'knk server add -' instead.\nTo bring back a network that has lost its servers, run 'knk server restore -' instead.\n\n  %s\n\nKeep it private: whoever uses it first owns the server.\n\n",
 			link.Link{Kind: link.Claim, Servers: []trust.Server{{Addr: *advertise, Key: s.Key()}}, Secret: code})
 	}
 	for _, x := range s.Listed() {

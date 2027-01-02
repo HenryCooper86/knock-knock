@@ -496,9 +496,45 @@ of them are online to go on without it.
 
 If more than half of the servers are lost for good, `knock-server --take-over` makes one continue alone, from
 its own copy of the log. A change that only the lost servers had stored is then missing. Devices that already
-have it notice that the server has fewer entries than they do. The admin's computer has a copy of the log
-too, but there is no command yet to restore a server from it. Delete the data of the other old servers before
-adding them again.
+have it notice that the server has fewer entries than they do. Delete the data of the other old servers before adding them again.
+
+### When every server is lost
+
+The server was never trusted, so an empty one can take the place of the old. What it needs is the history, which every device
+and every admin's computer has, and a list of servers with its key on top, signed by a founding owner. `knk server restore`
+does that. The new server checks the whole history before it keeps anything, and starts alone. How devices find out and why
+they believe it is [above](#what-a-compromised-server-can-do).
+
+**The danger is an old copy.** The new list is one more entry. If the copy lacks the newest entry, there are two for one
+position, and devices that have the other one refuse the new server for good. So the command compares the admin's own copy, the
+one of the device on the same computer, and a file from `knk history save`. It takes the longest, and stops if two contradict each
+other. It also asks the running device how many entries the others said they have, and which was the last. If one has more, or another one in
+the same place, it names it and stops. That matters for a file as well: somebody who holds an invite can add devices
+of their own to an old copy, and the longest copy is then a false one. Anybody in the network can say something wrong, so `--anyway`
+goes on all the same. A device that was away itself cannot know, and there may be none to ask, so it always says from when the
+copy is and lets a person decide. A copy whose last change is dated in the future is refused before anything is signed, because a new
+server would refuse it after.
+
+**Two servers must not have the network at once.** It tries every server on the list first, and every new one that it was used with
+before, and stops if one of them answers. Only who has a server's key can answer for it, and who has the key has the data. If
+another server is at an old address and shows that an owner signed for it, also under another name, the network is back already, and it
+says so. It looks again after the question, right before it signs. What it cannot see is a server that runs and is out of reach, so it names each
+one and asks the person to switch it off. A server that is switched off and comes
+back later keeps its old history. Devices that follow the new one do not go back, because its list is for a position that they
+have passed.
+
+**One entry for each position** holds here as well. What is signed is saved before it is sent, and this computer signs nothing else
+until the new server has it. A change that was never confirmed goes into the history first, before the list, and the question names
+it. If the command is cut off, the same command asks the server whether it has everything, and otherwise sends the same entries
+again. If the new server is lost too, the next one gets its list on top of the first. If the first one turns out to have everything
+after all, what was signed for the second stays open until a person gives it up. If the old server comes back instead,
+`knk retry --give-up` ends it. The admin's own copy gets nothing of all this before a server has it, so a false file leaves no trace.
+If the network goes on without the new server, that one may still have it. The command line and the dashboard say so until the person says that it
+is off.
+
+**An admin's computer** does not follow by itself, unlike a device. An admin signs changes on top of what the server says, so a
+person looks first: `knk server follow` says who signed for the new server and when, and asks. It takes the new server's link, and asks
+that one before the old, because an old server that was taken over can go on saying that all is well.
 
 Do not restore a single server from an old backup: it would have forgotten changes that it promised to
 keep, and the network could lose them. Remove it, delete its data and add it as a new one instead.
@@ -1066,7 +1102,9 @@ are no custom records.
   latest changes. `knk recovery-kit` makes another one later; that key is an owner but, not being
   from the first entry, cannot change the servers.
 - A kit knows the servers of the day it was made, and any one of them will do. After replacing
-  servers, make a new kit.
+  servers, a later kit is best made again. The one from `knk create` is worth keeping, because its key can change the servers: it
+  still works with a file from `knk history save`, where the history says which
+  servers the network has now. If there are none, `knk recover --from` takes over without, and `knk server restore` is next.
 - The kit is written next to the admin key, where it protects nothing. The dashboard says so on
   every page until the file is gone. A kit is never replaced, since it may be the only copy of a key
   the network trusts, and its key never reaches the browser.

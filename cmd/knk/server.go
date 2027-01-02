@@ -28,12 +28,17 @@ func (s *session) servers() []trust.Server {
 
 func serverCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 	yes := fs.Bool("yes", false, "do not ask first")
+	from := fs.String("from", "", "restore: a file from 'knk history save', if a device knows more than this computer")
+	anyway := fs.Bool("anyway", false, "restore: go on although a server still answers, or a device knows something else")
 	return func(args []string) error {
-		if len(args) == 0 || len(args) != map[string]int{"list": 1, "add": 2, "remove": 2}[args[0]] {
-			return errors.New("use 'knk server add -', 'knk server list' or 'knk server remove <address>'")
+		if len(args) > 0 && args[0] == "follow" && len(args) <= 2 {
+			return followCommand(ctx, args[1:], *yes)
+		}
+		if len(args) == 0 || len(args) != map[string]int{"list": 1, "add": 2, "remove": 2, "restore": 2}[args[0]] {
+			return errors.New("use 'knk server add -', 'knk server list', 'knk server remove <address>', 'knk server restore -' or 'knk server follow'")
 		}
 		var l link.Link
-		if args[0] == "add" {
+		if args[0] == "add" || args[0] == "restore" {
 			raw, err := readSecret(args[1])
 			if err != nil {
 				return err
@@ -44,6 +49,9 @@ func serverCommand(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 			if l.Kind != link.Claim {
 				return errors.New("this is not a claim link; a new server prints one when it first starts")
 			}
+		}
+		if args[0] == "restore" {
+			return restoreCommand(ctx, l, *from, *yes, *anyway)
 		}
 		s, err := open(ctx)
 		if err != nil {

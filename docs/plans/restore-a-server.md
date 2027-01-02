@@ -1,6 +1,6 @@
 # Plan: bring back a lost server
 
-Not built yet. Meant for 0.9.0.
+The first two of its three parts are built: server and devices, and the commands. The dashboard is next. Meant for 0.9.0.
 
 ## The problem
 
@@ -66,7 +66,8 @@ So `knk server restore` looks for the newest copy before it signs anything:
 
 1. **Its own copy**, and the one of the device on the same computer, if it is one.
 2. **What other devices said.** Each device announces how many entries it has, and the device on this computer keeps those
-   announcements. If one has more, the command stops, names it, and says how to get its copy.
+   announcements. If one has more, the command stops, names it, and says how to get its copy. Only the administrator can read the
+   copy of the device here, so for that one it says the same. If the device is gone for good, `--anyway` goes on.
 3. **A file from another device or admin:** `sudo knk history save FILE` there, `knk server restore - --from FILE` here. Every
    entry in it is checked. It has names, addresses and rules, and no keys. The longest copy wins. Two that contradict each
    other stop the command.
@@ -98,8 +99,10 @@ that `knk create` made. One made later holds an owner key that may not change se
 Invites and links from before have the old server's key in them and do not work any more, so the admin makes new ones. A
 device that joins has no history yet that it could hold an answer against: whoever has the key of a server or a founder that
 was removed could show it a history that ends before the removal. The link is all it has, so it stays tied to that key. (The
-first version of this plan let such a device ask as well. A review of the code showed the attack.) For the kit, the second
-part has to say where it gets the new server's key from: the file, or a link made after the restore.
+first version of this plan let such a device ask as well. A review of the code showed the attack.) A
+kit from before gets the new server's key from the history in the file.
+
+The computers of other admins do not follow by themselves. `knk server follow` says who signed for the new server, and asks.
 
 ## What changes in the code
 
@@ -111,7 +114,7 @@ part has to say where it gets the new server's key from: the file, or a link mad
 | `internal/node/agent.go` | After "server key does not match": ask, check, follow. As often as it tries the server anyway: soon at first, then every 30 seconds. |
 | `internal/node/join.go` | `join` with a link of the network that the device is in already. |
 | `internal/trust/servers.go` | One function for the four checks above, next to `OpenServers`. |
-| `cmd/knk/server.go`, `recovery.go` | `server restore`, `--from`, the search for the newest copy, `history save`. |
+| `cmd/knk/restore.go`, `history.go`, `recovery.go` | `server restore`, `server follow`, `--from`, the search for the newest copy, `history save`. |
 | `cmd/knk/dashboard.go`, `web/app.js` | Servers page: when no server has answered for a while, "Bring it back" with the same steps and the same refusals. |
 | Phones | Nothing of their own: they run the same code, and the link can be scanned. |
 

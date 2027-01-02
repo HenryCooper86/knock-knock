@@ -57,7 +57,7 @@ func (n *testNet) refuse(status int) *keeper {
 	return k
 }
 
-func (n *testNet) honest() { n.lie.Store(nil) }
+func (n *testNet) honest() { n.lie.Store(nil); n.gone.Store(false) }
 
 // rivals returns a position for which k holds two different entries, or -1.
 func (k *keeper) rivals() int {
@@ -139,7 +139,7 @@ func TestServerNeverGetsTwoEntriesForOnePosition(t *testing.T) {
 			t.Errorf("%d: the server holds two different entries for position %d", status, seq)
 		}
 		n.honest()
-		_, err := n.admin().retry(t.Context(), true)
+		_, err := n.admin().retry(t.Context(), true, trust.Hash{})
 		n.ok(err)
 	}
 }
@@ -184,12 +184,12 @@ func TestEarlierChangeIsNotSentByItself(t *testing.T) {
 	if len(k.kept) != 0 || n.admin().log.Len() != before {
 		t.Fatal("something was sent")
 	}
-	said, err := n.admin().retry(t.Context(), false)
+	said, err := n.admin().retry(t.Context(), false, trust.Hash{})
 	if n.ok(err); said != "It is made now: Put nas in @servers." {
 		t.Error(said)
 	}
 	n.saved(false)
-	if said, err = n.admin().retry(t.Context(), false); err != nil || !strings.Contains(said, "No change is waiting") {
+	if said, err = n.admin().retry(t.Context(), false, trust.Hash{}); err != nil || !strings.Contains(said, "No change is waiting") {
 		t.Error(said, err)
 	}
 	s = n.admin()
@@ -242,7 +242,7 @@ func TestRefusedButMade(t *testing.T) {
 			t.Fatalf("%d: got %v", status, d.Groups)
 		}
 		if status == 500 {
-			said, err := s.retry(t.Context(), false)
+			said, err := s.retry(t.Context(), false, trust.Hash{})
 			if n.ok(err); said != "It was made already: Put nas in @g500." {
 				t.Error(said)
 			}
@@ -269,7 +269,7 @@ func TestAnotherChangeCameFirst(t *testing.T) {
 		n.ok(err)
 		s = n.admin()
 		if retry {
-			said, err := s.retry(t.Context(), false)
+			said, err := s.retry(t.Context(), false, trust.Hash{})
 			if n.ok(err); !strings.Contains(said, "It was not made, because another change came first: Put nas in @servers.") {
 				t.Error(said)
 			}
@@ -342,14 +342,14 @@ func TestKitOfAnUnsettledChange(t *testing.T) {
 		t.Errorf("a kit for a key that was never sent: %v", err)
 	}
 	n.honest()
-	_, err := n.admin().retry(t.Context(), true)
+	_, err := n.admin().retry(t.Context(), true, trust.Hash{})
 	n.ok(err)
 	n.refuse(500)
 	if _, err := s.makeKit(briefly(t)); err == nil || kitHere(s.dir) == "" {
 		t.Errorf("no kit for a key that may have been added: %v", err)
 	}
 	n.honest()
-	_, err = n.admin().retry(t.Context(), false)
+	_, err = n.admin().retry(t.Context(), false, trust.Hash{})
 	n.ok(err)
 	if !slices.ContainsFunc(n.admin().log.Admins(), func(a trust.Admin) bool { return a.Name == "recovery" }) {
 		t.Error("the kit's key was not added")

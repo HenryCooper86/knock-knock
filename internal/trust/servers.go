@@ -93,6 +93,19 @@ func OpenServers(genesis, entry Signed) (seq uint64, list []Server, err error) {
 // known here has passed.
 var ErrKnown = errors.New("the server's list is older than what is known here; it may be an old server, or one that was brought back from an old copy of the history")
 
+// Elsewhere means that an owner signed for the server, under another address
+// than the one that was asked. It is no introduction for that one.
+type Elsewhere struct {
+	Server
+	// Old means that the history known here has gone on since, or that this
+	// owner was removed, so the server may be one from before.
+	Old bool
+}
+
+func (e *Elsewhere) Error() string {
+	return "an owner signed for this server under another address, " + e.Addr
+}
+
 // Question is what a device sends to a server whose key it does not know, to ask
 // whether that is a server of this network. Only who knows the network's ID
 // understands it, and it cannot be passed on: another server has another key.
@@ -117,13 +130,19 @@ func (l *Log) Introduces(genesis, entry Signed, at Server) ([]Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(list, at) {
+	i := slices.IndexFunc(list, func(s Server) bool { return s.Key == at.Key })
+	if i < 0 {
 		return nil, errors.New("the server is not on the list that it shows")
 	}
-	if seq < uint64(len(l.entries)) {
+	by, _, err := EntrySigner(entry)
+	known, owner := seq < uint64(len(l.entries)), err == nil && l.admins[by].Role == Owner
+	if list[i] != at {
+		return nil, &Elsewhere{list[i], known || !owner}
+	}
+	if known {
 		return nil, ErrKnown
 	}
-	if by, _, err := EntrySigner(entry); err != nil || l.admins[by].Role != Owner {
+	if !owner {
 		return nil, errors.New("the server's list was not signed by an owner of this network")
 	}
 	return list, nil

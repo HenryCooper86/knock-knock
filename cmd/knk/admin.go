@@ -116,8 +116,9 @@ func (e notAdded) Error() string {
 	return fmt.Sprintf("the network does not know this computer's admin key yet. Ask an owner to add it under Admins in their dashboard, or to run:\n\n    knk admin add %s <your name>", e.key)
 }
 
-// open loads the admin key and brings the log up to date.
-func open(ctx context.Context) (*session, error) {
+// saved reads what this computer has of the network, without the admin key,
+// which may be behind a passphrase.
+func saved() (*session, error) {
 	dir, err := adminDir()
 	if err != nil {
 		return nil, err
@@ -128,44 +129,81 @@ func open(ctx context.Context) (*session, error) {
 	} else if err != nil {
 		return nil, err
 	}
+	s.log, err = savedLog(dir, s.Network)
+	return s, err
+}
+
+// savedLog is nil if there is none.
+func savedLog(dir node.Dir, network trust.Hash) (*trust.Log, error) {
+	var all []trust.Signed
+	if err := dir.Load(adminLog, &all); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	l, err := trust.Load(network, all)
+	if err != nil {
+		return nil, fmt.Errorf("saved log: %w", err)
+	}
+	return l, nil
+}
+
+// load reads the admin key and the saved log, and asks no server.
+func load() (*session, error) {
+	s, err := saved()
+	if err != nil {
+		return nil, err
+	}
 	seed, err := s.adminState.seed()
 	if err != nil {
 		return nil, err
 	}
 	s.key = ed25519.NewKeyFromSeed(seed)
-	var saved []trust.Signed
-	if err := dir.Load(adminLog, &saved); err == nil {
-		if s.log, err = trust.Load(s.Network, saved); err != nil {
-			return nil, fmt.Errorf("saved log: %w", err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	s.client, err = api.NewClient(s.key, s.servers()...)
+	return s, err
+}
+
+// open loads the admin key and brings the log up to date.
+func open(ctx context.Context) (*session, error) {
+	s, err := load()
+	if err != nil {
 		return nil, err
 	}
-	if s.client, err = api.NewClient(s.key, s.servers()...); err != nil {
+	if err := s.connect(ctx); err != nil {
+		s.client.Close()
 		return nil, err
 	}
+	return s, nil
+}
+
+// connect brings the log up to date, and says what is wrong if that fails. It
+// saves nothing that no server agreed to.
+func (s *session) connect(ctx context.Context) error {
 	for range rand.IntN(len(s.servers())) {
 		s.client.Next()
 	}
 	if err := s.update(ctx); err != nil {
 		if s.log == nil && api.IsStatus(err, 404) {
-			return nil, errUnfinished
+			return errUnfinished
 		}
 		if s.log != nil && api.IsStatus(err, 403) {
-			return nil, errors.New("the servers no longer accept this computer's admin key; an owner may have removed it")
+			return errors.New("the servers no longer accept this computer's admin key; an owner may have removed it")
 		}
 		if s.log == nil && api.IsStatus(err, 403) {
-			return nil, notAdded{trust.PublicKey(s.key)}
+			return notAdded{trust.PublicKey(s.key)}
 		}
 		if e := new(api.Error); s.log == nil && !errors.As(err, &e) && ctx.Err() == nil {
-			return nil, unreachable{s.Server, err}
+			return unreachable{s.Server, err}
 		}
-		return nil, err
+		if s.log != nil && ctx.Err() == nil {
+			return withoutServer(err)
+		}
+		return err
 	}
 	if !s.log.IsAdmin(trust.PublicKey(s.key)) {
-		return nil, errors.New("this computer's admin key was removed from the network by an owner")
+		return errors.New("this computer's admin key was removed from the network by an owner")
 	}
-	return s, nil
+	return nil
 }
 
 // update brings the log up to date with the server and saves it.

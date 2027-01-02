@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,24 @@ type testNet struct {
 	server http.Handler
 	// lie may answer a request in the server's place. It reports whether it did.
 	lie atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	gone
+}
+
+// gone makes a server refuse every connection, like one that is lost. Before
+// that, seen is told that somebody looked.
+type gone struct {
+	atomic.Bool
+	seen func()
+}
+
+func (g *gone) unlessGone(*tls.ClientHelloInfo) (*tls.Config, error) {
+	if g.seen != nil {
+		g.seen()
+	}
+	if g.Load() {
+		return nil, errors.New("this server is gone")
+	}
+	return nil, nil // as it is set up
 }
 
 // newTestNet creates a network. More arguments go to 'knk create'.
@@ -57,6 +76,7 @@ func newTestNet(t *testing.T, flags ...string) *testNet {
 			n.server.ServeHTTP(w, r)
 		}
 	}))
+	cfg.GetConfigForClient = n.unlessGone
 	h.TLS = cfg
 	h.StartTLS()
 	t.Cleanup(h.Close)
