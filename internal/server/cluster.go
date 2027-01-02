@@ -1146,8 +1146,17 @@ func (s *Server) handOver() {
 	r, active := s.raft, s.active
 	s.mu.Unlock()
 	if active && slices.ContainsFunc(members(r), func(m raft.Server) bool { return m.Suffrage == raft.Voter && string(m.ID) != s.self().String() }) {
-		if err := s.await(r.LeadershipTransfer()); err != nil {
-			slog.Debug("handing over", "err", err)
+		answer := make(chan error, 1)
+		go func() { answer <- s.await(r.LeadershipTransfer()) }()
+		// Raft takes one election timeout at most. If it has stopped it may never
+		// answer, and this server has to stop all the same.
+		select {
+		case err := <-answer:
+			if err != nil {
+				slog.Debug("handing over", "err", err)
+			}
+		case <-time.After(5 * s.cfg.Heartbeat):
+			slog.Debug("handing over", "err", "no answer")
 		}
 	}
 }
