@@ -984,7 +984,7 @@ func TestRequirementIsEnforcedByTheOthers(t *testing.T) {
 	// The device believing that it passes is not enough: b goes by what a said.
 	a.mu.Lock()
 	a.report.Knock, a.dirty = "2.0.0", true
-	n.ok(a.flush())
+	n.ok(a.enforce())
 	a.mu.Unlock()
 	if ping(a, b, 2*time.Second) {
 		t.Fatal("the receiver took the sender's word without hearing it")

@@ -70,6 +70,8 @@ type Options struct {
 	streamTick    time.Duration // tests: how often events are sent on
 	report        *trust.Report // tests: say this instead of what the device runs
 	mute          bool          // tests: answer no question about forwarding, as a knock from before them
+	// tests: runs before the running device writes a file, and can refuse that
+	disk func(file string) error
 	// tests: addresses this device cannot send to, as if a NAT were in the way
 	unreachable func(netip.AddrPort) bool
 }
@@ -87,6 +89,15 @@ type peer struct {
 	nets      []netip.Prefix // networks reached through it
 	watched   bool           // it leads to a network that others lead to as well, so it is asked whether it forwards
 	lead      standing       // what it says, while watched
+}
+
+// toldOf is how much of the log this device tells others about, and the last
+// entry of that: what is on disk, or what the disk refused. If others heard of
+// a change sooner, a power cut could make this device forget it, and then tell
+// of it a second time and run its workflows again.
+type toldOf struct {
+	entries int
+	head    trust.Hash
 }
 
 // Agent runs an enrolled device.
@@ -108,7 +119,9 @@ type Agent struct {
 
 	mu        sync.Mutex
 	log       *trust.Log
-	dirty     bool         // log changes not yet enforced and saved
+	dirty     bool         // changes not yet enforced
+	unsaved   bool         // log changes not yet on disk; only the sync loop uses it
+	told      toldOf       // as much of the log as others hear of
 	report    trust.Report // what this device says it runs
 	refit     bool         // a peer changed what it says it runs, so access may have changed
 	expired   bool         // this device has expired and waits to be renewed
@@ -155,6 +168,7 @@ func NewAgent(opt Options) (*Agent, error) {
 		return nil, ErrRevoked
 	}
 	a := &Agent{opt: opt, id: id, self: self, log: l, report: report(), peers: map[trust.Key]*peer{}, via: map[string]trust.Key{}, past: map[trust.Key]access{}, announce: make(chan struct{}, 1), kick: make(chan struct{}, 1), system: make(chan struct{}, 1)}
+	a.told = toldOf{l.Len(), l.Head()}
 	a.routing.Store(&routing{})
 	a.streams = stream.NewRunner(string(opt.Dir), a)
 	a.flows = flow.NewRunner(string(opt.Dir), a)
@@ -334,9 +348,7 @@ func (a *Agent) syncLoop(ctx context.Context) error {
 			err = a.apply(r)
 		}
 		// Retry even when the server is unreachable or sent nothing new.
-		a.mu.Lock()
 		err = errors.Join(err, a.flush())
-		a.mu.Unlock()
 		if errors.Is(err, ErrRevoked) {
 			return err
 		}
@@ -404,57 +416,103 @@ func (a *Agent) useServers() error {
 // apply verifies what the server sent. Valid entries before a bad one are kept.
 func (a *Agent) apply(r api.SyncResponse) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	var bad error
 	for _, e := range r.Entries {
 		if err := a.log.Append(e); err != nil {
 			bad = fmt.Errorf("server sent an invalid %w", err)
 			break
 		}
-		a.dirty = true
+		a.dirty, a.unsaved = true, true
 	}
-	changed := a.dirty
-	if err := errors.Join(bad, a.flush()); err != nil {
+	changed := a.unsaved
+	err := errors.Join(bad, a.enforce())
+	a.mu.Unlock()
+	if err := errors.Join(err, a.save()); err != nil {
 		return err
 	}
 	if changed {
 		a.announceSoon()
 	}
+	all, err := a.hearAll(r.Announcements)
+	if err != nil || len(all) == 0 {
+		return err
+	}
+	return a.write(fileEndpoints, all)
+}
+
+// hearAll records what peers announced. If any of it is new, it returns the
+// newest announcement of every peer, to be saved.
+func (a *Agent) hearAll(said []trust.Signed) (all []trust.Signed, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	heard := false
-	for _, s := range r.Announcements {
+	for _, s := range said {
 		heard = a.hear(s) || heard
 	}
 	if a.refit {
 		a.refit, a.dirty = false, true
-		if err := a.flush(); err != nil {
-			return err
+		if err := a.enforce(); err != nil {
+			return nil, err
 		}
 	}
-	if heard {
-		var all []trust.Signed
-		for _, p := range a.peers {
-			if p.signed.Payload != nil {
-				all = append(all, p.signed)
-			}
-		}
-		return a.opt.Dir.Save(fileEndpoints, all)
+	if !heard {
+		return nil, nil
 	}
-	return nil
+	for _, p := range a.peers {
+		if p.signed.Payload != nil {
+			all = append(all, p.signed)
+		}
+	}
+	return all, nil
 }
 
-// flush enforces and saves log changes. If either fails, the next call retries,
-// so a revocation is not forgotten when the device restarts.
+// flush enforces and saves log changes. If either fails, the next call retries
+// that, so a revocation is not forgotten when the device restarts. Only the
+// sync loop calls it.
 func (a *Agent) flush() error {
+	// Enforce first: a full or slow disk must not delay a revocation.
+	a.mu.Lock()
+	err := a.enforce()
+	a.mu.Unlock()
+	return errors.Join(err, a.save())
+}
+
+// enforce makes this device do what the log says now. Callers hold a.mu.
+func (a *Agent) enforce() error {
 	if !a.dirty {
 		return nil
 	}
-	// Enforce first: a full disk must not delay a revocation.
 	err := errors.Join(a.reconcile(), a.useServers())
-	if serr := a.opt.Dir.SaveLog(a.log); serr != nil {
-		err = errors.Join(err, fmt.Errorf("cannot save network changes on this device: %w", serr))
-	}
 	a.dirty = err != nil
 	return err
+}
+
+// save writes log changes to disk. Callers do not hold a.mu: a disk can take
+// long, and nothing else that this device does has to wait for it. Only the
+// sync loop calls it, and only that loop adds to the log.
+func (a *Agent) save() error {
+	if !a.unsaved {
+		return nil
+	}
+	err := a.write(fileLog, a.log.Since(0))
+	if err != nil {
+		err = fmt.Errorf("cannot save network changes on this device: %w", err)
+	}
+	a.unsaved = err != nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.told = toldOf{a.log.Len(), a.log.Head()}
+	return err
+}
+
+// write replaces one of this device's files. Callers do not hold a.mu.
+func (a *Agent) write(file string, v any) error {
+	if a.opt.disk != nil {
+		if err := a.opt.disk(file); err != nil {
+			return err
+		}
+	}
+	return a.opt.Dir.Save(file, v)
 }
 
 // reconcile makes the filter and WireGuard's peers match the log. Devices the
@@ -716,7 +774,7 @@ func (a *Agent) announceLoop(ctx context.Context) error {
 			signal(a.system)
 		}
 		a.mu.Lock()
-		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.log.Len()), Head: a.log.Head(), Report: a.report}
+		n := trust.Announcement{Network: a.id.Network, Time: max(time.Now().UnixMilli(), last.Time+1), ProbeKey: probeKey, Endpoints: a.endpoints(), Entries: uint64(a.told.entries), Head: a.told.head, Report: a.report}
 		a.mu.Unlock()
 		if !force && time.Since(sent) < announceEvery && slices.Equal(n.Endpoints, last.Endpoints) && n.Head == last.Head {
 			continue

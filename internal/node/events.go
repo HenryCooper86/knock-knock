@@ -13,13 +13,13 @@ import (
 
 // Changes gives the signed changes of the log this device verified, in
 // words, for sending to a log system. It never tells of an entry that this
-// device did not check itself.
+// device did not check itself, nor of one that is still being saved.
 func (a *Agent) Changes(from, max int) ([]stream.Event, int, error) {
 	a.mu.Lock()
-	n, network := a.log.Len(), a.log.Name()
+	n, network := a.told.entries, a.log.Name()
 	var entries []trust.Signed
 	if from < n && max > 0 {
-		entries = a.log.Since(0)
+		entries = a.log.Since(0)[:n]
 	}
 	a.mu.Unlock()
 	if entries == nil {

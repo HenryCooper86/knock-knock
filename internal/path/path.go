@@ -187,6 +187,7 @@ type Bind struct {
 
 	noUDP    atomic.Bool
 	forwards atomic.Bool // what this device answers when asked
+	parted   atomic.Bool // it said that it leaves, so it answers no more
 	relaying atomic.Bool // this device carries packets between others
 	carriedN atomic.Uint64
 
@@ -243,7 +244,10 @@ func (b *Bind) ServerBack() { b.relay.Hurry() }
 
 // Forwarding sets what this device answers a peer that asks whether it leads
 // to networks right now.
-func (b *Bind) Forwarding(on bool) { b.forwards.Store(on) }
+func (b *Bind) Forwarding(on bool) {
+	b.forwards.Store(on)
+	b.parted.Store(false)
+}
 
 // Mute makes this device answer no question, as a knock from before there
 // were any. It is for tests.
@@ -255,11 +259,13 @@ func (b *Bind) Mute() {
 
 // Leave tells every peer that this device stops forwarding now, and reports
 // whether there was anything to tell. It is a courtesy: a device that hears
-// nothing finds out by the silence.
+// nothing finds out by the silence. From then on it answers no question, since
+// it can take a while to end, and an answer would take back the goodbye.
 func (b *Bind) Leave() bool {
 	if !b.forwards.Swap(false) {
 		return false // it led nowhere, so nobody waits for it
 	}
+	b.parted.Store(true)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var id txID
@@ -807,7 +813,7 @@ func (b *Bind) onProbe(pkt []byte, sender trust.Key, from netip.AddrPort, via *p
 			p.callAt, p.callGap = now, min(max(2*p.callGap, tickEvery), maxCallGap)
 			b.round(p, now)
 		}
-	case typ == ask && b.mute:
+	case typ == ask && (b.mute || b.parted.Load()):
 	case typ == ask:
 		// The answer goes back the way the question came, and to an address
 		// only if the peer is known to be there.

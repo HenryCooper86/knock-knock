@@ -53,6 +53,12 @@ Signed bytes are transmitted verbatim, so there is no canonicalization step, and
 every signature has its own domain-separation prefix. If the admin's signature shows that an unknown
 entry is genuine, the device says that it needs an update.
 
+A device does three things with a change, in this order. It puts the change **in force**, so a full or
+slow disk does not delay a removal. It **saves** it, which holds nothing else up. Only then does it
+**tell** of it: the other devices, log systems and its workflows. Otherwise a power cut could make it
+forget a change that it told of, and act on the same change again when it comes back. If the disk
+refuses, it tells of the change all the same, and tries again to save it.
+
 ### Joining
 
 - **Invite link** contains the invite private key. The device signs its own `device`
