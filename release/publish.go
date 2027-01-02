@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/HenryCooper86/knock-knock/internal/update"
 )
@@ -284,15 +285,27 @@ func keygen() string {
 	return "ssh-keygen"
 }
 
-// sign leaves the signature next to the file. The key asks for a fingerprint,
-// or for its PIN and a touch.
-func sign(ctx context.Context, key, file string) error {
-	c := exec.CommandContext(ctx, keygen(), "-Y", "sign", "-f", key, "-n", purpose, file)
+// ask runs ssh-keygen where the person can answer it.
+func ask(ctx context.Context, args ...string) error {
+	c := exec.CommandContext(ctx, keygen(), args...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := c.Run(); err != nil {
+	// After Ctrl-C it still has to let the terminal show again what is typed.
+	c.Cancel = func() error { return c.Process.Signal(os.Interrupt) }
+	c.WaitDelay = 3 * time.Second
+	return c.Run()
+}
+
+// sign leaves the signature next to the file. The key asks for a fingerprint,
+// for its PIN and a touch, or for its passphrase.
+func sign(ctx context.Context, key, file string) error {
+	err := ask(ctx, "-Y", "sign", "-f", key, "-n", purpose, file)
+	if err == nil {
+		return nil
+	}
+	if public, _ := os.ReadFile(key + ".pub"); bytes.HasPrefix(public, []byte("sk-")) {
 		return fmt.Errorf("signing: %w (a key in the chip of a Mac needs SSH_SK_PROVIDER=%s, an open lid and a fingerprint; a security key needs 'brew install openssh')", err, chip)
 	}
-	return nil
+	return fmt.Errorf("signing: %w", err)
 }
 
 // check does what everyone who downloads a release can do: it looks whether

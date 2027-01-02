@@ -354,8 +354,9 @@ func TestPublish(t *testing.T) {
 	for _, k := range []string{"key", "other"} {
 		command(t, top, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", k)
 	}
+	command(t, top, "ssh-keygen", "-q", "-t", "ed25519", "-N", "a passphrase", "-C", "spare", "-f", "spare")
 
-	// A version from before, which knew another key.
+	// A version from before, which knew another key, and the spare one.
 	listed := func(key string) string {
 		pub, err := os.ReadFile(filepath.Join(top, key+".pub"))
 		if err != nil {
@@ -363,14 +364,14 @@ func TestPublish(t *testing.T) {
 		}
 		return signer + " namespaces=\"" + purpose + "\" " + string(pub)
 	}
-	write(t, 0o644, listed("other"), repo, signers)
+	write(t, 0o644, listed("other")+listed("spare"), repo, signers)
 	command(t, repo, "git", "init", "-q")
 	command(t, repo, "git", "add", ".")
 	command(t, repo, "git", "commit", "-qm", "before")
 
 	// The real release program, with one small target in place of eight.
 	parts, _ := filepath.Glob("linux/*")
-	for _, f := range append(parts, "main.go", "publish.go", "packages.go", "homebrew.go", "homebrew/knk.rb", "go-license.txt") {
+	for _, f := range append(parts, "main.go", "publish.go", "key.go", "packages.go", "homebrew.go", "homebrew/knk.rb", "go-license.txt") {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -394,7 +395,7 @@ func TestPublish(t *testing.T) {
 	for _, f := range []string{"LICENSE", "cmd/knk/web/lucide-license.txt", "cmd/knk/web/fonts/inter-license.txt"} {
 		write(t, 0o644, "terms\n", repo, f)
 	}
-	write(t, 0o644, listed("key"), repo, signers)
+	write(t, 0o644, listed("key")+listed("spare"), repo, signers)
 	tag := "v" + version.Knock
 	command(t, top, "git", "init", "-q", "--bare", origin)
 	command(t, repo, "git", "add", ".")
@@ -481,6 +482,19 @@ func TestPublish(t *testing.T) {
 			t.Errorf("published it without asking again: %v", err)
 		}
 		if err := try(t, "y\ny\n", "key"); err != nil || !public() {
+			t.Errorf("public %v: %v", public(), err)
+		}
+	})
+	t.Run("with the spare key, which the last version knows", func(t *testing.T) {
+		command(t, repo, "git", "tag", "v0.0.1", "HEAD^")
+		defer command(t, repo, "git", "tag", "-d", "v0.0.1")
+		fresh(t)
+		answer(t, "not the passphrase")
+		if err := try(t, "y\n", "spare"); err == nil || !strings.Contains(err.Error(), "signing") || public() {
+			t.Errorf("with a wrong passphrase: %v", err)
+		}
+		answer(t, "a passphrase")
+		if err := try(t, "y\n", "spare"); err != nil || !public() {
 			t.Errorf("public %v: %v", public(), err)
 		}
 	})

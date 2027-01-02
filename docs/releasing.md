@@ -66,7 +66,7 @@ GitHub also keeps a record of where it built each file: `gh attestation verify <
 **In the security chip of a Mac** with Touch ID, which takes nothing else. Open the lid, then:
 
     sc_auth create-ctk-identity -l knock-release-1 -k p-256-ne -t bio
-    cd ~/.ssh && ssh-keygen -w /usr/lib/ssh-keychain.dylib -K -N ""      # press Enter when it asks for a PIN
+    mkdir -p ~/.ssh && cd ~/.ssh && ssh-keygen -w /usr/lib/ssh-keychain.dylib -K -N ""      # press Enter when it asks for a PIN
     mv id_ecdsa_sk_rk_knock-release-1 knock-release-1
     mv id_ecdsa_sk_rk_knock-release-1.pub knock-release-1.pub
 
@@ -90,8 +90,31 @@ has it in `signers` and is signed with an old key. Devices and servers that skip
 hand. That is a reason to have a second key in `signers` before it is needed. `publish` asks once more if the version before
 would refuse the release.
 
-**A second key** in another place, made in either way, is worth having: a key cannot be copied, and is gone with its computer.
-It can be added in any later release, as long as the first one still signs.
+## Once: make a second key
+
+The first key cannot be copied, so it is gone with its computer. A second one, for that day, is a file with a passphrase. It has to be
+somewhere that is not gone with it: on a USB stick that is kept in another place, or in the folder of a cloud drive. Open a terminal
+in the folder of the repository, and name the file, here on a stick that is called `STICK`:
+
+    go run ./release key "/Volumes/STICK/knock-release-2"
+
+On a Mac, a window may ask first whether Terminal may use the files there, and nothing goes on until you answer it.
+The command says that there is no such key and asks whether to make one. Then it asks for a new passphrase twice, and once more to sign a
+test. If that works, it adds the key to `internal/update/signers` and prints its fingerprint. Put that into `site/index.html` next to the
+first, make a pull request of both files, and publish the website once it is merged. The key counts from the first
+release that has it in `signers`, which the first key has to sign.
+
+- **The passphrase** is all that protects the file, and whoever has the file can guess as often as they like. Take six random words or more.
+  Keep them away from the file, and not only on this computer: when you need them, it is gone. If one account holds both,
+  whoever gets into that account has the key.
+- **Copy both files to a second place.** A stick can break, or lose what is on it after years in a drawer, and what is deleted from a
+  cloud drive is gone from every computer.
+- **Once a year, run the same command again.** It says whether the key still works. If it says that there is no such key, answer
+  no: it is the wrong place, or the file is gone.
+- **Sign with it only when the first key is gone.** Whoever controls a computer where it is made, tried or used can copy the file and the
+  passphrase, and sign from then on. The first key cannot be taken away like that.
+- **The key alone is not enough on that day.** You also need to get into the account on GitHub and the server of the website with
+  nothing from this computer. Keep what that takes, such as recovery codes, where you keep the passphrase.
 
 ## Once: make the tap
 
@@ -145,11 +168,13 @@ somebody changed something.
 
 ## If a release key is lost or stolen
 
-- **Lost,** as when its computer breaks: leave its line in `internal/update/signers`, because the releases it signed need it. With a
-  second key, sign with that. Without one, `knk update` and `knock-server update` refuse every later release, so people have to install the next one by
-  hand. Make a new key, and say on the website that it is new: people who kept the
-  old `signers` have to compare the fingerprint again.
+- **Lost,** as when its computer breaks: leave its line in `internal/update/signers`, because the releases it signed need it. Make a
+  new key on the new computer as above, with the next number in every name, and add it to `signers` and to the website. Say there that it is new: people who kept the
+  old `signers` have to compare the fingerprint again. Then sign the next release with the second key,
+  `--key "/Volumes/STICK/knock-release-2"`, and the ones after it with the new key. Without a second key, `knk update` and
+  `knock-server update` refuse every later release, so people have to install the next one by hand.
+- **Somebody else has the file of the second key,** or may have it: its passphrase gives you time, and no more than that. Do for it what follows here, with the next release.
 - **Stolen:** take its line out of `internal/update/signers` at once, and say where people will see it that they should delete that line
-  from the `signers` they kept, because theirs still accepts it. Every `knk` and `knock-server` from before accepts it
+  from the `signers` they kept, and show the whole line, because theirs still accepts it. Every `knk` and `knock-server` from before accepts it
   too when it updates, until it is updated by hand. The releases it signed no longer pass then, so make a new
   one with another key.
