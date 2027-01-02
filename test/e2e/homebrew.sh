@@ -93,28 +93,48 @@ mkdir "$there/Formula/k"
 refused 'does not belong there'
 
 echo "== stopped with Ctrl-C while Homebrew builds"
-# In a session of its own, where it gets the signal as from a terminal.
-python3 - "$knk" <<'PY'
-import os, signal, subprocess, sys, time
-p = subprocess.Popen([sys.argv[1], "update", "--yes"], start_new_session=True, stdin=subprocess.DEVNULL,
-                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-try:
-    end = time.time() + 600  # Homebrew may get its list of packages first
-    while os.path.exists(sys.argv[1]):  # it takes the old one away while it builds
-        if p.poll() is not None:
-            sys.exit("FAILED: it ended before it could be stopped")
-        if time.time() > end:
-            sys.exit("FAILED: Homebrew never started to build")
-        time.sleep(0.05)
-    time.sleep(1)
-    os.killpg(p.pid, signal.SIGINT)
-    if p.wait(120) == 0:
-        sys.exit("FAILED: it was not stopped")
-finally:
-    if p.poll() is None:
-        os.killpg(p.pid, signal.SIGKILL)
+# At a terminal, as a person would: Homebrew gives its build one of its own there, and passes the
+# key on to it. Without one the build never hears of it, and early on Homebrew waits for it for good.
+for when in Upgrading "go build"; do # as soon as the old knk is away, and in the middle of the build
+  python3 - "$knk" "$when" <<'PY'
+import os, pty, select, signal, sys, time
+knk, when = sys.argv[1], sys.argv[2].encode()
+pid, terminal = pty.fork()
+if pid == 0:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.execv(knk, [knk, "update", "--yes"])
+said, pressed, status = b"", None, None
+start = time.time()
+def give_up(why):
+    os.killpg(pid, signal.SIGKILL)
+    sys.exit("FAILED: " + why)
+while status is None:
+    if select.select([terminal], [], [], 0.02)[0]:
+        try:
+            said += os.read(terminal, 65536)
+        except OSError:  # it has closed its end
+            pass
+    now = time.time()
+    # Homebrew takes the old one away while it builds.
+    if not pressed and when in said and not os.path.exists(knk):
+        os.write(terminal, b"\x03")
+        pressed = now
+    done, ended = os.waitpid(pid, os.WNOHANG)
+    if done:
+        status = os.waitstatus_to_exitcode(ended)
+    elif pressed and now - pressed > 120:
+        give_up("it did not stop for 2 minutes")
+    elif not pressed and now - start > 600:  # Homebrew may get its list of packages first
+        give_up("Homebrew never started to build")
+print(said.decode(errors="replace"))
+if not pressed:
+    sys.exit("FAILED: it ended before it could be stopped")
+if status == 0:
+    sys.exit("FAILED: it was not stopped")
+print("stopped %.1f seconds after Ctrl-C" % (time.time() - pressed))
 PY
-[ "$("$knk" version)" = "knk $now" ] || fail "after Ctrl-C, knk is $("$knk" version 2>&1)"
+  [ "$("$knk" version)" = "knk $now" ] || fail "after Ctrl-C, knk is $("$knk" version 2>&1)"
+done
 
 echo "== a newer one"
 "$knk" update --check
