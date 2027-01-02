@@ -279,6 +279,30 @@ func TestClusterSurvivesLosingTheActiveServer(t *testing.T) {
 	}
 }
 
+// Raft does not answer once it has stopped. The server stops all the same.
+func TestStoppingWithoutAnAnswer(t *testing.T) {
+	c := newCluster(t, 3, nil)
+	n := c.active()
+	n.srv.mu.Lock()
+	r := n.srv.raft
+	n.srv.mu.Unlock()
+	r.Shutdown().Error()
+	// Whether the question is turned down or never read is up to chance.
+	for range 20 {
+		n.srv.mu.Lock()
+		n.srv.active = true // it does not know yet
+		n.srv.mu.Unlock()
+		done := make(chan struct{})
+		go func() { n.srv.handOver(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Fatal("it waits for good")
+		}
+	}
+	n.stop()
+}
+
 func TestClusterNeedsAMajority(t *testing.T) {
 	c := newCluster(t, 3, nil)
 	last := c.nodes[2]
