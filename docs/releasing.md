@@ -6,18 +6,22 @@ How to check what you downloaded, and how a release is made.
 
 Every release has a list of checksums, `SHA256SUMS`, and a signature of that list, `SHA256SUMS.sig`. The
 signature is made with a **release key** that is on no server: it is in the security chip of one computer, cannot be
-copied out of it, and signs only after a fingerprint. GitHub builds the files, and the computer with the release key builds the same source
+copied out of it, and signs only after a fingerprint. A second one is for the day when that computer is gone: a file with a
+passphrase, kept where it is not gone with it. GitHub builds the files, and the computer with the release key builds the same source
 again. It signs only if every file is the same, byte for byte.
 
 | Someone who | can | cannot |
 | --- | --- | --- |
 | takes over the account on GitHub | take releases away, put up other files, change this page, push to `main` and make it look tested | sign a release |
 | takes over GitHub's build machines | change what is built there, and what is in the repository | get it signed: the second build would be different |
-| steals the computer that signs | use whatever it is signed in to, GitHub too | sign without the fingerprint |
+| steals the computer that signs | use whatever it is signed in to, GitHub too | sign without the fingerprint, or the passphrase of the second key |
+| finds the file of the second key | guess its passphrase, as often as they like | sign without it |
+| has that file and the passphrase | sign a release, and pass it on to people who check one by hand | have `knk update` or `knock-server update` offer it without the account on GitHub |
 | controls that computer while a release is made | have something else signed | |
+| controls a computer where the second key is made, tried or used | copy it with its passphrase, and sign from then on | |
 | gets a bad change into `main` | have it released, if nobody notices it before the tag | |
 
-The last two are not prevented. Looking at what is new before the tag is the only thing that stops a bad change:
+The last three are not prevented. Looking at what is new before the tag is the only thing that stops a bad change:
 everything after that makes sure that what was tagged is what people get. A signature says who released
 the files and that they come from that source. It does not say that the source has no mistakes.
 
