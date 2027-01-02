@@ -420,6 +420,23 @@ It holds a second owner key, for the day this computer is lost or stolen.</code>
   </div>
 </section>
 
+<section id="updates" class="band">
+  <div class="head"><h2>Updates, when you say so</h2><p class="lede"><b>Nothing updates by itself, and nothing looks for updates.</b> You run one command on a device or a server, and it asks before it installs anything.</p></div>
+  <div class="setup updates">
+    <div class="work">
+      <div class="first"><h3>On a device</h3><p>It updates knk the way you installed it. With Homebrew and on Windows, leave out sudo.</p><code>sudo knk update</code></div>
+      <div class="first"><h3>On a server</h3><p>It gets the new version and, as the way back, the one that runs now. Then it restarts the server.</p><code>sudo knock-server update</code></div>
+      <p class="more">knk has this since 0.7.0 and knock-server since 0.8.0. An older one needs one last update by hand, as <a href="https://github.com/HenryCooper86/knock-knock/blob/main/docs/guide.md#1-start-a-server">the guide</a> says.</p>
+    </div>
+    <ul class="upkeep">
+      <li><h3>Signed, or not installed</h3><p>Every release is signed with a key that is not on GitHub. The signature is checked before anything is installed.</p></li>
+      <li><h3>The old one comes back</h3><p>If the new version does not keep running, the one before runs again.</p></li>
+      <li><h3>The network goes on</h3><p>With three or more servers, it first makes sure that the others can carry on without this one. Devices that are connected to each other stay connected.</p></li>
+      <li><h3>What it cannot notice</h3><p>That somebody keeps a newer release from you. Then it says that there is nothing to install.</p></li>
+    </ul>
+  </div>
+</section>
+
 <section id="questions" class="band">
   <div class="head"><h2>Questions people ask first</h2></div>
   <div class="ends">

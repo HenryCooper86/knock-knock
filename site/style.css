@@ -858,6 +858,12 @@ h2 { letter-spacing: -.018em; }
 .knock .knock-says { min-height: 3.3em; color: var(--text); }
 .knock .button { width: 100%; margin-top: .4rem; border-radius: var(--r2); }
 .setup .more { margin-top: 1.6rem; color: var(--soft); max-width: 34rem; }
+.updates .more { margin-top: 0; }
+@media (min-width: 961px) { .updates { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 3rem; } }
+.upkeep li { padding: 1.3rem 0; border-top: 1px solid var(--line); }
+.upkeep li:first-child { padding-top: 0; border-top: 0; }
+.upkeep li:last-child { padding-bottom: 0; }
+.upkeep p { margin-top: .25rem; color: var(--soft); max-width: 38rem; }
 @media (max-width: 960px) {
   .with, .ends { grid-template-columns: minmax(0, 1fr); }
 }
