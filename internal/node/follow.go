@@ -30,26 +30,26 @@ const fileMoved = "moved.json"
 // device has. Somebody signed the list of servers on top of an older copy.
 var ErrOtherHistory = errors.New("the network's new server has another history than this device, so this device cannot follow it; the server was brought back from a copy without the newest changes. Remove this device and add it again")
 
-// errNotIntroduced means that a server did not show that an owner signed for it.
+// ErrNotIntroduced means that a server did not show that an owner signed for it.
 // Anybody can answer like that, so it is not worth more than the error before.
-var errNotIntroduced = errors.New("the server does not show that it belongs to this network")
+var ErrNotIntroduced = errors.New("the server does not show that it belongs to this network")
 
-// movedTo returns the network's history from the server at, if that shows that
+// Successor returns the network's history from the server at, if that shows that
 // it takes the place of those in known. If its key is zero, whoever answers is
 // asked. Nothing else changes: not known, and nothing on disk.
-func movedTo(ctx context.Context, key ed25519.PrivateKey, known *trust.Log, at trust.Server) (*trust.Log, error) {
+func Successor(ctx context.Context, key ed25519.PrivateKey, known *trust.Log, at trust.Server) (*trust.Log, error) {
 	said, at, err := api.Introduction(ctx, at, known.ID())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNotIntroduced, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotIntroduced, err)
 	}
 	if slices.Contains(known.Servers(), at) {
-		return nil, fmt.Errorf("%w: it is one that this device knows", errNotIntroduced)
+		return nil, fmt.Errorf("%w: it is one that this device knows", ErrNotIntroduced)
 	}
 	list, err := known.Introduces(said.Genesis, said.Servers, at)
 	if errors.Is(err, trust.ErrKnown) {
 		return nil, err
 	} else if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNotIntroduced, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotIntroduced, err)
 	}
 	c, err := api.NewClient(key, list...)
 	if err != nil {
@@ -90,13 +90,13 @@ func (a *Agent) follow(ctx context.Context, failed error) error {
 	var reason error
 	for _, s := range ask {
 		// Only this loop adds to the log, so it stays as it is meanwhile.
-		next, err := movedTo(ctx, a.id.Key(), a.log, s)
+		next, err := Successor(ctx, a.id.Key(), a.log, s)
 		if errors.Is(err, trust.ErrKnown) && s == named {
 			a.forget(named)
 		}
 		if err != nil {
 			slog.Debug("not a new server of this network", "addr", s.Addr, "err", err)
-			if reason == nil && !errors.Is(err, errNotIntroduced) {
+			if reason == nil && !errors.Is(err, ErrNotIntroduced) {
 				reason = fmt.Errorf("%s: %w", s.Addr, err)
 			}
 			continue
@@ -149,7 +149,7 @@ func Follow(ctx context.Context, dir Dir, l link.Link) (bool, error) {
 	}
 	var errs []error
 	for _, s := range l.Servers {
-		_, err := movedTo(ctx, id.Key(), known, s)
+		_, err := Successor(ctx, id.Key(), known, s)
 		if err == nil {
 			return true, dir.Save(fileMoved, s)
 		}

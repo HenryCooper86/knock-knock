@@ -698,8 +698,10 @@ function attention() {
   for (const s of state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
   for (const c of state.checks.filter((c) => !c.ok)) put("bad", `A check in the rules no longer holds: ${c.why}.`, "See rules", "#rules");
   for (const d of unfit()) put("warn", `${d.name} opens nothing, because it does not meet a requirement. It must run ${d.unmet.join("; ")}.`, "See devices", "#devices");
-  if (state.unsent?.lost) put("note", `A change was not made, because another came first: ${state.unsent.text}. Make it again if you still want it.`, "Clear this", (e) => run(e.currentTarget, "change-retry", {}, (v) => v.said));
+  if (state.unsent?.lost) put("note", `A change was not made, because another came first: ${state.unsent.text}. Make it again if you still want it.`, "Clear this", (e) => run(e.currentTarget, "change-retry", { id: state.unsent.id }, (v) => v.said));
   else if (state.unsent) put("warn", `A change is signed and not confirmed: ${state.unsent.text}. No other change can be made here until it is settled.`, "Settle it", unsentDialog);
+  if (state.restoring?.lost) put("warn", `Bringing the network back on ${state.restoring.addr} began on this computer, and the network went on without it. If that server has the network too, there are two of it, so switch it off.`, "It is off", (e) => run(e.currentTarget, "change-retry", { id: state.restoring.id, give_up: true }, (v) => v.said));
+  else if (state.restoring) put("warn", `Bringing the network back on ${state.restoring.addr} is not finished. Nothing else can be changed here until it is settled.`, "Settle it", restoringDialog);
   if (state.kit.file) put("warn", "The recovery kit is still on this computer, where it protects nothing.", "What to do", "#admins");
   else if (!state.kit.admin && state.me.role === "owner") put("note", "No recovery kit was made on this computer. If its key is lost, the network may be too.", "Make one", "#admins");
   const mine = state.proposals.filter((p) => p.can_sign);
@@ -718,13 +720,23 @@ function attention() {
   return list;
 }
 
+function restoringDialog() {
+  const { id, addr } = state.restoring;
+  const giveUp = () => sure("Stay with the server you have?", "Give up the new one", "remove", (b) => run(b, "change-retry", { id, give_up: true }, (v) => v.said),
+    h("p", {}, `Switch off the server at ${addr} first. If it has the network already, there would be two of it.`));
+  ask("The network may be on a new server", h("p", {}, "This computer signed that ", h("strong", {}, addr), " is the network's server now, and does not know whether that server has it."),
+    h("p", {}, "To finish, run this in a terminal and paste the same claim link again:"), h("pre", {}, "knk server restore -"),
+    h("p", {}, "If that server is lost as well, paste the claim link of another new one. Give it up only if the network has a server that works."),
+    problem(), actions(h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
+}
+
 function unsentDialog() {
-  const { text, at } = state.unsent;
-  const giveUp = () => sure("Give this change up?", "Give up", "remove", (b) => run(b, "change-retry", { give_up: true }, (v) => v.said),
+  const { id, text, at } = state.unsent;
+  const giveUp = () => sure("Give this change up?", "Give up", "remove", (b) => run(b, "change-retry", { id, give_up: true }, (v) => v.said),
     h("p", {}, text + "."), h("p", {}, "A server that has it can still add it. One that is dishonest could keep it and show some devices a different history; devices warn when they notice."));
   ask("A change is not confirmed", h("p", {}, h("strong", {}, text + ".")),
     h("p", {}, "You signed it ", ago(at), ", and no server confirmed it. It may still be made, so this computer signs nothing else in its place: a dishonest server that holds two changes for one place could show devices two different histories."),
-    problem(), actions(h("button", { className: "main", onclick: (e) => run(e.currentTarget, "change-retry", {}, (v) => v.said) }, "Send it again"), h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
+    problem(), actions(h("button", { className: "main", onclick: (e) => run(e.currentTarget, "change-retry", { id }, (v) => v.said) }, "Send it again"), h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
 }
 
 function timeline(list) {

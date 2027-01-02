@@ -42,6 +42,16 @@ func me() string { return strconv.Itoa(os.Getuid()) }
 // invoker names the user who started this program through sudo, if any.
 func invoker() string { return os.Getenv("SUDO_UID") }
 
+// giveToInvoker lets that user have a file that this program just made.
+func giveToInvoker(f *os.File) error {
+	uid, err := strconv.Atoi(invoker())
+	gid, gerr := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if !elevated() || err != nil || gerr != nil {
+		return nil
+	}
+	return f.Chown(uid, gid)
+}
+
 // operatorID turns the name of the user who may see this device's status
 // into the user id that the device remembers, or -1 for nobody.
 func operatorID(user string) (int, error) {

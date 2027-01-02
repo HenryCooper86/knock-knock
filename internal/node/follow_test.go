@@ -342,7 +342,7 @@ func TestImpostorsAreNotFollowed(t *testing.T) {
 		"an old list":          {genesis: genesis, list: func(i *impostor) trust.Signed { return signed(early, n.admin, i.Server) }, want: "older than what is known"},
 		"at another one's address": {genesis: genesis, list: func(i *impostor) trust.Signed {
 			return signed(known, n.admin, trust.Server{Addr: i.Addr, Key: n.server().Key}, trust.Server{Addr: "127.0.0.1:1", Key: i.Key})
-		}, want: "not on the list"},
+		}, want: "does not show that it belongs to this network: an owner signed for this server under another address"},
 		"right list, no history":      {genesis: genesis, list: func(i *impostor) trust.Signed { return signed(known, n.admin, i.Server) }, want: "not in the network's history", asked: true},
 		"right list, wrong history":   {genesis: genesis, list: func(i *impostor) trust.Signed { return signed(known, n.admin, i.Server) }, log: longer.Since(known.Len()), want: "not in the network's history", asked: true},
 		"right list, other's history": {genesis: genesis, list: func(i *impostor) trust.Signed { return signed(known, n.admin, i.Server) }, log: other.Since(0), want: "another history", asked: true},
@@ -350,7 +350,7 @@ func TestImpostorsAreNotFollowed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			i := n.impostor("127.0.0.1:0")
 			i.intro, i.log = api.IntroductionResponse{Genesis: c.genesis, Servers: c.list(i)}, c.log
-			_, err := movedTo(t.Context(), id.Key(), known, trust.Server{Addr: i.Addr})
+			_, err := Successor(t.Context(), id.Key(), known, trust.Server{Addr: i.Addr})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Error(err)
 			}

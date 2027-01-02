@@ -31,6 +31,9 @@ func TestIntroduces(t *testing.T) {
 	refused("a key that is not on the list", err)
 	_, err = l.Introduces(genesis, good, Server{at.Addr, list[1].Key})
 	refused("another server's key at this address", err)
+	if e := new(Elsewhere); !errors.As(err, &e) || e.Server != list[1] || e.Old {
+		t.Error("the address that was signed for:", err)
+	}
 	_, err = l.Introduces(genesis, sign(l, stranger), at)
 	refused("a list from a stranger", err)
 	other := must[*Log](t)(Create(admin, "home", netip.MustParsePrefix("100.80.0.0/16")))
@@ -51,8 +54,16 @@ func TestIntroduces(t *testing.T) {
 	if _, err := l.Introduces(genesis, good, at); !errors.Is(err, ErrKnown) {
 		t.Error("an old list:", err)
 	}
+	_, err = l.Introduces(genesis, good, Server{at.Addr, list[1].Key})
+	if e := new(Elsewhere); !errors.As(err, &e) || !e.Old {
+		t.Error("an old list with another address:", err)
+	}
 	_, err = l.Introduces(genesis, sign(l, kit), at)
 	refused("a list from a founder who was removed", err)
+	_, err = l.Introduces(genesis, sign(l, kit), Server{at.Addr, list[1].Key})
+	if e := new(Elsewhere); !errors.As(err, &e) || !e.Old {
+		t.Error("a list from a founder who was removed, with another address:", err)
+	}
 	if _, err := l.Introduces(genesis, sign(l, admin), at); err != nil {
 		t.Error("the owner who is left:", err)
 	}

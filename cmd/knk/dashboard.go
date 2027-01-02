@@ -518,20 +518,32 @@ func rejectProposal(ctx context.Context, s *session, body []byte) (any, error) {
 
 // webUnsent is a change that this computer signed and no server confirmed.
 type webUnsent struct {
+	ID   string    `json:"id"`
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`
 	// Lost says that another change took its place, so it can never be made.
 	Lost bool `json:"lost"`
 }
 
+// webRestoring is a new server that the network was to be brought back on,
+// where it is not known whether that server has it.
+type webRestoring struct {
+	ID   string `json:"id"`
+	Addr string `json:"addr"`
+	// Lost says that the network went on without it.
+	Lost bool `json:"lost"`
+}
+
 func retryChange(ctx context.Context, s *session, body []byte) (any, error) {
 	in, err := read[struct {
-		GiveUp bool `json:"give_up"`
+		// ID is what the page showed, so that nothing else is given up.
+		ID     trust.Hash `json:"id"`
+		GiveUp bool       `json:"give_up"`
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	said, err := s.retry(ctx, in.GiveUp)
+	said, err := s.retry(ctx, in.GiveUp, in.ID)
 	return struct {
 		Said string `json:"said"`
 	}{said}, err
@@ -674,6 +686,7 @@ type webState struct {
 	Checks    []webCheck        `json:"checks"`
 	Kit       webKit            `json:"kit"`
 	Unsent    *webUnsent        `json:"unsent,omitempty"`
+	Restoring *webRestoring     `json:"restoring,omitempty"`
 	Templates []policy.Template `json:"templates"`
 	Access    []webAccess       `json:"access"` // null if there are too many devices
 }
@@ -841,12 +854,21 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	if a, ok := s.log.Admin(s.Recovery); ok {
 		out.Kit.Admin = a.Name
 	}
-	// One that was made after all is settled, and the next change clears it.
-	if e, fate, ok, err := s.unsent(); err != nil {
+	// What was made after all is settled, and the next change clears it. While
+	// bringing the network back is open, it comes first, and may hold the change.
+	c, back, ok, err := s.restoring(s.log)
+	if err != nil {
+		return nil, err
+	} else if ok && back != trust.Made {
+		out.Restoring = &webRestoring{c.id().String(), c.Server.Addr, back == trust.Lost}
+	}
+	if ok && back == trust.Open {
+		// The change cannot be settled before it.
+	} else if e, fate, ok, err := s.unsent(); err != nil {
 		return nil, err
 	} else if ok && fate != trust.Made {
 		_, at, _ := trust.EntrySigner(e)
-		out.Unsent = &webUnsent{s.log.InWords(e), at, fate == trust.Lost}
+		out.Unsent = &webUnsent{trust.EntryHash(e).String(), s.log.InWords(e), at, fate == trust.Lost}
 	}
 	out.Entries, out.Head = s.log.Len(), s.log.Head().String()
 	if len(out.Devices) <= gridMax {
