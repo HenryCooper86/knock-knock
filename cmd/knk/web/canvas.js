@@ -478,7 +478,7 @@ export function makeCanvas(k) {
   // talks to it, and it opens nothing.
   function drawCloud(b) {
     const s = st(), n = s.servers?.length ?? 0, sel = picked === b.t.key, cx = b.x + 84, cy = b.y + 50, down = (s.servers ?? []).filter((x) => !x.working).length;
-    const text = building() || !n ? "not set up yet" : down ? `${down} not answering` : "holds no key";
+    const text = building() || !n ? "not set up yet" : down ? k.unheard(down) : "holds no key";
     return svg("g", { class: ["thing", "server", building() || !n ? "planned" : "real", down && "bad", sel && "sel"].filter(Boolean).join(" "), "data-key": b.t.key, tabindex: 0, role: "button", "aria-pressed": String(sel), "aria-label": `${n > 1 ? n + " servers" : "The server"}, ${text}. It passes signed changes on and opens nothing.` },
       svg("path", { class: "puff", transform: `translate(${N(b.x)} ${N(b.y - 12)})`, d: CLOUD }),
       square("plate", cx - 15, cy - 24, 30), glyph("servers", cx - 8.4, cy - 17.4, 16.8), !building() && n > 0 && square("lamp", cx + 9, cy - 27, 7),

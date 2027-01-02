@@ -135,6 +135,8 @@ type dash struct {
 	mu       sync.Mutex     // also held to read or write the plan
 	verifier *oidc.Verifier // keeps the provider's keys
 	trying   connecting     // connecting this computer
+	asking   decision       // what a person was shown last, and has not answered
+	away     time.Time      // since when no server answers
 }
 
 // sleepFor waits, and reports whether ctx is still going.
@@ -175,6 +177,7 @@ func (d *dash) handler() http.Handler {
 		"policy-check": checkPolicy, "policy-apply": applyPolicy,
 		"admin-set": setAdmin, "admin-remove": removeAdmin, "two-person": setTwoPerson, "kit-make": makeKit,
 		"proposal-check": checkProposal, "proposal-sign": signProposal, "proposal-reject": rejectProposal, "change-retry": retryChange,
+		"restore-check": d.restoreCheck, "restore": d.restoreHere, "follow-check": d.followCheck, "follow": d.followHere, "here-moved": d.movedHere,
 		"groups-check": checkGroupChange, "plan": d.planGet, "plan-save": d.planSave, "plan-try": planTry,
 	} {
 		mux.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) { d.serve(w, r, path, a) })
@@ -221,14 +224,22 @@ func (d *dash) serve(w http.ResponseWriter, r *http.Request, path string, a acti
 	}
 	d.asked.Store(time.Now().UnixNano())
 	var body json.RawMessage
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&body); err != nil {
-		reply(http.StatusBadRequest, map[string]string{"error": "malformed request"})
+	most := int64(512 << 10)
+	if path == "restore-check" || path == "network-recover" {
+		most = 64 << 20 // a whole history may be in it
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, most)).Decode(&body); err != nil {
+		said := "malformed request"
+		if errors.As(err, new(*http.MaxBytesError)) {
+			said = "that is too large. A file with a network's history is much smaller"
+		}
+		reply(http.StatusBadRequest, map[string]string{"error": said})
 		return
 	}
 	var s *session
 	var err error
 	if !slices.Contains(withoutKey, path) {
-		s, err = open(r.Context())
+		s, err = d.session(r.Context(), path)
 	}
 	// The key is locked, and whoever sits here has not opened it. Three
 	// wrong tries count as that too, or the window would come back at once.
@@ -273,7 +284,7 @@ func (d *dash) serve(w http.ResponseWriter, r *http.Request, path string, a acti
 			return
 		}
 	}
-	reply(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	reply(http.StatusUnprocessableEntity, map[string]string{"error": inPage(err)})
 }
 
 func read[T any](body []byte) (v T, err error) {
@@ -530,8 +541,9 @@ type webUnsent struct {
 type webRestoring struct {
 	ID   string `json:"id"`
 	Addr string `json:"addr"`
-	// Lost says that the network went on without it.
-	Lost bool `json:"lost"`
+	// Lost says that the network went on without it, and Says what that means.
+	Lost bool   `json:"lost"`
+	Says string `json:"says,omitempty"`
 }
 
 func retryChange(ctx context.Context, s *session, body []byte) (any, error) {
@@ -542,6 +554,9 @@ func retryChange(ctx context.Context, s *session, body []byte) (any, error) {
 	}](body)
 	if err != nil {
 		return nil, err
+	}
+	if s.away != nil && !in.GiveUp {
+		return nil, s.away
 	}
 	said, err := s.retry(ctx, in.GiveUp, in.ID)
 	return struct {
@@ -659,6 +674,9 @@ type webState struct {
 	Stops    bool   `json:"stops"`
 	Shortcut string `json:"shortcut,omitempty"`
 	KeyFile  string `json:"key_file"` // where this computer's admin key is
+	// Away is set while no server answers. Everything else is then what this
+	// computer knew last, and who is online is not known.
+	Away *webAway `json:"away,omitempty"`
 
 	Network   string            `json:"network"`
 	ID        string            `json:"id"`      // of the network: the hash of its first entry
@@ -749,7 +767,15 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 		by, _ := s.log.Admin(p.By)
 		out.Proposals = append(out.Proposals, webProposal{proposalID(p.ID), by.Name, p.At, p.At.Add(7 * 24 * time.Hour), p.Kind(), s.log.Describe(p), p.By == mine, s.log.MayApprove(mine, p) == nil})
 	}
-	if list, err := s.serverStates(ctx); err != nil {
+	if out.Away = d.notice(s); out.Away != nil {
+		for _, x := range s.servers() {
+			w := webServer{Addr: x.Addr, State: "no answer"}
+			if slices.Contains(out.Away.Waiting, x.Addr) {
+				w.State = "not ready"
+			}
+			out.Servers = append(out.Servers, w)
+		}
+	} else if list, err := s.serverStates(ctx); err != nil {
 		return nil, err
 	} else if most := newestOf(list); len(s.log.Servers()) == 0 {
 		one := webServer{s.Server, "active", true, silent, false, true}
@@ -775,9 +801,16 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			out.Servers = append(out.Servers, webServer{x.Addr, serverState(x), x.Online, knockOf(list, x), olderThan(x, most), isSilent(list, x)})
 		}
 	}
-	seen, err := s.hear(ctx)
-	if err != nil {
-		return nil, err
+	var seen map[trust.Key]trust.Announcement
+	var reqs []api.JoinBody
+	if s.away == nil {
+		var err error
+		if seen, err = s.hear(ctx); err != nil {
+			return nil, err
+		}
+		if reqs, err = s.client.Pending(ctx); err != nil {
+			return nil, err
+		}
 	}
 	// A device with more entries has a change that came after this log was
 	// fetched, or one that the server is hiding from this computer.
@@ -804,7 +837,9 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			w.System, w.Release, w.Knock = a.Report.System, a.Report.Release, a.Report.Knock
 		}
 		w.Relay = s.log.IsRelay(x.Identity)
-		w.Unmet = policy.Unmet(s.log.Policy(), x, seen[x.Identity].Report)
+		if s.away == nil {
+			w.Unmet = policy.Unmet(s.log.Policy(), x, seen[x.Identity].Report)
+		}
 		out.Devices = append(out.Devices, w)
 	}
 	for _, r := range s.log.Routes() {
@@ -825,10 +860,6 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 			}
 			out.Invites = append(out.Invites, w)
 		}
-	}
-	reqs, err := s.client.Pending(ctx)
-	if err != nil {
-		return nil, err
 	}
 	soon, stop := context.WithTimeout(ctx, 3*time.Second)
 	defer stop()
@@ -860,7 +891,10 @@ func (d *dash) state(ctx context.Context, s *session, _ []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	} else if ok && back != trust.Made {
-		out.Restoring = &webRestoring{c.id().String(), c.Server.Addr, back == trust.Lost}
+		out.Restoring = &webRestoring{ID: c.id().String(), Addr: c.Server.Addr, Lost: back == trust.Lost}
+		if back == trust.Lost {
+			out.Restoring.Says = c.left()
+		}
 	}
 	if ok && back == trust.Open {
 		// The change cannot be settled before it.
@@ -978,11 +1012,13 @@ func explainAccess(_ context.Context, s *session, body []byte) (any, error) {
 		rules = append(rules, rule{r.Number, policy.FormatRule(r.Rule, s.log.Devices())})
 	}
 	// A rule can allow it and the device still be refused, for what it runs.
-	unmet := policy.Unmet(s.log.Policy(), from, s.said[from.Identity])
-	if unmet == nil {
-		unmet = []string{}
+	unmet := append([]string{}, policy.Unmet(s.log.Policy(), from, s.said[from.Identity])...)
+	out := map[string]any{"allow": s.viewOf(s.log).Open(from, to).String(), "rules": rules}
+	if s.away != nil { // nobody can say what it runs now
+		out["unsure"], unmet = !policy.Fit(s.log.Policy(), from, trust.Report{}), []string{}
 	}
-	return map[string]any{"allow": s.viewOf(s.log).Open(from, to).String(), "allowed": allowed && len(unmet) == 0, "rules": rules, "unmet": unmet}, nil
+	out["unmet"], out["allowed"] = unmet, allowed && len(unmet) == 0
+	return out, nil
 }
 
 func approveCode(ctx context.Context, s *session, body []byte) (any, error) {

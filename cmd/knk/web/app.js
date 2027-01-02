@@ -39,7 +39,7 @@ async function api(path, body = {}) {
   const v = await r.json();
   // The admin key needs its passphrase, and nobody has given it.
   if (r.status === 423) throw Object.assign(new Error(v.error), { locked: true });
-  if (!r.ok) throw new Error(v.error);
+  if (!r.ok) throw Object.assign(new Error(v.error), { answered: true });
   // Signed and sent, but only as a proposal: nothing has changed yet.
   if (r.status === 202) throw Object.assign(new Error(v.proposed), { proposed: true });
   return v;
@@ -56,11 +56,22 @@ function say(text, bad = false) {
 }
 
 let state, events = { head: "", list: [] }, asked = 0, busy = 0, stale = false;
-function live(ok) {
-  $("live").className = "live " + (ok ? "ok" : "bad");
-  $("live").textContent = ok ? "Live" : "Not connected";
-  $("live").title = ok ? `Checked ${new Date().toLocaleTimeString()}. This page updates by itself every few seconds.` : "The page cannot reach the dashboard program.";
+function live(ok, answered = false) {
+  const away = ok && state?.away;
+  $("live").className = "live " + (ok && !away ? "ok" : "bad");
+  $("live").textContent = away ? (few() ? "Too few servers" : "No server") : ok ? "Live" : "Not connected";
+  $("live").title = away ? `${lack(" of the network")}. This page shows what this computer knew last, and keeps trying.` : ok ? `Checked ${new Date().toLocaleTimeString()}. This page updates by itself every few seconds.` : answered ? "What is wrong is in the message below." : "The page cannot reach the dashboard program.";
 }
+// few says that servers answer while no change can be made: more than half of
+// them have to run. Whatever is the matter, lack says it in a few words.
+const few = () => state.away?.waiting?.length > 0 && state.servers.length > 1;
+const lack = (of = "") => (few() ? `Too few servers${of} answer` : state.away.waiting ? `The server${of} is not ready` : `No server${of} answers`);
+// unheard counts the servers that do not answer, or that do if they are too few.
+const unheard = (down) => (few() ? `${state.away.waiting.length} of ${state.servers.length} answer${state.away.waiting.length === 1 ? "s" : ""}` : state.away?.waiting ? "not ready" : `${down} not answering`);
+// unsaid stands for what a device has not told. Without a server nobody knows.
+const unsaid = () => h("span", { className: "quiet" }, state.away ? "not known" : "not said");
+const asks = () => state.away && /^\s*require\b/m.test(state.policy);
+const unasked = () => asks() && h("p", { className: "quiet" }, "What devices run is not known now, so the requirements in the rules are left out here.");
 async function refresh(force = false) {
   const n = ++asked;
   busy++;
@@ -85,7 +96,16 @@ async function refresh(force = false) {
     if (n !== asked) return;
     if (e.locked) return locked(e.message);
     stale = true;
-    live(false);
+    // A server answers and says no, or something else than before. What was on
+    // the page for want of a server is not shown in place of that.
+    if (state?.away && e.answered) {
+      state = undefined;
+      shown.view = "";
+      $("dialog").close();
+      $("warning").textContent = $("summary").textContent = "";
+    }
+    live(false, e.answered);
+    if (!state && !lockedNow) $("view").replaceChildren();
     return say(e.message, true);
   } finally {
     busy--;
@@ -374,12 +394,14 @@ const groupNames = () => [...new Set(state.devices.flatMap((d) => d.groups ?? []
 function why(v) {
   return v.rules.length ? h("ol", { className: "because" }, v.rules.map((r) => h("li", {}, h("span", { className: "quiet" }, `Rule ${r.number}`), h("code", {}, r.text)))) : null;
 }
+const doubtful = (from) => h("p", { className: "banner note" }, `The rules also ask something of what ${from} runs, and that is not known now. If it does not meet it, it opens nothing.`);
 async function explain(from, to) {
   try {
     const v = await api("explain", { from, to });
     const lacks = v.unmet?.length > 0;
     ask(`${from} to ${to}`, h("p", { className: v.allow ? "verdict yes" : "verdict no" }, v.allow ? `${from} can open ${v.allow === "any" ? "everything" : v.allow} on ${to}.` : `${from} cannot open anything on ${to}.`),
       lacks && [h("p", {}, `${from} does not meet a requirement, so it opens nothing anywhere until it does. It must run:`), h("ul", {}, v.unmet.map((u) => h("li", {}, u))), h("p", { className: "quiet" }, "That is what the device last said about itself.")],
+      v.unsure && doubtful(from),
       v.rules.length ? h("p", {}, lacks ? "Once it does, these apply:" : "Because of:") : null, why(v),
       actions(h("button", { onclick: () => { $("dialog").close(); location.hash = "rules"; } }, "Edit rules"), cancel("Close")));
   } catch (e) {
@@ -392,6 +414,7 @@ function status(d) {
   if (d.expired) return { look: "gone", text: "Expired", seen: d.expires };
   if (d.forked) return { look: "bad", text: "Has a different history" };
   if (d.ahead) return { look: "bad", text: "Has changes this page has not received" };
+  if (state.away) return { look: "off", text: "Not known now" };
   if (d.online) return d.behind ? { look: "wait", text: "Online, waiting for the latest change" } : { look: "on", text: "Online" };
   return { look: "off", text: d.seen ? "Offline" : "Not seen yet", seen: d.seen };
 }
@@ -423,7 +446,7 @@ function deviceCard(d, world = state) {
 // The page may set no styles, so the gaps are elements whose size is an
 // attribute, and the lines are drawn once the cards have been measured.
 const zoneTitle = (label) => { const s = label.replace(/^@/, ""); return s[0].toUpperCase() + s.slice(1); };
-const briefly = (d) => ({ on: "Online", wait: "Syncing", bad: "Check", gone: "Expired" })[status(d).look] ?? (d.seen ? "Offline" : "Not seen");
+const briefly = (d) => ({ on: "Online", wait: "Syncing", bad: "Check", gone: "Expired" })[status(d).look] ?? (state.away ? "Not known" : d.seen ? "Offline" : "Not seen");
 const lettering = document.createElement("canvas").getContext("2d");
 // A corner of a line is rounded, as far as the line is long enough for it.
 const bent = (points) => {
@@ -535,7 +558,7 @@ function map(world = state, then = null) {
       h("span", { className: "tag" }, icon(z.label[0] === "@" ? "groups" : z.label === "guests" ? "guest" : "devices"), z.label),
       h("h3", {}, zoneTitle(z.label)),
       h("p", { className: "sub" }, plural(there.length, "device"), nets.length > 0 && `, ${plural(nets.length, "network")}`),
-      h("p", { className: "label" }, h("span", {}, "Devices"), !then && h("span", {}, online === there.length ? "all online" : `${online} of ${there.length} online`)),
+      h("p", { className: "label" }, h("span", {}, "Devices"), !then && !state.away && h("span", {}, online === there.length ? "all online" : `${online} of ${there.length} online`)),
       h("ul", { className: "devs" }, shown.map(row), more > 0 && h("li", { className: "dev more" }, then ? h("div", { className: "it" }, `and ${more} more`) : h("a", { className: "it", href: "#devices" }, `and ${more} more`))),
       z.nets.length > 0 && [h("p", { className: "label" + (nets.length ? "" : " absent") }, h("span", {}, "Networks behind them")), h("div", { className: "nets" }, z.nets.map(net))],
       own.length > 0 && (then ? h("p", { className: "within" }, icon("door"), `${plural(own.length, "connection")} inside`)
@@ -546,7 +569,7 @@ function map(world = state, then = null) {
   const down = state.servers.filter((s) => !s.working).length, servers = then || state.servers.length === 1 ? "the server" : `${state.servers.length} servers`;
   const about = [h("span", { className: "lamp" }), icon("servers"), h("span", {}, servers), h("small", {}, "passes signed changes on, holds no key")];
   const top = h("div", { className: "maptop" }, then ? h("span", { className: "srv" }, about)
-    : h("button", { type: "button", className: "srv" + (down ? " bad" : ""), "aria-label": `${plural(state.servers.length, "server")}, ${down ? down + " not answering" : "answering"}. A server passes signed changes on and holds no key. Show the servers.`, onclick: () => { location.hash = "servers"; } }, about));
+    : h("button", { type: "button", className: "srv" + (down ? " bad" : ""), "aria-label": `${plural(state.servers.length, "server")}, ${down ? unheard(down) : "answering"}. A server passes signed changes on and holds no key. Show the servers.`, onclick: () => { location.hash = "servers"; } }, about));
 
   const wires = svg("svg", { class: "wires" });
   const GAP = 14, MIN = 178, LANE = 34, PILL = 26, PAD = 18;
@@ -693,15 +716,18 @@ function map(world = state, then = null) {
 function attention() {
   const list = [], put = (look, text, label, go) => list.push(h("li", { className: look }, h("span", {}, text), label && (typeof go === "string" ? h("a", { href: go, className: "go" }, label) : h("button", { className: "link go", onclick: go }, label))));
   const names = (key) => state.devices.filter((d) => d[key]).map((d) => d.name).join(", ");
+  // Without a server nobody knows more than what was signed.
+  if (state.away) put("bad", state.away.other ? "Another server is where this network's server was." : `${lack(" of this network")}, so nothing can be changed.`, "See what to do", "#servers");
   if (names("forked")) put("bad", `The server gave a different history to ${names("forked")}.`, "See devices", "#devices");
   if (names("ahead")) put("bad", `${names("ahead")} has changes this page has not received.`, "See devices", "#devices");
-  for (const s of state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
+  for (const s of state.away ? [] : state.servers.filter((s) => !s.working)) put("bad", `Server ${s.addr} cannot be reached by the active server.`, "See servers", "#servers");
   for (const c of state.checks.filter((c) => !c.ok)) put("bad", `A check in the rules no longer holds: ${c.why}.`, "See rules", "#rules");
   for (const d of unfit()) put("warn", `${d.name} opens nothing, because it does not meet a requirement. It must run ${d.unmet.join("; ")}.`, "See devices", "#devices");
   if (state.unsent?.lost) put("note", `A change was not made, because another came first: ${state.unsent.text}. Make it again if you still want it.`, "Clear this", (e) => run(e.currentTarget, "change-retry", { id: state.unsent.id }, (v) => v.said));
   else if (state.unsent) put("warn", `A change is signed and not confirmed: ${state.unsent.text}. No other change can be made here until it is settled.`, "Settle it", unsentDialog);
-  if (state.restoring?.lost) put("warn", `Bringing the network back on ${state.restoring.addr} began on this computer, and the network went on without it. If that server has the network too, there are two of it, so switch it off.`, "It is off", (e) => run(e.currentTarget, "change-retry", { id: state.restoring.id, give_up: true }, (v) => v.said));
+  if (state.restoring?.lost) put("warn", state.restoring.says, "It is off", (e) => run(e.currentTarget, "change-retry", { id: state.restoring.id, give_up: true }, (v) => v.said));
   else if (state.restoring) put("warn", `Bringing the network back on ${state.restoring.addr} is not finished. Nothing else can be changed here until it is settled.`, "Settle it", restoringDialog);
+  if (state.away) return list;
   if (state.kit.file) put("warn", "The recovery kit is still on this computer, where it protects nothing.", "What to do", "#admins");
   else if (!state.kit.admin && state.me.role === "owner") put("note", "No recovery kit was made on this computer. If its key is lost, the network may be too.", "Make one", "#admins");
   const mine = state.proposals.filter((p) => p.can_sign);
@@ -725,9 +751,8 @@ function restoringDialog() {
   const giveUp = () => sure("Stay with the server you have?", "Give up the new one", "remove", (b) => run(b, "change-retry", { id, give_up: true }, (v) => v.said),
     h("p", {}, `Switch off the server at ${addr} first. If it has the network already, there would be two of it.`));
   ask("The network may be on a new server", h("p", {}, "This computer signed that ", h("strong", {}, addr), " is the network's server now, and does not know whether that server has it."),
-    h("p", {}, "To finish, run this in a terminal and paste the same claim link again:"), h("pre", {}, "knk server restore -"),
-    h("p", {}, "If that server is lost as well, paste the claim link of another new one. Give it up only if the network has a server that works."),
-    problem(), actions(h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
+    h("p", {}, "To finish, paste the same claim link again. If that server is lost as well, paste the one of another new server. Give it up only if the network has a server that works."),
+    setup.windowNote("the claim link"), problem(), actions(h("button", { className: "main", onclick: (e) => setup.restoreCheck(e.target) }, "Finish it"), h("button", { className: "remove", onclick: giveUp }, "Give it up"), cancel("Not now")));
 }
 
 function unsentDialog() {
@@ -746,7 +771,7 @@ function timeline(list) {
 // The first steps, for someone who has never seen this before.
 function start() {
   const key = "started:" + state.id;
-  if (localStorage.getItem(key)) return null;
+  if (state.away || localStorage.getItem(key)) return null;
   const list = [
     ["Create the network", true, "Done. This computer holds the key that signs every change."],
     ["Add your first device", state.devices.length >= 1, "A laptop, a phone or a server that should be on the network.", "Add a device", addDevice],
@@ -772,15 +797,15 @@ function overviewView() {
   return [head(state.network, `Your private network. Devices on it reach each other from anywhere, and only where a rule allows it.`),
     start(),
     h("div", { className: "strip" },
-      stat("devices", online ? "ok" : "", `${online}/${state.devices.length}`, state.devices.length === 1 ? "device online" : "devices online", offline ? `${offline} offline` : state.devices.length ? "All of them" : "None added yet", "#devices"),
+      state.away ? stat("devices", "", state.devices.length, state.devices.length === 1 ? "device" : "devices", "Who is online is not known now", "#devices") : stat("devices", online ? "ok" : "", `${online}/${state.devices.length}`, state.devices.length === 1 ? "device online" : "devices online", offline ? `${offline} offline` : state.devices.length ? "All of them" : "None added yet", "#devices"),
       stat("access", "", state.access ? state.access.length : "–", state.access?.length === 1 ? "connection" : "connections", `Allowed by ${plural(state.rules, "rule")}`, "#access"),
-      stat("bell", state.waiting.length ? "wait" : "", state.waiting.length, "pending approval", state.waiting.length ? "Waiting for you" : "None waiting", "#devices"),
-      stat("servers", down ? "bad" : "ok", down ? `${down} down` : "OK", "servers", `${state.servers.length - down} of ${state.servers.length} answering`, "#servers"),
+      state.away ? stat("bell", "", "–", "pending approval", "Who waits is not known now", "#devices") : stat("bell", state.waiting.length ? "wait" : "", state.waiting.length, "pending approval", state.waiting.length ? "Waiting for you" : "None waiting", "#devices"),
+      state.away ? stat("servers", "bad", few() ? `${state.away.waiting.length}/${state.servers.length}` : "None", few() ? "servers answering" : state.away.waiting ? "ready" : "answering", few() ? "More than half have to run" : lack(), "#servers") : stat("servers", down ? "bad" : "ok", down ? `${down} down` : "OK", "servers", `${state.servers.length - down} of ${state.servers.length} answering`, "#servers"),
       stat("activity", "", state.entries, state.entries === 1 ? "signed change" : "signed changes", "Every change, signed and kept", "#activity")),
     cols(
       panel("Access", h("a", { href: "#access", className: "small button" }, "Open the map"),
         !state.devices.length ? empty("devices", "No devices yet", "Add one and it appears here.", add("Add a device", addDevice))
-          : state.access ? map() : h("p", { className: "quiet" }, "This network is too large to draw. Look up one device under Access.")),
+          : state.access ? [map(), unasked()] : h("p", { className: "quiet" }, "This network is too large to draw. Look up one device under Access.")),
       [card(todo.length ? "Needs attention" : "Nothing needs attention",
         todo.length ? h("ul", { className: "todo" }, todo) : h("p", { className: "quiet" }, "Every server answers, every device has the same history, and no device is waiting for approval.")),
       panel("Latest changes", h("a", { href: "#activity", className: "small button" }, "All activity"), timeline(events.list.slice(0, 6)))])];
@@ -861,6 +886,7 @@ function accessView() {
         const r = await api("explain", { from: v.from, to: v.to, service });
         const what = service ? whatText(service).toLowerCase() : "anything";
         tested.replaceChildren(h("p", { className: r.allowed ? "verdict yes" : "verdict no" }, r.allowed ? `Yes. ${v.from} can open ${what} on ${v.to}.` : `No. ${v.from} cannot open ${what} on ${v.to}.`),
+          r.allowed && r.unsure ? doubtful(v.from) : "",
           ...(r.allowed ? [h("p", {}, "Because of:"), why(r)] : [h("p", {}, r.allow ? `It can open ${r.allow} there.` : "No rule connects them in this direction."), h("button", { onclick: () => writeRule({ from: v.from, to: v.to }) }, "Write a rule that allows it")]));
       } catch (e) { tested.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message)); } finally { b.disabled = false; }
     };
@@ -876,16 +902,16 @@ function accessView() {
       picked = v.device;
       try {
         const list = await api("access", { device: picked });
-        if (picked === v.device) accessList.replaceChildren(list.length ? table(["From", "To", "Can open", ""], list.map((a) => [a.from, a.to, a.allow, h("button", { className: "small", onclick: () => explain(a.from, a.to) }, "Why?")])) : h("p", {}, "Nothing is open to or from this device."));
+        if (picked === v.device) accessList.replaceChildren(list.length ? table(["From", "To", "Can open", ""], list.map((a) => [a.from, a.to, a.allow, h("button", { className: "small", onclick: () => explain(a.from, a.to) }, "Why?")])) : h("p", {}, "Nothing is open to or from this device."), unasked() || "");
       } catch (e) { accessList.replaceChildren(h("p", { className: "alarm", role: "alert" }, e.message)); }
     };
     if (picked) show({ device: picked });
     return [intro, tabs, none, card(null, form("access", show, h("div", { className: "row" }, choose("Device", "device", deviceOptions(), picked), h("button", { className: "main" }, "Show access"))), accessList)];
   }
-  if (accessMode === "map") return [intro, tabs, none, cols(card(null, map()), about)];
+  if (accessMode === "map") return [intro, tabs, none, cols(card(null, map(), unasked()), about)];
   const to = [...state.devices.map((d) => ({ name: d.name })), ...state.routes.map((r) => ({ name: r.name, via: r.via, through: routers(r) }))];
   const open = new Map(state.access.map((a) => [a.from + "/" + a.to, a.allow]));
-  return [intro, tabs, none, card(null, lede("Each row is a device, and each column is somewhere it might want to go. A filled cell is an allowed connection."), h("div", { className: "scroll" }, h("table", { className: "doors" },
+  return [intro, tabs, none, card(null, lede("Each row is a device, and each column is somewhere it might want to go. A filled cell is an allowed connection."), unasked(), h("div", { className: "scroll" }, h("table", { className: "doors" },
     h("thead", {}, h("tr", {}, h("td", { className: "self" }), to.map((t) => h("th", { scope: "col", className: t.via ? "net" : "" }, t.name)))),
     h("tbody", {}, state.devices.map((d) => h("tr", {}, h("th", { scope: "row" }, d.name), to.map((t) => {
       const allow = open.get(d.name + "/" + t.name);
@@ -915,12 +941,12 @@ const SORTS = {
 function drawDevices() {
   const q = query.trim().toLowerCase();
   const by = (key, text) => h("button", { type: "button", className: "sort", "aria-pressed": String(sortBy === key), title: `Sort by ${text.toLowerCase()}`, onclick: () => { sortUp = sortBy === key ? !sortUp : true; sortBy = key; drawDevices(); } }, text, sortBy === key && h("span", { "aria-hidden": "true" }, sortUp ? " ↑" : " ↓"));
-  const list = state.devices.filter((d) => (only === "all" || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))))
+  const list = state.devices.filter((d) => (only === "all" || state.away || (only === "online") === d.online) && (!q || [d.name, d.ip, d.owner ?? "", d.guest ? "guest" : "", ...(d.groups ?? []).map((g) => "@" + g)].some((t) => t.toLowerCase().includes(q))))
     .sort((a, b) => (SORTS[sortBy](a, b) || a.name.localeCompare(b.name)) * (sortUp ? 1 : -1));
   deviceList.replaceChildren(list.length ? table([by("name", "Device"), by("ip", "Address"), "Groups", by("system", "System"), by("knock", "knock"), by("state", "State"), by("expires", "Expires"), ""], list.map((d) => [
     h("button", { className: "name", "data-name": d.name, onclick: () => deviceDrawer(d.name), "aria-label": `${d.name}, show details` }, h("span", { className: "avatar " + status(d).look }, icon(d.guest ? "guest" : pictureOf(d))), h("span", {}, h("strong", {}, d.name), h("small", {}, d.guest ? "may open " + d.guest : d.owner ?? "no owner"))),
     h("span", { className: "num" }, d.ip), d.guest ? h("span", { className: "chip guest" }, "guest") : h("span", { className: "stack" }, chips(d.groups), d.relay && h("a", { className: "chip role", href: "#networks", title: "Devices that cannot reach each other directly may send through it" }, "relay")),
-    runs(d) || h("span", { className: "quiet" }, "not said"), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
+    runs(d) || unsaid(), d.knock ? h("span", { className: "num" }, d.knock) : unsaid(),
     h("span", { className: "stack" }, dot(d), d.unmet?.length > 0 && h("small", { className: "warnText" }, "Opens nothing: a requirement is not met")), d.expires ? until(d.expires) : h("span", { className: "quiet" }, "never"), [
       d.expired && h("button", { className: "small", onclick: () => expiryDialog(d) }, "Renew"), h("button", { className: "small", onclick: () => deviceDrawer(d.name) }, "Details"), h("button", { className: "small remove", "aria-label": `Remove ${d.name}`, title: "Remove", onclick: () => removeDialog(d) }, icon("trash"))]]), "rows")
     : h("p", { className: "quiet pad" }, `No device matches. There are ${state.devices.length} in all.`));
@@ -936,7 +962,7 @@ function devicesView() {
   return [head(["Devices", h("span", { className: "n" }, String(state.devices.length))], "The laptops, phones and servers on your network.", add("Add a device", addDevice)),
     h("section", { className: "card flush" }, h("div", { className: "tools" },
       h("input", { type: "search", value: query, placeholder: "Search by name, address, owner or @group", "aria-label": "Filter devices", oninput: (e) => { query = e.target.value; drawDevices(); } }),
-      h("div", { className: "pick", role: "group", "aria-label": "Show" }, pick("all", `All ${state.devices.length}`), pick("online", `Online ${online}`), pick("offline", `Offline ${state.devices.length - online}`))),
+      h("div", { className: "pick", role: "group", "aria-label": "Show" }, pick("all", `All ${state.devices.length}`), !state.away && [pick("online", `Online ${online}`), pick("offline", `Offline ${state.devices.length - online}`)])),
     deviceList), about];
 }
 
@@ -950,6 +976,7 @@ async function deviceDrawer(name) {
   const doors = (rows, other) => rows.length ? h("ul", { className: "doorlist" }, rows.map((a) => h("li", {}, h("button", { className: "link", onclick: () => explain(a.from, a.to) }, a[other]), h("span", {}, a.allow === "any" ? "everything" : a.allow)))) : h("p", { className: "quiet" }, "Nothing.");
   const row = (k, v) => [h("dt", {}, k), h("dd", {}, v)];
   const past = events.list.filter((e) => e.about === name);
+  const hush = state.away ? "Not known now" : "It has not said";
   const routes = state.routes.filter((r) => routers(r).includes(name));
   const dlg = ask(d.name, h("p", {}, dot(d)),
     d.unmet?.length > 0 && h("p", { className: "banner warn" }, `It opens nothing until it meets what the rules require. It must run ${d.unmet.join("; ")}. What may be opened on it stays as it is.`),
@@ -957,11 +984,11 @@ async function deviceDrawer(name) {
     d.guest ? actions(h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Change when it leaves"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove"))
       : actions(h("button", { className: "main", onclick: () => { $("dialog").close(); writeRule({ from: d.name }); } }, "Write a rule for it"), h("button", { onclick: () => groupsDialog(d) }, "Set groups"), h("button", { onclick: () => expiryDialog(d) }, d.expired ? "Renew" : "Set expiry"),
         h("button", { onclick: () => shareDialog(d) }, icon("share"), "Share"), h("button", { className: "remove", onclick: () => removeDialog(d) }, "Remove")),
-    h("h3", {}, "Can open"), doors(out, "to"), h("h3", {}, "Can be opened by"), doors(into, "from"),
+    h("h3", {}, "Can open"), doors(out, "to"), h("h3", {}, "Can be opened by"), doors(into, "from"), unasked(),
     h("h3", {}, "Details"),
     h("dl", { className: "facts" }, row("Address", h("span", { className: "num" }, d.ip)), row("Name on the network", `${d.name}.${state.network}.internal`), row("Owner", d.owner ?? "Nobody signed in"), d.guest ? row("Guest", "May open " + d.guest) : row("Groups", chips(d.groups)), row("Added", when(d.added)), row("Expires", d.expires ? [when(d.expires), " (", until(d.expires), ")"] : "Never"),
-      row("System", runs(d) ? [runs(d), d.system === "linux" && h("small", {}, "the version of its kernel")] : "It has not said"), row("knock", d.knock ? h("span", { className: "num" }, d.knock) : "It has not said"),
-      row("Reachable at", d.endpoints.length ? h("span", { className: "num" }, d.endpoints.join(", ")) : "Not announced"),
+      row("System", runs(d) ? [runs(d), d.system === "linux" && h("small", {}, "the version of its kernel")] : hush), row("knock", d.knock ? h("span", { className: "num" }, d.knock) : hush),
+      row("Reachable at", d.endpoints.length ? h("span", { className: "num" }, d.endpoints.join(", ")) : state.away ? hush : "Not announced"),
       routes.length ? row("Leads to", routes.map((r) => `${r.name} (${r.prefix})`).join(", ")) : null,
       d.relay ? row("Relay", "Devices that cannot reach each other directly may send through it. It cannot read what it carries.") : null,
       row("WireGuard key", [h("code", { title: d.key }, short(d.key)), " ", copy(d.key)]), row("Identity key", [h("code", { title: d.id }, short(d.id)), " ", copy(d.id)])),
@@ -1138,7 +1165,7 @@ function relaySend(name, on, button, id) {
 // A guest is from outside, and the phone apps only connect.
 const relayable = () => state.devices.filter((d) => !d.relay && !d.guest && d.system !== "ios" && d.system !== "android");
 function relayDialog() {
-  const can = relayable().map((d) => [d.name, `${d.name}${d.online ? "" : " (offline)"}`]);
+  const can = relayable().map((d) => [d.name, `${d.name}${d.online || state.away ? "" : " (offline)"}`]);
   ask("Add a relay", lede("Two devices behind strict routers sometimes cannot reach each other directly. They then send through a server. A relay is a device of yours that carries for them instead: often closer, and still there when no server can be reached."),
     form("relay", (v, b) => relaySend(v.device, true, b, ""),
       choose("Which device", "device", can, null, "One that stays switched on and that others can reach: with a public address, or a forwarded UDP port. A phone cannot be one."), problem(),
@@ -1163,7 +1190,7 @@ function networksView() {
       panel("Exits", !need && add("Add an exit", exitDialog), lede("Send a device's internet traffic through another one, for example from a café through home."),
         exits.length ? table(["Name", "Reaches", "Leaves at", "Who may use it", ""], rows(exits, (r) => `Devices that use ${r.name} lose their internet connection until they are started without it.`)) : need || h("p", { className: "quiet" }, "None yet.")),
       panel("Relays", !need && relayable().length > 0 && add("Add a relay", relayDialog), lede("A device of yours that carries for two others when they cannot reach each other directly, in place of a server."),
-        relays.length ? table(["Device", "State", "knock", ""], relays.map((d) => [h("button", { className: "link", onclick: () => deviceDrawer(d.name) }, h("strong", {}, d.name)), dot(d), d.knock ? h("span", { className: "num" }, d.knock) : h("span", { className: "quiet" }, "not said"),
+        relays.length ? table(["Device", "State", "knock", ""], relays.map((d) => [h("button", { className: "link", onclick: () => deviceDrawer(d.name) }, h("strong", {}, d.name)), dot(d), d.knock ? h("span", { className: "num" }, d.knock) : unsaid(),
           h("button", { className: "small remove", onclick: (e) => relaySend(d.name, false, e.currentTarget, "") }, "Remove")])) : need || h("p", { className: "quiet" }, "None. Devices that cannot reach each other directly send through a server.")),
       panel("DNS servers", add("Set DNS servers", dnsDialog), lede("Which servers turn names into addresses, for example the names of an office."),
         state.dns.length ? table(["Names", "Servers", "Used by", ""], state.dns.map((d) => [h("strong", {}, allNames(d) ? "Every other name" : d.domain), h("span", { className: "num" }, d.servers.join(", ")), allNames(d) ? "Devices that use an exit" : "Every device",
@@ -1376,13 +1403,13 @@ function activityView() {
 function serversView() {
   const look = (s) => (!s.working ? "bad" : s.state === "active" ? "on" : s.state.startsWith("standby") ? "on" : "wait");
   return [head("Servers", "Servers pass messages between your devices. They cannot read the traffic, add a device or change a rule."),
-    cols([h("section", { className: "card flush" }, table(["Address", "State", "knock", ""], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1)),
-      [h("span", { className: s.knock ? "num" : "quiet" }, s.knock || "not said"), s.old && [" ", h("span", { className: "chip" }, "older")]], setup.serverActs(s)]))),
-      h("p", { className: "banner note" }, state.advice),
+    cols([state.away && setup.awayCard(), h("section", { className: "card flush" }, table(["Address", "State", "knock", ""], state.servers.map((s) => [h("strong", { className: "num" }, s.addr), h("span", { className: "state " + look(s) }, s.state[0].toUpperCase() + s.state.slice(1)),
+      [s.knock ? h("span", { className: "num" }, s.knock) : unsaid(), s.old && [" ", h("span", { className: "chip" }, "older")]], setup.serverActs(s)]))),
+      state.advice && h("p", { className: "banner note" }, state.advice),
       state.servers.some((s) => s.old) && card("Update a server", h("p", {}, state.servers.length > 2 ? "Another server or this computer has a newer knock. Run this on each server marked older, one after the other. It makes sure first that the others can go on meanwhile."
         : `${state.servers.length > 1 ? "Another server or this" : "This"} computer has a newer knock. Run this on ${state.servers.length > 1 ? "the server marked older" : "the server"}. Nothing can be changed for the few seconds that it restarts, and devices that are connected to each other stay connected.`), command("sudo knock-server update")),
       state.servers.some((s) => s.by_hand) && card("Update a server by hand", h("p", {}, `A server from before 0.8.0 has no command to update itself. Install the newer package on ${state.servers.filter((s) => s.by_hand).map((s) => s.addr).join(", ")} once${state.servers.length > 1 ? ", on one machine after the other" : ""}.`)),
-      setup.serverCard()],
+      !state.away && setup.serverCard()],
     help("How many do I need?", "One is enough to start. If it fails, devices that are connected stay connected, but nothing can be changed until it is back.",
       "Three, on different machines, let any one of them fail without anyone noticing."))];
 }
@@ -1473,6 +1500,8 @@ function adminsView() {
 }
 
 function warning() {
+  if (state.away) return state.away.other ? "Another server is where this network's server was, and this computer does not know it. Devices that are connected to each other stay connected. See Servers."
+    : `${lack(" of this network")}. Devices that are connected to each other stay connected, and the rules keep working. This page shows what this computer knew last. See Servers.`;
   const names = (key) => state.devices.filter((d) => d[key]).map((d) => d.name).join(", ");
   const forked = names("forked"), ahead = names("ahead");
   const hiding = "the server may be hiding a change, such as a removed device. Find out before you let anyone in.";
@@ -1595,9 +1624,9 @@ addEventListener("keydown", (e) => {
 
 // The canvas draws all of this, and what is planned, and keeps unsigned edits
 // to the rules in the plan, so that they outlive this page.
-const setup = makeSetup({ h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, add, groupNames,
+const setup = makeSetup({ h, icon, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, card, panel, cols, help, head, table, copy, short, plural, ago, when, groups, add, groupNames, forPhone,
   refresh: (force) => refresh(force), state: () => state, dialog: () => $("dialog"), section: () => section() });
-const canvas = makeCanvas({ h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups, terminal, forPhone, copy, create: (name) => setup.createDialog(name),
+const canvas = makeCanvas({ unheard, h, svg, icon, shapes, api, say, ask, sure, next, run, actions, cancel, problem, form, field, choose, steps, lede, command, changes, plural, when, SERVICES, whatText, whoText, readRules, showGroups, terminal, forPhone, copy, create: (name) => setup.createDialog(name),
   status, deviceDrawer, removeDialog, shareDialog, explain, addNetwork, state: () => state, events: () => events,
   rules: { get: () => draft ?? state.policy, raw: () => draft, set: (text) => { draft = text; shown.view = ""; } } });
 
@@ -1620,7 +1649,7 @@ function render(force = false) {
   document.body.classList.toggle("planning", !!state.planning);
   $("page").classList.toggle("board", at === "canvas");
   $("network").textContent = state.network || "A new network";
-  $("summary").textContent = state.planning ? (state.unknown ? "Waiting for an owner" : "Not built yet") : `${online} of ${plural(state.devices.length, "device")} online`;
+  $("summary").textContent = state.planning ? (state.unknown ? "Waiting for an owner" : "Not built yet") : state.away ? lack() : `${online} of ${plural(state.devices.length, "device")} online`;
   $("me").replaceChildren(h("span", { className: "avatar me" }, state.me.name.slice(0, 1).toUpperCase()), h("span", {}, h("strong", {}, state.me.name), h("small", {}, roles[state.me.role] + ", on this computer")));
   if ($("warning").textContent !== warning()) $("warning").textContent = warning();
   const counts = { devices: state.devices.length, groups: groupNames().length, invites: state.invites.length, rules: state.rules, routes: state.routes.length, servers: state.servers.length, proposals: state.proposals.length, prepared: flows.waiting() };
@@ -1668,5 +1697,7 @@ function landed() {
   wasPlanning = state?.planning;
 }
 addEventListener("hashchange", () => { render(true); $("page").scrollTo?.(0, 0); });
+// A server that does not answer takes a few seconds to give up on.
+setTimeout(() => { if (!state && !lockedNow && !stale) $("view").replaceChildren(h("p", { className: "quiet" }, "Looking for the network's servers…")); }, 1200);
 await refresh();
 setInterval(() => { if (!busy && !canvas.busy) refresh(); }, 5000);

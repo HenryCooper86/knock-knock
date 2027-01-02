@@ -42,6 +42,8 @@ type comeback struct {
 	// never confirmed, and the list of servers. The saved log itself gets them
 	// only when a server has them, so that giving up leaves nothing behind.
 	Entries []trust.Signed `json:"entries"`
+
+	now []trust.Server // the network's, by the history it was compared with
 }
 
 func (c comeback) servers() []trust.Server { return append(slices.Clone(c.Tried), c.Server) }
@@ -56,8 +58,39 @@ func (c comeback) id() trust.Hash {
 
 // lost is for when the network went on without that server.
 func (c comeback) lost() string {
-	return fmt.Sprintf("This computer began to bring the network back on the server at %s, and the network went on without it. If that server has the network too, there are two of it, so switch it off. Then run 'knk retry --give-up' to end this message.", addresses(c.servers()))
+	return c.left() + " Then run 'knk retry --give-up' to end this message."
 }
+
+// left is lost without what to do in a terminal.
+func (c comeback) left() string {
+	out := c.out()
+	names := make([]string, len(out))
+	for i, x := range out {
+		names[i] = x.Addr
+		if slices.ContainsFunc(c.now, func(y trust.Server) bool { return y.Addr == x.Addr }) {
+			names[i] += " (not the one that is there now)"
+		}
+	}
+	if len(out) == 1 {
+		return fmt.Sprintf("This computer began to bring the network back on the server at %s, and the network went on without it. If that server has the network too, there are two of it, so switch it off.", names[0])
+	}
+	return fmt.Sprintf("This computer began to bring the network back on the servers at %s, and the network went on without them. If one of them has the network too, there are two of it, so switch them off.", strings.Join(names, " and "))
+}
+
+// out are the servers that were tried and are not the network's now. Nobody is
+// to switch off the one that it went on with.
+func (c comeback) out() []trust.Server {
+	return slices.DeleteFunc(c.servers(), func(x trust.Server) bool { return withKey(c.now, x.Key) })
+}
+
+// worded is an error that the dashboard says in words of its own, because what
+// to do about it is something else there.
+type worded struct {
+	error
+	page string
+}
+
+func (w *worded) Unwrap() error { return w.error }
 
 // unrestored means that bringing the network back began and did not finish.
 type unrestored struct{ addr string }
@@ -108,6 +141,9 @@ func (s *session) restoring(l *trust.Log) (c comeback, fate trust.Fate, ok bool,
 			break
 		}
 	}
+	if c.now = l.Servers(); fate == trust.Lost && len(c.out()) == 0 {
+		fate = trust.Made // on all of them
+	}
 	return c, fate, true, nil
 }
 
@@ -136,7 +172,7 @@ func (s *session) noRestore() error {
 // newest returns the longest history that this computer can read, and where it
 // is from. Each is checked from the first entry on. If two contradict each
 // other, a person has to say which is false. With anyway that is the device's.
-func (s *session) newest(file string, anyway bool) (*trust.Log, string, error) {
+func (s *session) newest(file *saving, anyway bool) (*trust.Log, string, error) {
 	type copied struct {
 		log  *trust.Log
 		from string
@@ -145,21 +181,21 @@ func (s *session) newest(file string, anyway bool) (*trust.Log, string, error) {
 	if s.log != nil {
 		all = append(all, copied{s.log, "the copy of this admin's computer"})
 	}
-	if file != "" {
-		l, err := readHistory(file, s.Network)
+	if file != nil {
+		l, err := file.log(s.Network)
 		if err != nil {
 			return nil, "", err
 		}
-		all = append(all, copied{l, file})
+		all = append(all, copied{l, file.from})
 	}
 	apart := func(a, b *trust.Log) bool {
 		return a.Conflicts(uint64(b.Len()), b.Head()) || b.Conflicts(uint64(a.Len()), a.Head())
 	}
 	if len(all) == 2 && apart(all[0].log, all[1].log) {
-		return nil, "", fmt.Errorf("%s and %s contradict each other, so somebody has signed or shown a false history. Nothing was changed. Compare them with the copy of another device. If the one of this admin's computer is false, move %s away and run this again", all[0].from, file, filepath.Join(string(s.dir), adminLog))
+		return nil, "", fmt.Errorf("%s and %s contradict each other, so somebody has signed or shown a false history. Nothing was changed. Compare them with the copy of another device. If the one of this admin's computer is false, move %s away and run this again", all[0].from, all[1].from, filepath.Join(string(s.dir), adminLog))
 	}
 	if l, err := stateDir().LoadLog(s.Network); err == nil {
-		here := copied{l, "the device on this computer"}
+		here := copied{l, deviceHere}
 		i := slices.IndexFunc(all, func(c copied) bool { return apart(c.log, l) })
 		if i >= 0 && !anyway {
 			other := ""
@@ -192,6 +228,8 @@ type returning struct {
 	// change was signed here and never confirmed, and goes in. dropped cannot,
 	// because something else is in its place.
 	change, dropped string
+	// more is what an earlier try had and best has not, in words.
+	more []string
 }
 
 // plan finds what has to go on top of best, so that this computer signs nothing
@@ -219,8 +257,20 @@ func (s *session) plan(best *trust.Log) (r returning, err error) {
 		}
 	}
 	e, _, holds, err := s.unsent()
-	if err != nil || !holds {
+	if err != nil {
 		return r, err
+	}
+	events, err := trust.History(s.Network, r.next.Since(0))
+	if err != nil {
+		return r, err
+	}
+	for _, x := range events[best.Len():] {
+		if x.Kind != "servers" && (!holds || x.Hash != trust.EntryHash(e)) {
+			r.more = append(r.more, x.Text)
+		}
+	}
+	if !holds {
+		return r, nil
 	}
 	h := trust.EntryHash(e)
 	switch in := r.next.Contains(h); {
@@ -267,27 +317,34 @@ func (s *session) others(r returning, target trust.Server) (listed, tried []trus
 	return listed, tried
 }
 
-// rival is for servers that have the network, or may have it, and says what to
-// do about them before another one gets it.
-type rival struct {
-	at   []trust.Server
+// doubt is a reason not to bring the network back like this.
+type doubt struct {
+	at   []trust.Server // servers that have the network, or may have it
 	says string
+	// What to do about it, in a terminal and in the dashboard.
+	knk, page string
+	link      string // of a server that the network has now
+	newer     bool   // a newer copy would settle it, and with here, the device on this computer has it
+	here      bool
 }
 
-func sayings(list []rival) (out []string) {
+func (x doubt) String() string { return x.says + x.knk }
+
+func sayings(list []doubt) (out []string) {
 	for _, x := range list {
-		out = append(out, x.says)
+		out = append(out, x.String())
 	}
 	return out
 }
 
-// rivals asks each of those servers.
-func (s *session) rivals(ctx context.Context, r returning, target trust.Server) (found []rival) {
+// rivals asks each server that has the network, or may have it, and says what
+// to do about it before another one gets it.
+func (s *session) rivals(ctx context.Context, r returning, target trust.Server) (found []doubt) {
 	listed, tried := s.others(r, target)
 	all := slices.Concat(listed, tried)
 	type answer struct {
-		same bool   // it is that server
-		says string // it is another, and the network is there
+		same  bool // it is that server
+		doubt      // it is another, and the network is there
 	}
 	said := make([]answer, len(all))
 	done := make(chan struct{})
@@ -307,19 +364,22 @@ func (s *session) rivals(ctx context.Context, r returning, target trust.Server) 
 				return
 			}
 			next, err := node.Successor(ctx, s.key, r.best, trust.Server{Addr: x.Addr, Key: k})
-			follow := func(list ...trust.Server) string {
-				return fmt.Sprintf("To use it on this computer, run:\n\n    knk server follow %s", link.Link{Kind: link.Join, Servers: list, Network: s.Network})
+			follow := func(list ...trust.Server) {
+				said[i].link = link.Link{Kind: link.Join, Servers: list, Network: s.Network}.String()
+				said[i].knk = " To use it on this computer, run:\n\n    knk server follow " + said[i].link
 			}
 			away := new(trust.Elsewhere)
 			switch {
 			case err == nil:
 				by, at, _ := trust.EntrySigner(next.ServersEntry())
 				who, _ := next.Admin(by)
-				said[i].says = fmt.Sprintf("The network is back already, on a new server at %s. %s signed for it on %s. %s", x.Addr, cmp.Or(who.Name, "An owner"), day(at), follow(next.Servers()...))
+				said[i].says = fmt.Sprintf("The network is back already, on a new server at %s. %s signed for it on %s.", x.Addr, cmp.Or(who.Name, "An owner"), day(at))
+				follow(next.Servers()...)
 			case errors.As(err, &away) && away.Old:
 				said[i].says = fmt.Sprintf("Another server is at %s now, and has this network or had it: an owner signed for it under the address %s, but not on top of the newest copy here. Ask the other owners what it is. If it runs for this network, switch it off before you go on.", x.Addr, away.Addr)
 			case errors.As(err, &away):
-				said[i].says = fmt.Sprintf("Another server is at %s now, and an owner signed for it under the address %s. So the network is back already, or was there before. %s", x.Addr, away.Addr, follow(away.Server))
+				said[i].says = fmt.Sprintf("Another server is at %s now, and an owner signed for it under the address %s. So the network is back already, or was there before.", x.Addr, away.Addr)
+				follow(away.Server)
 			case errors.Is(err, trust.ErrKnown) || errors.Is(err, node.ErrOtherHistory):
 				said[i].says = fmt.Sprintf("Another server is at %s now, and has this network with another history than the newest copy here. Ask the other owners who set it up. Only one of the two can stay, so switch that one off before you go on.", x.Addr)
 			case !errors.Is(err, node.ErrNotIntroduced):
@@ -334,21 +394,29 @@ func (s *session) rivals(ctx context.Context, r returning, target trust.Server) 
 	for i, x := range all {
 		switch {
 		case said[i].says != "":
-			found = append(found, rival{all[i : i+1], said[i].says})
+			said[i].at = all[i : i+1]
+			found = append(found, said[i].doubt)
 		case said[i].same && i < len(listed):
 			up = append(up, x)
 		case said[i].same:
-			found = append(found, rival{all[i : i+1], fmt.Sprintf("%s still answers. Bringing the network back there began on this computer and did not finish, so it may have the network. To finish it there, run this with the claim link of that server. Otherwise switch it off.", x.Addr)})
+			found = append(found, doubt{at: all[i : i+1], says: fmt.Sprintf("%s still answers. Bringing the network back there began on this computer and did not finish, so it may have the network.", x.Addr),
+				knk:  " To finish it there, run this with the claim link of that server. Otherwise switch it off.",
+				page: "To finish it there, start again and paste the claim link of that server. Otherwise switch it off."})
 		}
 	}
 	switch {
 	case len(up) == 0:
 	case len(listed) == 1:
-		found = append(found, rival{up, fmt.Sprintf("%s still answers, so it is not lost. To replace it, run 'knk server add -' with the claim link of the new one, and then 'knk server remove %s'. If you do not trust it any more, switch it off first. If you cannot, have its name lead to the new server, and start knk again on each device, since one that is connected stays with the old server.", up[0].Addr, up[0].Addr)})
+		const untrusted = " If you do not trust it any more, switch it off first. If you cannot, have its name lead to the new server, and start knk again on each device, since one that is connected stays with the old server."
+		found = append(found, doubt{at: up, says: fmt.Sprintf("%s still answers, so it is not lost.", up[0].Addr),
+			knk:  fmt.Sprintf(" To replace it, run 'knk server add -' with the claim link of the new one, and then 'knk server remove %s'.", up[0].Addr) + untrusted,
+			page: "To replace it, close this, add the new server to the one you have, and then remove the old one." + untrusted})
 	case s.works(ctx, up, r.best):
-		found = append(found, rival{up, fmt.Sprintf("%s still answers, and the network works with what is left, so nothing is lost. 'knk server list' says how the servers are, and 'knk server remove' takes out one that is gone.", addresses(up))})
+		found = append(found, doubt{at: up, says: fmt.Sprintf("%s still answers, and the network works with what is left, so nothing is lost.", addresses(up)),
+			knk:  " 'knk server list' says how the servers are, and 'knk server remove' takes out one that is gone.",
+			page: "Close this, and remove the server that is gone from the list."})
 	default:
-		found = append(found, rival{up, fmt.Sprintf("%s still answers and has the network's data. If the other servers are lost for good, one that is left can go on alone, and that loses less: see 'knock-server --take-over' in the guide, under \"Survive the loss of a server\".", addresses(up))})
+		found = append(found, doubt{at: up, says: fmt.Sprintf("%s still answers and has the network's data. If the other servers are lost for good, one that is left can go on alone, and that loses less: see 'knock-server --take-over' in the guide, under \"Survive the loss of a server\".", addresses(up))})
 	}
 	return found
 }
@@ -368,10 +436,12 @@ func (s *session) works(ctx context.Context, up []trust.Server, best *trust.Log)
 const howToSave = "\n    " + sudo + "knk history save history.json            # on that device\n" +
 	"    knk server restore - --from history.json      # here, with the file\n"
 
+const deviceHere = "the device on this computer"
+
 // unlike says which devices know something else than what will be sent, as far
 // as the device on this computer has heard. known is false if there is none
 // that could say.
-func (s *session) unlike(r returning) (found []string, known bool) {
+func (s *session) unlike(r returning) (found []doubt, known bool) {
 	st, err := node.ReadStatus(statusSocket)
 	if err != nil || st.ID != s.Network {
 		return nil, false
@@ -385,87 +455,162 @@ func (s *session) unlike(r returning) (found []string, known bool) {
 			other = append(other, name)
 		}
 	}
-	look("the device on this computer", uint64(st.Entries), st.Head)
+	look(deviceHere, uint64(st.Entries), st.Head)
 	for _, p := range st.Peers {
 		look(p.Name, p.Entries, p.Head)
 	}
 	if len(more) > 0 {
-		found = append(found, fmt.Sprintf("These know changes that are not in the newest copy here, by what they said: %s. The copy has %s. Without those changes, every device that has them would have to join again. Get them first:\n%s", strings.Join(more, ", "), upTo(r.best), howToSave))
+		found = append(found, doubt{says: fmt.Sprintf("These know changes that are not in the newest copy here, by what they said: %s. The copy has %s. Without those changes, every device that has them would have to join again.", strings.Join(more, ", "), upTo(r.best)),
+			knk:  " Get them first:\n" + howToSave,
+			page: "Get them first, from one of them.", newer: true, here: more[0] == deviceHere})
 	}
 	if len(other) > 0 {
-		found = append(found, fmt.Sprintf("These know another change in the place of one in this copy, by what they said: %s. So they were shown another history than this one, and would have to join again. Compare it with the copy of another device before you go on.", strings.Join(other, ", ")))
+		found = append(found, doubt{says: fmt.Sprintf("These know another change in the place of one in this copy, by what they said: %s. So they were shown another history than this one, and would have to join again. Compare it with the copy of another device before you go on.", strings.Join(other, ", "))})
 	}
 	return found, true
 }
 
 var errMeanwhile = errors.New("something changed while this waited, so nothing was signed. Run it again")
 
-func restoreCommand(ctx context.Context, l link.Link, file string, yes, anyway bool) error {
+// intent is what bringing the network back would do, once everything that this
+// computer can find out was found out. A person decides about it, and nothing
+// else is done.
+type intent struct {
+	returning
+	target trust.Server
+	code   trust.Key
+	from   string // where the newest copy is from
+	// listed and tried are the servers that are no longer part of the network.
+	listed, tried  []trust.Server
+	rivals, unlike []doubt
+	// known says that a device on this computer could say what it knows.
+	known bool
+}
+
+func (in *intent) doubts() []doubt { return slices.Concat(in.rivals, in.unlike) }
+
+// heard says what the device on this computer knows, unless that is a doubt.
+func (in *intent) heard() string {
+	switch {
+	case !in.known:
+		return "No running device of this network on this computer could say whether that is the newest copy."
+	case len(in.unlike) == 0:
+		return "The device on this computer has heard of nothing newer. It may have been off or away as well."
+	}
+	return ""
+}
+
+// same says that the new server has the address of an old one, so that devices
+// find it by themselves.
+func (in *intent) same() bool {
+	return slices.ContainsFunc(in.listed, func(x trust.Server) bool { return x.Addr == in.target.Addr })
+}
+
+// consider finds out what it takes to bring the network back on the server of
+// this claim link, and signs nothing. If that server has the network already,
+// this computer uses it, and back is how that went.
+func (s *session) consider(ctx context.Context, l link.Link, file *saving, anyway bool) (in *intent, back *arrival, err error) {
+	target := l.Servers[0]
+	best, from, err := s.newest(file, anyway)
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.log == nil { // the first entry is what the network's ID stands for
+		if s.log, err = trust.Load(s.Network, best.Since(0)[:1]); err != nil {
+			return nil, nil, err
+		}
+	}
+	r, err := s.plan(best)
+	if err != nil {
+		return nil, nil, err
+	}
+	// It may have been sent all of it before, and the answer was lost.
+	if withKey(r.tried, target.Key) || withKey(best.Servers(), target.Key) {
+		if all := s.has(ctx, target, best); all != nil {
+			back, err := s.arrived(ctx, all, r, target)
+			return nil, back, err
+		}
+		if withKey(best.Servers(), target.Key) {
+			return nil, nil, errInUse
+		}
+	}
+	if err := s.mayRestore(best); err != nil {
+		return nil, nil, err
+	}
+	last := r.next.Since(r.next.Len() - 1)[0]
+	if _, at, _ := trust.EntrySigner(last); time.Until(at) > trust.MaxClockSkew {
+		return nil, nil, fmt.Errorf("the last change in this copy is dated %s, which is still to come: %s. A new server refuses that, so nothing was changed. If the clock of this computer is right, somebody gave that change a false date, and the copy may be false. Use the copy of another device, or wait until then", day(at), r.next.InWords(last))
+	}
+	in = &intent{returning: r, target: target, code: l.Secret, from: from, rivals: s.rivals(ctx, r, target)}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	in.unlike, in.known = s.unlike(r)
+	in.listed, in.tried = s.others(r, target)
+	return in, nil, nil
+}
+
+var errInUse = errors.New("this server is part of the network already, so there is nothing to bring back on it; see 'knk server list'")
+
+// bringBack does what a person agreed to. If they took their time, it looks
+// first whether all is still as they were told.
+func (s *session) bringBack(ctx context.Context, in *intent, asked bool) (*arrival, error) {
+	notes, err := s.restore(ctx, in.target, in.code, in.returning, func() bool {
+		if !asked {
+			return true
+		}
+		now, _ := s.unlike(in.returning)
+		return slices.Equal(sayings(now), sayings(in.unlike)) && slices.Equal(sayings(s.rivals(ctx, in.returning, in.target)), sayings(in.rivals))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &arrival{began: true, at: in.target, same: in.same(), notes: notes}, nil
+}
+
+func restoreCommand(ctx context.Context, l link.Link, from string, yes, anyway bool) error {
+	file, err := readSaving(from)
+	if err != nil {
+		return err
+	}
 	s, err := load()
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	target := l.Servers[0]
-	best, from, err := s.newest(file, anyway)
-	if err != nil {
+	in, back, err := s.consider(ctx, l, file, anyway)
+	if back != nil {
+		s.say(back)
+	}
+	if in == nil {
 		return err
 	}
-	if s.log == nil { // the first entry is what the network's ID stands for
-		if s.log, err = trust.Load(s.Network, best.Since(0)[:1]); err != nil {
-			return err
-		}
-	}
-	r, err := s.plan(best)
-	if err != nil {
-		return err
-	}
-	// It may have been sent all of it before, and the answer was lost.
-	if withKey(r.tried, target.Key) || withKey(best.Servers(), target.Key) {
-		if all := s.has(ctx, target, best); all != nil {
-			return s.arrived(ctx, all, r, target)
-		}
-		if withKey(best.Servers(), target.Key) {
-			return errors.New("this server is part of the network already, so there is nothing to bring back on it; see 'knk server list'")
-		}
-	}
-	if err := s.mayRestore(best); err != nil {
-		return err
-	}
-	last := r.next.Since(r.next.Len() - 1)[0]
-	if _, at, _ := trust.EntrySigner(last); time.Until(at) > trust.MaxClockSkew {
-		return fmt.Errorf("the last change in this copy is dated %s, which is still to come: %s. A new server refuses that, so nothing was changed. If the clock of this computer is right, somebody gave that change a false date, and the copy may be false. Use the copy of another device, or wait until then", day(at), r.next.InWords(last))
-	}
-	rivals := s.rivals(ctx, r, target)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	unlike, known := s.unlike(r)
-	if problems := strings.Join(append(sayings(rivals), unlike...), "\n\n"); problems != "" && !anyway {
+	if problems := strings.Join(sayings(in.doubts()), "\n\n"); problems != "" && !anyway {
 		return fmt.Errorf("nothing was changed.\n\n%s\n\nIf you know all that and want to go on, add --anyway", problems)
 	} else if problems != "" {
 		fmt.Printf("In spite of this:\n\n%s\n\n", problems)
 	}
 
-	fmt.Printf("This brings back %q on the server at %s, from %s:\n%s.\n", best.Name(), target.Addr, from, upTo(best))
-	if r.change != "" {
-		fmt.Printf("\nA change that you signed and no server confirmed is made with it: %s.\nIf you do not want it, stop here and run 'knk retry --give-up' first.\n", r.change)
+	fmt.Printf("This brings back %q on the server at %s, from %s:\n%s.\n", in.best.Name(), in.target.Addr, in.from, upTo(in.best))
+	if len(in.more) > 0 {
+		fmt.Printf("\nThis goes in as well, from when this computer began before: %s.\n", strings.Join(in.more, "; "))
 	}
-	if r.dropped != "" {
-		fmt.Printf("\nA change that you signed was not made, because another came first: %s.\nRepeat it afterwards if you still want it.\n", r.dropped)
+	if in.change != "" {
+		fmt.Printf("\nA change that you signed and no server confirmed is made with it: %s.\nIf you do not want it, stop here and run 'knk retry --give-up' first.\n", in.change)
 	}
-	listed, tried := s.others(r, target)
-	for _, x := range slices.Concat(listed, tried) {
-		if x.Addr == target.Addr {
+	if in.dropped != "" {
+		fmt.Printf("\nA change that you signed was not made, because another came first: %s.\nRepeat it afterwards if you still want it.\n", in.dropped)
+	}
+	for _, x := range slices.Concat(in.listed, in.tried) {
+		if x.Addr == in.target.Addr {
 			fmt.Printf("\nThe new server takes the place of the one that had the address %s before. If that one still runs somewhere, switch it off.\n", x.Addr)
 		} else {
 			fmt.Printf("\n%s is no longer part of the network. If it still runs and only cannot be reached from here, switch it off first, or there will be two networks.\n", x.Addr)
 		}
 	}
-	if known {
-		fmt.Printf("\nThe device on this computer has heard of nothing newer. It may have been off or away as well.\n")
-	} else {
-		fmt.Printf("\nNo running device of this network on this computer could say whether that is the newest copy.\n")
+	fmt.Println()
+	if said := in.heard(); said != "" {
+		fmt.Println(said)
 	}
 	fmt.Printf("If anybody joined or changed something after that, save the history on a device first:\n%s\nA device that knows something newer cannot follow the new server, and has to join again.\n\n", howToSave)
 	if !yes {
@@ -473,16 +618,10 @@ func restoreCommand(ctx context.Context, l link.Link, file string, yes, anyway b
 			return err
 		}
 	}
-	if err := s.restore(ctx, target, l.Secret, r, func() bool {
-		if yes {
-			return true // nobody took their time to answer
-		}
-		now, _ := s.unlike(r)
-		return slices.Equal(now, unlike) && slices.Equal(sayings(s.rivals(ctx, r, target)), sayings(rivals))
-	}); err != nil {
+	if back, err = s.bringBack(ctx, in, !yes); err != nil {
 		return err
 	}
-	s.restored(target, slices.ContainsFunc(listed, func(x trust.Server) bool { return x.Addr == target.Addr }))
+	s.say(back)
 	return nil
 }
 
@@ -522,122 +661,157 @@ func (s *session) has(ctx context.Context, target trust.Server, known *trust.Log
 	return all
 }
 
+// arrival is how it went on the new server, which has the network now.
+type arrival struct {
+	at    trust.Server
+	began bool // it was brought back there from this computer
+	had   bool // it had everything before this command
+	same  bool // it has the address of an old one
+	notes []string
+	lost  *comeback      // one from before, that the network went on without
+	also  []trust.Server // others that answer, and have the network or may have it
+}
+
+// say prints it. The notes are about what was signed before.
+func (s *session) say(b *arrival) {
+	for _, x := range b.notes {
+		fmt.Fprintln(os.Stderr, x)
+	}
+	if b.lost != nil {
+		fmt.Fprintln(os.Stderr, b.lost.lost())
+	}
+	if b.had && b.began {
+		fmt.Println("The server had everything already.")
+	}
+	if b.began {
+		s.restored(b.at, b.same)
+	}
+	for _, x := range b.also {
+		fmt.Printf("\nBut %s answers as well, and has the network or may have it. Switch it off now, or there are two networks.\n", x.Addr)
+	}
+}
+
 // arrived is for a server that has the network already. It is too late to ask
 // whether another one has it too, but not to say so.
-func (s *session) arrived(ctx context.Context, all *trust.Log, r returning, target trust.Server) error {
-	began := withKey(r.tried, target.Key)
-	var rivals []rival
-	if began {
+func (s *session) arrived(ctx context.Context, all *trust.Log, r returning, target trust.Server) (*arrival, error) {
+	b := &arrival{at: target, began: withKey(r.tried, target.Key), had: true}
+	var rivals []doubt
+	if b.began {
 		rivals = s.rivals(ctx, r, target)
 	}
 	unlock, err := s.dir.LockLog(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
-	before := s.servers()
-	if err := s.adopt(all); err != nil {
-		return err
-	}
-	if began {
-		fmt.Println("The server had everything already.")
-		s.restored(target, slices.ContainsFunc(before, func(x trust.Server) bool { return x.Addr == target.Addr }))
+	b.same = slices.ContainsFunc(s.servers(), func(x trust.Server) bool { return x.Addr == target.Addr })
+	if b.notes, err = s.adopt(all); err != nil {
+		return nil, err
 	}
 	for _, both := range rivals {
 		for _, x := range both.at {
 			if !slices.ContainsFunc(s.servers(), func(y trust.Server) bool { return y.Addr == x.Addr || y.Key == x.Key }) {
-				fmt.Printf("\nBut %s answers as well, and has the network or may have it. Switch it off now, or there are two networks.\n", x.Addr)
+				b.also = append(b.also, x)
 			}
 		}
 	}
 	// This may not have been the last one that was tried.
 	if c, fate, ok, err := s.restoring(s.log); err != nil {
-		return err
+		return b, err
 	} else if ok && fate == trust.Open {
-		return unrestored{c.Server.Addr}
+		return b, unrestored{c.Server.Addr}
 	} else if ok {
-		fmt.Fprintln(os.Stderr, c.lost())
+		b.lost = &c
 	}
-	if !began {
-		return errors.New("this server is part of the network already, so there is nothing to bring back on it; see 'knk server list'")
+	if !b.began {
+		return b, errInUse
 	}
-	return nil
+	return b, nil
 }
 
 // adopt makes all, which a server has, the log of this computer, and forgets
-// what that settles. Callers hold the log lock.
-func (s *session) adopt(all *trust.Log) error {
+// what that settles. The notes say what that was. Callers hold the log lock.
+func (s *session) adopt(all *trust.Log) (notes []string, err error) {
 	// The log first: it is what shows that the rest is settled.
 	s.log = all
 	if err := s.merge(); err != nil {
-		return err
+		return nil, err
 	}
 	if e, fate, holds, err := s.unsent(); err != nil {
-		return err
+		return nil, err
 	} else if holds && fate != trust.Open {
 		if fate == trust.Lost {
-			fmt.Fprintf(os.Stderr, "An earlier change was not made, because another came first: %s.\n", s.log.InWords(e))
+			notes = append(notes, fmt.Sprintf("An earlier change was not made, because another came first: %s.", s.log.InWords(e)))
 		} else if fate == trust.Made {
-			fmt.Fprintf(os.Stderr, "An earlier change is made now: %s.\n", s.log.InWords(e))
+			notes = append(notes, fmt.Sprintf("An earlier change is made now: %s.", s.log.InWords(e)))
 		}
 		if err := s.forget(); err != nil {
-			return err
+			return notes, err
 		}
 	}
 	// What was signed for another server is not settled by this one.
 	if _, fate, ok, err := s.restoring(s.log); err != nil {
-		return err
+		return notes, err
 	} else if !ok || fate == trust.Made {
 		if err := s.remove(restoreFile); err != nil {
-			return err
+			return notes, err
 		}
 	}
-	return s.client.SetServers(s.servers())
+	return notes, s.client.SetServers(s.servers())
 }
 
 // restore signs and sends. still says, once nothing else can sign here, whether
 // the other servers are as the person was told.
-func (s *session) restore(ctx context.Context, target trust.Server, code trust.Key, r returning, still func() bool) error {
+func (s *session) restore(ctx context.Context, target trust.Server, code trust.Key, r returning, still func() bool) (notes []string, err error) {
 	c, err := api.NewClient(s.key, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer c.Close()
 	// Everything that can be wrong with the server, before anything is signed.
 	if err := c.CanRestore(ctx, code, r.best.Since(0)[0]); err != nil {
-		return cannotRestore(target, err)
+		return nil, cannotRestore(target, err)
 	}
 	if err := c.CheckClock(); err != nil {
-		return err
+		return nil, err
 	}
 	unlock, err := s.dir.LockLog(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
 	// Another command, or the dashboard, may have signed something meanwhile.
 	if err := s.merge(); err != nil {
-		return err
+		return nil, err
 	}
 	if now, err := s.plan(r.best); err != nil {
-		return err
+		return nil, err
 	} else if s.log.Len() > r.best.Len() || r.best.Conflicts(uint64(s.log.Len()), s.log.Head()) || !now.same(r) || !still() {
-		return errMeanwhile
+		return nil, errMeanwhile
 	} else if ctx.Err() != nil {
-		return ctx.Err() // and then nobody could be asked again
+		return nil, ctx.Err() // and then nobody could be asked again
 	}
 	all, back, err := s.signRestore(r, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := s.dir.Save(restoreFile, back); err != nil {
-		return err
+		return nil, err
 	}
 	if err := c.Restore(ctx, code, all); err != nil {
-		return fmt.Errorf("%w\n\nIt is not clear whether the server has the network now. Run the same command again with the same claim link: that is safe", cannotRestore(target, err))
+		return nil, &cutOff{cannotRestore(target, err)}
 	}
 	return s.adopt(all)
 }
+
+// cutOff means that the history was signed and sent, and that the server did not
+// say that it has it.
+type cutOff struct{ err error }
+
+func (c *cutOff) Error() string {
+	return c.err.Error() + "\n\nIt is not clear whether the server has the network now. Run the same command again with the same claim link: that is safe"
+}
+func (c *cutOff) Unwrap() error { return c.err }
 
 // signRestore adds the list of servers, with the target alone, if that is not
 // what the history ends with already.
@@ -687,9 +861,89 @@ This is the only server now. Add two more with 'knk server add -', so that any o
 `)
 }
 
-// followCommand is for an admin's computer whose servers were replaced by
-// somebody else. Devices do this by themselves. An admin signs changes on top of
-// what the new server says, so here a person looks at who signed for it.
+// An admin's computer whose servers were replaced by somebody else does not
+// follow by itself, as devices do. An admin signs changes on top of what the new
+// server says, so here a person looks at who signed for it.
+
+// offer is a list of servers that an owner signed, with the history that it is in.
+type offer struct {
+	next *trust.Log
+	by   string // who signed: a name, or else a key
+	who  string // and whom to ask about it
+	at   time.Time
+}
+
+// ask returns the servers to ask who signed for them: those of a link that this
+// computer does not know, or else whoever is where its own servers were. If
+// those are still there, fine says so, and there is nothing to ask.
+func (s *session) ask(ctx context.Context, raw string) (ask []trust.Server, fine bool, err error) {
+	if raw != "" {
+		l, err := link.Parse(raw)
+		if err != nil {
+			return nil, false, err
+		}
+		if l.Network != s.Network {
+			return nil, false, errors.New("this is not a link of the network that this computer manages")
+		}
+		for _, x := range l.Servers {
+			if !withKey(s.servers(), x.Key) {
+				ask = append(ask, x)
+			}
+		}
+	}
+	// A link goes first: the old server may be there and say that all is well.
+	if len(ask) > 0 {
+		return ask, false, nil
+	}
+	if err := s.update(ctx); err == nil {
+		return nil, true, nil
+	} else if !api.Silent(err) {
+		return nil, false, err
+	}
+	for _, x := range s.servers() {
+		ask = append(ask, trust.Server{Addr: x.Addr}) // whoever is there now
+	}
+	return ask, false, nil
+}
+
+// successor asks these servers, and returns what the first one shows that is
+// good. This computer does not use it yet.
+func (s *session) successor(ctx context.Context, ask []trust.Server) (*offer, error) {
+	var errs []error
+	for _, x := range ask {
+		next, err := node.Successor(ctx, s.key, s.log, x)
+		if errors.Is(err, trust.ErrKnown) || errors.Is(err, node.ErrOtherHistory) {
+			said := fmt.Sprintf("the server there has this network without a change that this computer knows, the last of which is: %s. Ask who brought it back. If it is to stay like that, this computer has to become an admin's again: move %s away first, and then ", s.log.InWords(s.log.Since(s.log.Len() - 1)[0]), s.dir)
+			err = &worded{errors.New(said + "run 'knk admin new' or 'knk recover'"), said + "open this page again: it offers to help manage a network, and to take over with a recovery kit"}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", x.Addr, err))
+			continue
+		}
+		by, at, err := trust.EntrySigner(next.ServersEntry())
+		if err != nil {
+			return nil, err
+		}
+		who, ok := s.log.Admin(by)
+		if !ok {
+			who, _ = next.Admin(by)
+		}
+		return &offer{next, cmp.Or(who.Name, by.String()), cmp.Or(who.Name, "an owner"), at}, nil
+	}
+	return nil, errors.Join(errs...)
+}
+
+// use makes the servers of o those of this computer.
+func (s *session) use(ctx context.Context, o *offer) error {
+	unlock, err := s.dir.LockLog(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	s.log = o.next
+	return s.merge()
+}
+
 func followCommand(ctx context.Context, args []string, yes bool) error {
 	s, err := load()
 	if err != nil {
@@ -699,76 +953,39 @@ func followCommand(ctx context.Context, args []string, yes bool) error {
 	if s.log == nil {
 		return errors.New("this computer has no copy of the network's history, so it cannot check a new server")
 	}
-	var ask []trust.Server
+	raw := ""
 	if len(args) > 0 {
-		raw, err := readSecret(args[0])
-		if err != nil {
+		if raw, err = readSecret(args[0]); err != nil {
 			return err
-		}
-		l, err := link.Parse(raw)
-		if err != nil {
-			return err
-		}
-		if l.Network != s.Network {
-			return errors.New("this is not a link of the network that this computer manages")
-		}
-		for _, x := range l.Servers {
-			if !withKey(s.servers(), x.Key) {
-				ask = append(ask, x)
-			}
 		}
 	}
-	// A link goes first: the old server may be there and say that all is well.
-	if len(ask) == 0 {
-		err := s.update(ctx)
-		if err == nil {
-			fmt.Printf("This computer uses the network's servers, and they answer: %s.\n", addresses(s.servers()))
-			if len(args) == 0 {
-				fmt.Println("If the network was brought back on another one, give this the link that an owner got from 'knk link': knk server follow <link>")
-			}
-			return nil
-		} else if !api.Silent(err) {
-			return fmt.Errorf("%w\n\nIf the network was brought back on another server, give this the link that an owner got from 'knk link': knk server follow <link>", err)
-		}
-		for _, x := range s.servers() {
-			ask = append(ask, trust.Server{Addr: x.Addr}) // whoever is there now
-		}
+	const how = "give this the link that an owner got from 'knk link': knk server follow <link>"
+	ask, fine, err := s.ask(ctx, raw)
+	if err != nil && raw == "" {
+		return fmt.Errorf("%w\n\nIf the network was brought back on another server, %s", err, how)
+	} else if err != nil {
+		return err
 	}
-	var errs []error
-	for _, x := range ask {
-		next, err := node.Successor(ctx, s.key, s.log, x)
-		if errors.Is(err, trust.ErrKnown) || errors.Is(err, node.ErrOtherHistory) {
-			err = fmt.Errorf("the server there has this network without a change that this computer knows, the last of which is: %s. Ask who brought it back. If it is to stay like that, this computer has to become an admin's again: move %s away first, and then run 'knk admin new' or 'knk recover'", s.log.InWords(s.log.Since(s.log.Len() - 1)[0]), s.dir)
+	if fine {
+		fmt.Printf("This computer uses the network's servers, and they answer: %s.\n", addresses(s.servers()))
+		if len(args) == 0 {
+			fmt.Println("If the network was brought back on another one, " + how)
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", x.Addr, err))
-			continue
-		}
-		by, at, err := trust.EntrySigner(next.ServersEntry())
-		if err != nil {
-			return err
-		}
-		who, ok := s.log.Admin(by)
-		if !ok {
-			who, _ = next.Admin(by)
-		}
-		fmt.Printf("%s signed on %s that the servers of %q are now: %s.\nBefore: %s.\n", cmp.Or(who.Name, by.String()), day(at), next.Name(), addresses(next.Servers()), addresses(s.servers()))
-		if !yes {
-			if err := confirm("If you did not expect this, ask " + cmp.Or(who.Name, "an owner") + " first. Use them?"); err != nil {
-				return err
-			}
-		}
-		unlock, err := s.dir.LockLog(ctx)
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		s.log = next
-		if err := s.merge(); err != nil {
-			return err
-		}
-		fmt.Println("This computer uses them from now on.")
 		return nil
 	}
-	return errors.Join(errs...)
+	o, err := s.successor(ctx, ask)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s signed on %s that the servers of %q are now: %s.\nBefore: %s.\n", o.by, day(o.at), o.next.Name(), addresses(o.next.Servers()), addresses(s.servers()))
+	if !yes {
+		if err := confirm("If you did not expect this, ask " + o.who + " first. Use them?"); err != nil {
+			return err
+		}
+	}
+	if err := s.use(ctx, o); err != nil {
+		return err
+	}
+	fmt.Println("This computer uses them from now on.")
+	return nil
 }

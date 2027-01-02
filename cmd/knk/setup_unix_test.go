@@ -165,6 +165,7 @@ func TestCommandByHand(t *testing.T) {
 		{"service install --router --port 41820", "sudo knk service install --router --port 41820"},
 		{"service install --use-exit home --join-file /tmp/x/link --name laptop --operator 501 --progress /tmp/x/progress",
 			"sudo knk join - --name laptop (and paste the link), then: sudo knk service install --use-exit home"},
+		{"history save --page /tmp/x/history.json", "sudo knk history save history.json (then choose that file in the page)"},
 	} {
 		if got := byHand(strings.Fields(c.args)); got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.args, got, c.want)
