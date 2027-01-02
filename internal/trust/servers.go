@@ -2,6 +2,7 @@ package trust
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -86,6 +87,46 @@ func OpenServers(genesis, entry Signed) (seq uint64, list []Server, err error) {
 		return 0, nil, err
 	}
 	return p.Seq, p.Servers.List, CheckServers(p.Servers.List)
+}
+
+// ErrKnown means that a list of servers is for a position that the history
+// known here has passed.
+var ErrKnown = errors.New("the server's list is older than what is known here; it may be an old server, or one that was brought back from an old copy of the history")
+
+// Question is what a device sends to a server whose key it does not know, to ask
+// whether that is a server of this network. Only who knows the network's ID
+// understands it, and it cannot be passed on: another server has another key.
+func Question(network Hash, server Key) Hash {
+	return sha256.Sum256(slices.Concat([]byte(domainQuestion), network[:], server[:]))
+}
+
+// Introduces checks the answer: who says that the server at belongs to this
+// network. at is the address that was asked and the key that was proved there.
+// Both must be on the list, so the key of a server that had another address is
+// of no use here. That the list is in the network's history still has to be
+// shown, by that history.
+//
+// It goes by what this device knows. It still believes a founder who was
+// removed, or a server that had this same address before, if it has not heard
+// of the change.
+func (l *Log) Introduces(genesis, entry Signed, at Server) ([]Server, error) {
+	if EntryHash(genesis) != l.id {
+		return nil, errors.New("the server belongs to another network")
+	}
+	seq, list, err := OpenServers(genesis, entry)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(list, at) {
+		return nil, errors.New("the server is not on the list that it shows")
+	}
+	if seq < uint64(len(l.entries)) {
+		return nil, ErrKnown
+	}
+	if by, _, err := EntrySigner(entry); err != nil || l.admins[by].Role != Owner {
+		return nil, errors.New("the server's list was not signed by an owner of this network")
+	}
+	return list, nil
 }
 
 // Contains reports whether the entry with this hash is in the log.

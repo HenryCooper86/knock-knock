@@ -343,6 +343,12 @@ func (a *Agent) syncLoop(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if err != nil {
+			if err = a.follow(ctx, err); err == nil {
+				backoff = time.Second
+				continue
+			}
+		}
 		a.setServerError(err)
 		if err != nil {
 			a.client.Next()

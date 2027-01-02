@@ -34,7 +34,8 @@ Today a device accepts a server only with the key from the link or from the sign
 new key, so the device refuses it at first, and then asks it one thing: who says that you are our server?
 
 1. The device connects again with a key made for this one question, so a stranger at that address does not learn which
-   device asks. It sends the network's ID.
+   device asks. It sends the network's ID mixed with the key that answered, which only a server that knows the network
+   understands, and which is of no use at another server.
 2. A server of that network answers with the network's first entry and the newest signed list of servers, and with nothing else.
    To any other ID it says no.
 3. The device goes on only if all of this is true:
@@ -42,10 +43,18 @@ new key, so the device refuses it at first, and then asks it one thing: who says
    - the list is signed by an owner key from when the network was created (the only keys that may change servers today);
    - the list names exactly the address it called and the key that the server just proved to have;
    - the list is for a position in the history that the device does not have yet, so an old list does nothing.
-4. Then it connects with its own key and gets the missing entries. Only when the list is in its place in that history,
+4. Then it connects with its own key, at the address in the list, and gets the missing entries. Only when the list is in its place in that history,
    signed by someone who still is an owner, does the device save it. Until then it forgets everything if something is wrong.
 
-A server learns nothing new by this, and nobody can move devices who could not already sign a list of servers.
+A server learns nothing new by this, and nobody can move a device that is up to date who could not already sign a list of
+servers. A device that is *behind* goes by what it knows, and until now the server's key in it protected it all the same. That
+is the price for following without anybody touching the device. Whoever also controls the way from the device to the server
+can use it in two cases, as long as the device has not heard of the change:
+
+- **With the key of a founding owner who was removed,** they can move the device to a server of their own, for good, and
+  decide its rules. It has to be joined again.
+- **With the key of a server that was replaced at the same address,** they can show the history up to its replacement and hold
+  back what came after. They cannot add anything. The device follows the right server as soon as it reaches that again.
 
 ## The one real danger: an old copy
 
@@ -86,18 +95,21 @@ that has it already says yes.
 `knk recover - --from FILE`, with the history from any device. Then `knk server restore -` as above. This works with the kit
 that `knk create` made. One made later holds an owner key that may not change servers; that is so today.
 
-Kits, invites and links from before have the old server's key in them. They work again if the new server has the old
-address, because whoever uses one can ask the same question as a device.
+Invites and links from before have the old server's key in them and do not work any more, so the admin makes new ones. A
+device that joins has no history yet that it could hold an answer against: whoever has the key of a server or a founder that
+was removed could show it a history that ends before the removal. The link is all it has, so it stays tied to that key. (The
+first version of this plan let such a device ask as well. A review of the code showed the attack.) For the kit, the second
+part has to say where it gets the new server's key from: the file, or a link made after the restore.
 
 ## What changes in the code
 
 | Where | What |
 |---|---|
-| `internal/server/server.go` | `POST /v1/restore`: claim code and the complete history. It checks every entry, that the list names this server alone, and that the caller may sign it, and stores all of it in one step. It is `handleClaim` with more entries; `plant` already puts a longer history into Raft. The body limit is the size of a history, and only for the holder of the claim code. |
-| `internal/server/server.go` | `GET /v1/introduction?network=...`: the first entry and the newest list. Limited per address, as it answers strangers. |
+| `internal/server/server.go` | `POST /v1/restore`: claim code and the complete history. It checks every entry, that the list names this server alone, and that the caller may sign it, and stores all of it in one step. It is `handleClaim` with more entries; `plant` already puts a longer history into Raft. The history comes in parts of about half a megabyte, and only who has shown the claim code may send that much. |
+| `internal/server/server.go` | `GET /v1/introduction?for=...`: the first entry and the newest list. It answers strangers, but only who knows the network's ID, and the answer costs less than the connection it comes through. A server that was removed has none. |
 | `internal/api`, `internal/transport` | `Restore`, `Introduction`, and a connection that reports the server's key and does not pin it, for that one request only. |
-| `internal/node/agent.go` | After "server key does not match": ask, check, follow. Not more than once in 30 seconds. |
-| `internal/node/join.go` | `join` with a link of the network that the device is in already. The same question for links with an old key. |
+| `internal/node/agent.go` | After "server key does not match": ask, check, follow. As often as it tries the server anyway: soon at first, then every 30 seconds. |
+| `internal/node/join.go` | `join` with a link of the network that the device is in already. |
 | `internal/trust/servers.go` | One function for the four checks above, next to `OpenServers`. |
 | `cmd/knk/server.go`, `recovery.go` | `server restore`, `--from`, the search for the newest copy, `history save`. |
 | `cmd/knk/dashboard.go`, `web/app.js` | Servers page: when no server has answered for a while, "Bring it back" with the same steps and the same refusals. |

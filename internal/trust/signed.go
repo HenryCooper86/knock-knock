@@ -22,6 +22,7 @@ const (
 	domainJoin        = "knock-knock/join/v1\x00"
 	domainAnnounce    = "knock-knock/announce/v1\x00"
 	domainHash        = "knock-knock/hash/v1\x00"
+	domainQuestion    = "knock-knock/introduction/v1\x00"
 	domainSignIn      = "knock-knock/sign-in/v1\x00"
 	domainFingerprint = "knock-knock/fingerprint/v1\x00"
 )

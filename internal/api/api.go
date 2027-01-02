@@ -36,6 +36,28 @@ type EnlistRequest struct {
 	Servers trust.Signed `json:"servers"`
 }
 
+// RestoreRequest gives a new server the history of a network that lost its
+// servers, one page after the other. The last entry is a list with this server
+// alone.
+type RestoreRequest struct {
+	Code    trust.Key      `json:"code"`
+	Network trust.Hash     `json:"network"`
+	Head    trust.Hash     `json:"head"` // the last entry of all pages
+	From    int            `json:"from"` // the position of the first entry here
+	Entries []trust.Signed `json:"entries"`
+}
+
+type RestoreResponse struct {
+	Done bool `json:"done"` // the server has all of it and serves the network
+}
+
+// IntroductionResponse is how a server shows that it belongs to a network to
+// somebody who does not know its key.
+type IntroductionResponse struct {
+	Genesis trust.Signed `json:"genesis"`
+	Servers trust.Signed `json:"servers"`
+}
+
 // ServerState is what the active server knows about one server.
 type ServerState struct {
 	trust.Server
@@ -256,7 +278,11 @@ func (t target) do(ctx context.Context, method, path string, q url.Values, in []
 	}
 	defer resp.Body.Close()
 	date = resp.Header.Get("Date")
-	r := io.LimitReader(resp.Body, 16<<20)
+	limit := int64(16 << 20)
+	if path == "/v1/introduction" {
+		limit = 64 << 10 // whoever that is
+	}
+	r := io.LimitReader(resp.Body, limit)
 	if resp.StatusCode != http.StatusOK {
 		e := &Error{Status: resp.StatusCode}
 		if json.NewDecoder(io.LimitReader(r, 4096)).Decode(e) != nil || e.Message == "" {
@@ -298,6 +324,54 @@ func (c *Client) Claim(ctx context.Context, code trust.Key, genesis trust.Signed
 // an admin of the network signed the list and that it is on it.
 func (c *Client) Enlist(ctx context.Context, code trust.Key, genesis, servers trust.Signed) error {
 	return c.do(ctx, "POST", "/v1/enlist", nil, EnlistRequest{code, genesis, servers}, nil)
+}
+
+// restorePage is about how much of a history goes into one request.
+const restorePage = 512 << 10
+
+// Restore gives a new server the whole history of a network that has lost its
+// servers. Doing it again after an interruption is safe.
+func (c *Client) Restore(ctx context.Context, code trust.Key, l *trust.Log) error {
+	for all, from := l.Since(0), 0; ; {
+		// The first entry goes alone: before the server has seen the code it
+		// does not read long requests.
+		n, size := 1, 0
+		for from > 0 && from+n < len(all) && size < restorePage {
+			size += len(all[from+n].Payload) + len(all[from+n].Sig)
+			n++
+		}
+		var r RestoreResponse
+		if err := c.do(ctx, "POST", "/v1/restore", nil, RestoreRequest{code, l.ID(), l.Head(), from, all[from : from+n]}, &r); err != nil {
+			return err
+		}
+		if r.Done {
+			return nil
+		}
+		if from += n; from >= len(all) {
+			return errors.New("the server took the history and does not serve the network")
+		}
+	}
+}
+
+// Introduction asks the server at this address who says that it is a server of
+// the network. If its key is zero, whoever answers is asked, and the result says
+// what key they have. The answer is not checked; see trust.Log.Introduces.
+// Whoever is there learns neither who asks nor for which network, unless they
+// know the network.
+func Introduction(ctx context.Context, at trust.Server, network trust.Hash) (r IntroductionResponse, _ trust.Server, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if at.Key.IsZero() {
+		if at.Key, err = transport.KeyAt(ctx, at.Addr); err != nil {
+			return r, at, fmt.Errorf("contacting server: %w", err)
+		}
+	}
+	c, err := NewClient(trust.NewSigningKey(), at)
+	if err != nil {
+		return r, at, err
+	}
+	defer c.Close()
+	return r, at, c.do(ctx, "GET", "/v1/introduction", url.Values{"for": {trust.Question(network, at.Key).String()}}, nil, &r)
 }
 
 // Servers says how each listed server is doing, for admins.

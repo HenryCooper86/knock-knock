@@ -315,6 +315,18 @@ func Join(dir, text, name string, asker Asker) (string, error) {
 	if asker != nil {
 		signIn = signInWith(asker, press)
 	}
+	if moved, err := node.Follow(ctx, node.Dir(dir), l); err != nil {
+		if ctx.Err() != nil {
+			return "", errors.New("stopped waiting")
+		}
+		return "", err
+	} else if moved {
+		e, err := describe(node.Dir(dir))
+		if err != nil {
+			return "", err
+		}
+		return toJSON(e), nil
+	}
 	d, err := node.Join(ctx, node.Dir(dir), l, name, -1, signIn, func(code string) {
 		if asker != nil {
 			asker.Code(code)

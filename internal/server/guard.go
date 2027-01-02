@@ -24,9 +24,10 @@ import (
 // crash this one, leave it unable to start, or push listed servers out.
 type guard struct {
 	*raft.NetworkTransport
-	s    *Server
-	in   chan raft.RPC
-	turn sync.Mutex // held while Raft handles a message
+	s      *Server
+	closed chan struct{} // the connections that t uses have ended
+	in     chan raft.RPC
+	turn   sync.Mutex // held while Raft handles a message
 }
 
 const (
@@ -40,14 +41,14 @@ const (
 // that is new or was away would refuse the others.
 func ceiling() uint64 { return uint64(time.Now().UnixMicro()) }
 
-func (s *Server) guarded(t *raft.NetworkTransport) *guard {
-	g := &guard{NetworkTransport: t, s: s, in: make(chan raft.RPC)}
+func (s *Server) guarded(t *raft.NetworkTransport, closed chan struct{}) *guard {
+	g := &guard{NetworkTransport: t, s: s, closed: closed, in: make(chan raft.RPC)}
 	go func() {
 		for {
 			select {
 			case rpc := <-t.Consumer():
 				go g.handle(rpc) // one that takes long must not hold up others
-			case <-s.stream.closed:
+			case <-closed:
 				return
 			}
 		}
@@ -83,13 +84,13 @@ func (g *guard) handle(rpc raft.RPC) {
 	passed.RespChan = answer
 	select {
 	case g.in <- passed:
-	case <-g.s.stream.closed:
+	case <-g.closed:
 		return
 	}
 	select {
 	case a := <-answer:
 		rpc.RespChan <- a
-	case <-g.s.stream.closed:
+	case <-g.closed:
 	}
 }
 
