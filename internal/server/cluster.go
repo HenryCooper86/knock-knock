@@ -163,6 +163,9 @@ func (s *Server) startRaft() error {
 	c.ShutdownOnRemove = false
 	c.SnapshotThreshold, c.TrailingLogs = 1024, 256
 	c.NotifyCh = notify
+	// Entries that wait are stored together. A restored network brings all of
+	// its history at once, and a write to the disk for each takes minutes.
+	c.BatchApplyCh = true
 	c.NoLegacyTelemetry = true
 	c.Logger = hclog.New(&hclog.LoggerOptions{Name: "raft", Level: hclog.Info, Output: debugLog{}, DisableTime: true})
 	if s.cfg.tune != nil {
@@ -178,7 +181,7 @@ func (s *Server) startRaft() error {
 	}
 	s.snaps = snaps
 	s.stream = &stream{s: s, in: make(chan net.Conn), closed: make(chan struct{}), conns: map[trust.Key][]net.Conn{}}
-	trans := s.guarded(raft.NewNetworkTransportWithConfig(&raft.NetworkTransportConfig{Stream: s.stream, MaxPool: 3, Timeout: 10 * time.Second, Logger: c.Logger}))
+	trans := s.guarded(raft.NewNetworkTransportWithConfig(&raft.NetworkTransportConfig{Stream: s.stream, MaxPool: 3, Timeout: 10 * time.Second, Logger: c.Logger}), s.stream.closed)
 	exists, err := raft.HasExistingState(store, store, snaps)
 	if err == nil && !exists && s.log != nil {
 		id, addr := raftServer(s.self())

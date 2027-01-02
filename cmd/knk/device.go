@@ -65,6 +65,12 @@ func join(ctx context.Context, fs *flag.FlagSet) func([]string) error {
 		if err != nil {
 			operator = -1
 		}
+		if moved, err := node.Follow(ctx, stateDir(), l); err != nil {
+			return err
+		} else if moved {
+			fmt.Printf("This device is in that network already, and now knows its new server. It changes over by itself within a minute, or when you run: %sknk up\n", sudo)
+			return nil
+		}
 		signIn := signInHere(*signInPort)
 		if *noSignIn {
 			signIn = nil

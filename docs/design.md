@@ -74,6 +74,14 @@ entry is genuine, the device says that it needs an update.
 | **Read metadata** | **Not prevented.** It sees names, overlay IPs, endpoints and timing, never traffic or private keys |
 | **Refuse service** | **Not prevented.** Devices keep working from saved state |
 
+A server with an unknown key gets no device by itself. A device that meets one at a known address asks who signed for
+it, with a key made for that question, and follows only if a founding owner signed a list of servers with this address and
+this key, for a position the device does not have yet, and that list is in the history it then gets. One limit: a device
+that was off meanwhile goes by what it knows. Until it hears of the change, it still believes a founder who was removed, and
+a server that was replaced at the same address, if they also control the way to it. Such a founder can take the device over;
+such a server can only hold back what came later. A device that *joins* never asks. It has no history to compare with, so
+its link stays tied to the key in it.
+
 One narrow case: someone who holds an *expired, unused* invite **and** controls the server
 can backdate its use, if no later entry is in the log. Revoking the invite closes this for
 every device that receives the revocation.

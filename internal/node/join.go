@@ -11,6 +11,7 @@ import (
 
 	"github.com/HenryCooper86/knock-knock/internal/api"
 	"github.com/HenryCooper86/knock-knock/internal/link"
+	"github.com/HenryCooper86/knock-knock/internal/transport"
 	"github.com/HenryCooper86/knock-knock/internal/trust"
 )
 
@@ -65,7 +66,13 @@ func Join(ctx context.Context, dir Dir, l link.Link, name string, operator int, 
 		return none, err
 	}
 	defer self.Close()
-	if d, err := finish(ctx, dir, id, self); err == nil || !api.IsStatus(err, http.StatusForbidden) {
+	if d, err := finish(ctx, dir, id, self); errors.Is(err, transport.ErrOtherKey) {
+		// A device that is in the network could ask who the server is; see
+		// follow.go. This one has no history to hold the answer against, so
+		// whoever has the key of a server or an owner that was removed could
+		// catch it. The link is all it has.
+		return none, fmt.Errorf("%w. If the network has a new server, ask an admin for a new link", err)
+	} else if err == nil || !api.IsStatus(err, http.StatusForbidden) {
 		return d, err
 	}
 

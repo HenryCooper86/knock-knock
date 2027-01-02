@@ -27,6 +27,9 @@ const (
 	RaftProtocol = "knock-raft/1"
 )
 
+// ErrOtherKey means that whoever answers at a server's address has another key.
+var ErrOtherKey = errors.New("server key does not match the one in the link; refusing to connect")
+
 // Dialer notices within about 15 seconds that the other computer is gone, even
 // if it lost power and could not say so.
 var Dialer = &net.Dialer{Timeout: 5 * time.Second, KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: 6 * time.Second, Interval: 3 * time.Second, Count: 3}}
@@ -89,7 +92,7 @@ func ClientConfig(priv ed25519.PrivateKey, server trust.Key) (*tls.Config, error
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			k, err := PeerKey(&cs)
 			if err == nil && k != server {
-				err = errors.New("server key does not match the one in the link; refusing to connect")
+				err = ErrOtherKey
 			}
 			return err
 		},
@@ -114,4 +117,23 @@ func Dial(ctx context.Context, priv ed25519.PrivateKey, s trust.Server, protocol
 	}
 	c.Close()
 	return nil, errors.New("server does not offer " + protocol)
+}
+
+// KeyAt returns the key of whoever answers at addr. Who that is, is for the
+// caller to find out. They learn nothing about this device.
+func KeyAt(ctx context.Context, addr string) (k trust.Key, err error) {
+	cfg, err := ClientConfig(trust.NewSigningKey(), k)
+	if err != nil {
+		return k, err
+	}
+	cfg.VerifyConnection = nil
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	c, err := (&tls.Dialer{NetDialer: Dialer, Config: cfg}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return k, err
+	}
+	defer c.Close()
+	cs := c.(*tls.Conn).ConnectionState()
+	return PeerKey(&cs)
 }

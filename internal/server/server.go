@@ -33,6 +33,7 @@ const (
 	maxBody    = 64 << 10
 	maxAdmin   = 512 << 10 // an admin may submit a large policy
 	maxPage    = 4 << 20   // log entries per response
+	maxRestore = 2 << 20   // log entries per request, from who gives this server its history
 	maxPending = 100
 	maxToken   = 16 << 10
 	pendingTTL = time.Hour
@@ -87,6 +88,8 @@ type Server struct {
 	fatal chan error
 
 	claimMu sync.Mutex // held while this server gets its network
+	coming  *trust.Log // what arrived so far of the history that it gets
+	comer   trust.Key  // who sends that, and had the claim code; under mu
 	planted bool
 
 	changing sync.Mutex // held while the admin's list or the cluster changes
@@ -361,9 +364,11 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// These are about this server itself.
 	for pattern, h := range map[string]handler{
-		"POST /v1/claim":  s.handleClaim,
-		"POST /v1/enlist": s.handleEnlist,
-		"GET /v1/state":   s.handleState,
+		"POST /v1/claim":       s.handleClaim,
+		"POST /v1/enlist":      s.handleEnlist,
+		"POST /v1/restore":     s.handleRestore,
+		"GET /v1/introduction": s.handleIntroduction,
+		"GET /v1/state":        s.handleState,
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			var out any
@@ -371,7 +376,11 @@ func (s *Server) Handler() http.Handler {
 			if err != nil {
 				err = fail(http.StatusUnauthorized, "%v", err)
 			} else {
-				r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+				limit := int64(maxBody)
+				if r.URL.Path == "/v1/restore" && s.restoring(who) {
+					limit = maxRestore
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 				out, err = h(who, w, r)
 			}
 			reply(w, out, err)
@@ -502,6 +511,15 @@ func checkClock(signed time.Time) error {
 	return nil
 }
 
+// checkAhead is checkClock for what may have been signed a while ago, because an
+// answer was lost then. An entry from the future would hold up all later ones.
+func checkAhead(signed time.Time) error {
+	if time.Until(signed) <= 0 {
+		return nil
+	}
+	return checkClock(signed)
+}
+
 func (s *Server) handleClaim(who trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var in api.ClaimRequest
 	if err := decode(r, &in); err != nil {
@@ -524,47 +542,172 @@ func (s *Server) handleClaim(who trust.Key, _ http.ResponseWriter, r *http.Reque
 	} else if err := checkClock(at); err != nil {
 		return nil, err
 	}
-	v, err := json.Marshal(in.Entry)
-	if err != nil {
+	if err := s.begin(r.Context(), l); err != nil {
 		return nil, err
-	}
-	if err := s.db.Update(func(tx *bolt.Tx) error {
-		meta := tx.Bucket(bucketMeta)
-		return errors.Join(tx.Bucket(bucketLog).Put(index(0), v), meta.Put(keyGenesis, v), meta.Delete(keyClaim))
-	}); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	s.genesis, s.log, s.saved = in.Entry, l, 1
-	s.mu.Unlock()
-	if err := s.startRaft(); err != nil {
-		return nil, err
-	}
-	// The network is stored and this server is its only one, so there is nothing
-	// to wait for but this server itself. On a slow computer that takes longer
-	// than a request waits for the servers to choose, and an error then would
-	// tell the admin that no network was made when one was.
-	for {
-		_, err := s.turn(r.Context(), true)
-		if err == nil {
-			break
-		}
-		var e *api.Error
-		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable || r.Context().Err() != nil || s.ctx.Err() != nil {
-			return nil, err
-		}
 	}
 	slog.Info("network created", "name", l.Name(), "id", l.ID())
 	return struct{}{}, nil
 }
 
+// begin makes this server the only one of the network with this history. What an
+// earlier try may have left behind goes. Callers hold s.claimMu.
+func (s *Server) begin(ctx context.Context, l *trust.Log) error {
+	all := l.Since(0)
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		for _, k := range [][]byte{keyServers, keyPlanted, keyNewer} {
+			if err := tx.Bucket(bucketMeta).Delete(k); err != nil {
+				return err
+			}
+		}
+		if err := tx.DeleteBucket(bucketLog); err != nil {
+			return err
+		}
+		log, err := tx.CreateBucket(bucketLog)
+		if err != nil {
+			return err
+		}
+		for i, e := range all {
+			v, err := json.Marshal(e)
+			if err == nil {
+				err = log.Put(index(uint64(i)), v)
+			}
+			if err == nil && i == 0 {
+				err = tx.Bucket(bucketMeta).Put(keyGenesis, v)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return tx.Bucket(bucketMeta).Delete(keyClaim)
+	}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.genesis, s.log, s.saved = all[0], l, len(all)
+	s.roster, s.rosterSeq, s.rosterEntry, s.planted = nil, 0, trust.Signed{}, false
+	err := s.checkRoster()
+	s.mu.Unlock()
+	if err := errors.Join(err, s.startRaft()); err != nil {
+		return err
+	}
+	return s.ready(ctx)
+}
+
+// ready waits until this server, which is alone, serves its network.
+func (s *Server) ready(ctx context.Context) error {
+	// The network is stored and this server is its only one, so there is nothing
+	// to wait for but this server itself. On a slow computer that takes longer
+	// than a request waits for the servers to choose, and an error then would
+	// tell the admin that no network was made when one was.
+	for {
+		_, err := s.turn(ctx, true)
+		if err == nil {
+			return nil
+		}
+		var e *api.Error
+		if !errors.As(err, &e) || e.Status != http.StatusServiceUnavailable || ctx.Err() != nil || s.ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+// handleRestore gives this server, which is new, the history of a network that
+// has lost its servers. Nothing is kept until all of it was checked.
+func (s *Server) handleRestore(who trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {
+	var in api.RestoreRequest
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
+	s.mu.Lock()
+	done := s.raft != nil && s.log != nil && s.log.ID() == in.Network && s.log.IsAdmin(who) && s.log.Contains(in.Head)
+	s.mu.Unlock()
+	if done { // and the caller did not hear the first answer
+		_, err := s.turn(r.Context(), true)
+		return api.RestoreResponse{Done: err == nil}, err
+	}
+	if err := s.checkClaim(in.Code); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.comer = who
+	s.mu.Unlock()
+	l := s.coming
+	switch {
+	case len(in.Entries) == 0:
+		return nil, fail(http.StatusBadRequest, "malformed request")
+	case in.From == 0:
+		var err error
+		if l, err = trust.Load(in.Network, in.Entries[:1]); err != nil {
+			return nil, fail(http.StatusBadRequest, "%v", err)
+		}
+		in.Entries = in.Entries[1:]
+	case l == nil || l.ID() != in.Network || l.Len() != in.From:
+		return nil, fail(http.StatusConflict, "this is not the next part of the history; start again")
+	}
+	s.coming = nil // one that is wrong somewhere is of no use
+	for _, e := range in.Entries {
+		if err := l.Append(e); err != nil {
+			return nil, fail(http.StatusBadRequest, "%v", err)
+		}
+	}
+	if l.Head() != in.Head {
+		s.coming = l
+		return api.RestoreResponse{}, nil
+	}
+	// The others are lost, or must not be listened to any more, so the list
+	// has to end with them. An admin can add more servers afterwards.
+	if list := l.Servers(); len(list) != 1 || list[0].Key != s.self() || trust.EntryHash(l.ServersEntry()) != l.Head() {
+		return nil, fail(http.StatusBadRequest, "the history does not end with a list of servers that has this one alone")
+	}
+	by, at, err := trust.EntrySigner(l.ServersEntry())
+	if err != nil {
+		return nil, err
+	}
+	if by != who {
+		return nil, fail(http.StatusForbidden, "the list of servers must be signed by the caller")
+	}
+	if err := checkAhead(at); err != nil {
+		return nil, err
+	}
+	if err := s.begin(r.Context(), l); err != nil {
+		return nil, err
+	}
+	slog.Info("network restored", "name", l.Name(), "id", l.ID(), "entries", l.Len())
+	return api.RestoreResponse{Done: true}, nil
+}
+
+// handleIntroduction shows who asks for this network that this server belongs to
+// it. That is for devices which knew another server at this address.
+func (s *Server) handleIntroduction(_ trust.Key, _ http.ResponseWriter, r *http.Request) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.log == nil || r.FormValue("for") != trust.Question(s.log.ID(), s.self()).String() ||
+		!slices.ContainsFunc(s.log.Servers(), func(x trust.Server) bool { return x.Key == s.self() }) {
+		return nil, fail(http.StatusNotFound, "this server cannot show that it belongs to that network")
+	}
+	return api.IntroductionResponse{Genesis: s.genesis, Servers: s.log.ServersEntry()}, nil
+}
+
+// restoring reports whether who has shown the claim code and sends a history.
+// Only then does this server read long requests.
+func (s *Server) restoring(who trust.Key) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.raft == nil && s.comer == who && !who.IsZero()
+}
+
+func (s *Server) unclaimed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.raft == nil
+}
+
 // checkClaim decides whether the holder of code may give this server a network.
 // Callers hold s.claimMu.
 func (s *Server) checkClaim(code trust.Key) error {
-	s.mu.Lock()
-	taken := s.raft != nil
-	s.mu.Unlock()
-	if taken {
+	if !s.unclaimed() {
 		return fail(http.StatusConflict, "this server already has a network")
 	}
 	if subtle.ConstantTimeCompare(code[:], s.claim[:]) != 1 {

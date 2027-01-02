@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"time"
@@ -340,6 +341,12 @@ func joinFrom(ctx context.Context, file, name, operator string, note string) err
 	// gives up by itself if no admin approves.
 	ctx, stop := context.WithTimeout(ctx, approvalWait)
 	defer stop()
+	if moved, err := node.Follow(ctx, stateDir(), l); errors.Is(err, node.ErrEnrolled) {
+		slog.Warn("this device stays with the servers it knows", "err", err)
+		return nil
+	} else if err != nil || moved {
+		return err
+	}
 	_, err = node.Join(ctx, stateDir(), l, name, uid, nil, func(code string) {
 		if note != "" {
 			// This runs as root in a folder that belongs to the user, so
